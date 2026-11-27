@@ -1,0 +1,29 @@
+crates/host/src/ctx.rs
+  s_b685ac6cb59018::t_6b140c514e49c1 10,31-34,38-45
+crates/host/src/host.rs
+  s_b685ac6cb59018::t_7abf47d3cad896 111
+crates/host/src/main.rs
+  s_b685ac6cb59018::t_5693e90a261c74 130
+crates/host/src/session.rs
+  s_b685ac6cb59018::t_0e6913a8bf6a86 1087-1088,1713-1718
+crates/host/tests/m1_host_core.rs
+  s_b685ac6cb59018::t_d7e041182f3e4c 374-406
+scripts/install.sh
+  s_b685ac6cb59018::t_89a5a15e0dbd0f 95-103,331-333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ee92b6c5908f36f0545aa3dab128add6ebd0008d",
+  "prompts": {},
+  "sessions": {
+    "s_b685ac6cb59018": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_b685ac6cb59018",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
