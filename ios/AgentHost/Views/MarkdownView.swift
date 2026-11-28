@@ -46,8 +46,10 @@ struct MarkdownBlockView: View {
             MarkdownHeading(level: level, text: text)
         case let .paragraph(text):
             InlineMarkdownText(source: text)
-        case let .code(language, code, _):
-            CodeBlock(text: code, language: language, font: .footnote.monospaced())
+        case let .code(language, code, closed):
+            // Not while the fence is still arriving: half a command is no
+            // use on the clipboard.
+            CodeBlock(text: code, language: language, font: .footnote.monospaced(), copyable: closed)
         case let .quote(inner):
             MarkdownQuote(blocks: inner, depth: depth)
         case let .list(list):
@@ -177,33 +179,94 @@ struct MarkdownListItemView: View {
 }
 
 /// A simple grid that scrolls sideways when it is wider than the screen.
+/// While it is, the edge with more of it past it fades out and a thin track
+/// under it, always shown, says how much is out of sight and where.
 struct MarkdownTableView: View {
     let table: MarkdownTable
 
+    /// The viewport's width, the grid's, and how far the grid has scrolled.
+    @State private var viewport: CGFloat = 0
+    @State private var content: CGFloat = 0
+    @State private var offset: CGFloat = 0
+    /// The scroll view's own space: the grid's `minX` in it is how far it's scrolled.
+    private let space = "markdown-table"
+
+    private var overflow: CGFloat { max(content - viewport, 0) }
+    private var overflows: Bool { overflow > 1 }
+
     var body: some View {
-        ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow {
-                    ForEach(table.header.indices, id: \.self) { c in
-                        MarkdownTableCell(text: table.header[c], header: true)
-                            .gridColumnAlignment(alignment(c))
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal) {
+                grid
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { r in
+                        content = r.width
+                        offset = -r.minX
                     }
+            }
+            // The track below stands in for the indicator, which only
+            // shows mid-scroll.
+            .scrollIndicators(.hidden)
+            .coordinateSpace(.named(space))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewport = $0 }
+            .mask { fadeMask }
+            if overflows {
+                track
+            }
+        }
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                ForEach(table.header.indices, id: \.self) { c in
+                    MarkdownTableCell(text: table.header[c], header: true)
+                        .gridColumnAlignment(alignment(c))
                 }
-                ForEach(table.rows.indices, id: \.self) { r in
-                    Divider()
-                        .gridCellUnsizedAxes(.horizontal)
-                    GridRow {
-                        ForEach(table.rows[r].indices, id: \.self) { c in
-                            MarkdownTableCell(text: table.rows[r][c], header: false)
-                        }
+            }
+            ForEach(table.rows.indices, id: \.self) { r in
+                Divider()
+                    .gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    ForEach(table.rows[r].indices, id: \.self) { c in
+                        MarkdownTableCell(text: table.rows[r][c], header: false)
                     }
                 }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
-            )
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
+        )
+    }
+
+    /// Opaque where the grid shows, fading out over the edge it continues
+    /// past: the trailing one at first, the leading one once scrolled.
+    private var fadeMask: some View {
+        let leading = overflows && offset > 1
+        let trailing = overflows && offset < overflow - 1
+        return HStack(spacing: 0) {
+            LinearGradient(colors: [.black.opacity(leading ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 28)
+            Rectangle()
+            LinearGradient(colors: [.black, .black.opacity(trailing ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 28)
+        }
+    }
+
+    /// The share of the grid in view, at where it is in the grid.
+    private var track: some View {
+        let thumb = max(viewport * viewport / max(content, 1), 24)
+        let progress = min(max(offset / max(overflow, 1), 0), 1)
+        return Capsule()
+            .fill(Color(uiColor: .tertiarySystemFill))
+            .frame(height: 3)
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(Color(uiColor: .tertiaryLabel))
+                    .frame(width: thumb, height: 3)
+                    .offset(x: (viewport - thumb) * progress)
+            }
+            .accessibilityHidden(true)
     }
 
     private func alignment(_ c: Int) -> HorizontalAlignment {

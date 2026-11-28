@@ -29,6 +29,8 @@ icon!(DOC, "ah-doc", 14.0, r#"<path d="M3 1h5.5L12 4.5V12a1 1 0 0 1-1 1H3a1 1 0 
 icon!(GLOBE, "ah-globe", 14.0, r#"<circle cx="7" cy="7" r="5.8" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M1.2 7h11.6M7 1.2c-2 2-2 9.6 0 11.6M7 1.2c2 2 2 9.6 0 11.6" stroke="currentColor" stroke-width="1.2" fill="none"/>"#);
 icon!(PLUG_SM, "ah-plug-sm", 14.0, r#"<path d="M5 1.5v3M9 1.5v3M3.2 4.5h7.6v2.4a3.8 3.8 0 0 1-7.6 0zM7 10.7v2.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/>"#);
 icon!(CHECK, "ah-check", 14.0, r#"<path d="M3 7.3l2.7 2.7L11 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+// Copy: two sheets, one over the other (SF Symbols' doc.on.doc / Adwaita's edit-copy).
+icon!(COPY, "ah-copy", 14.0, r#"<rect x="4.6" y="4.6" width="7.8" height="7.8" rx="1.8" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M9.4 2.6V2.4A1.8 1.8 0 0 0 7.6 0.6H3.4A1.8 1.8 0 0 0 1.6 2.4v4.2a1.8 1.8 0 0 0 1.8 1.8h.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/>"#);
 icon!(CROSS, "ah-cross", 14.0, r#"<path d="M4 4l6 6M10 4l-6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/>"#);
 icon!(WARN, "ah-warn", 16.0, r##"<path d="M8 1.3l7.3 12.7H0.7z" fill="currentColor"/><rect x="7.25" y="5.5" width="1.5" height="4.5" rx="0.75" fill="#1e1e1e"/><circle cx="8" cy="11.7" r="0.9" fill="#1e1e1e"/>"##);
 icon!(CLIP, "ah-clip", 16.0, r#"<path d="M12.5 7.3l-5.6 5.6a3.4 3.4 0 0 1-4.8-4.8l6-6a2.3 2.3 0 0 1 3.2 3.2l-6 6a1.1 1.1 0 0 1-1.6-1.6l5.5-5.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/>"#);

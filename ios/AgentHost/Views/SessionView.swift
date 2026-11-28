@@ -1248,10 +1248,27 @@ struct CodeBlock: View {
     let text: String
     var language: String? = nil
     var font: Font = .caption2.monospaced()
+    /// A Copy button in a header row over the code (a reply's code
+    /// blocks), so it never covers a line.
+    var copyable = false
+
+    @State private var copies = 0
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let language, !language.isEmpty {
+            if copyable {
+                HStack(spacing: 0) {
+                    Text(language ?? "")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    copyButton
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 2)
+                .padding(.top, 2)
+            } else if let language, !language.isEmpty {
                 Text(language)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -1268,6 +1285,37 @@ struct CodeBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .tertiarySystemBackground),
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// Copies the code; a checkmark and "Copied" for a moment after.
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = text
+            copies += 1
+        } label: {
+            if copied {
+                Label("Copied", systemImage: "checkmark")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+            } else {
+                Image(systemName: "doc.on.doc")
+                    .font(.footnote)
+                    .frame(width: 44)
+            }
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .accessibilityLabel(copied ? "Copied" : "Copy Code")
+        .sensoryFeedback(.success, trigger: copies)
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            copied = true
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copied = false }
+        }
     }
 }
 

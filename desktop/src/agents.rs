@@ -304,7 +304,7 @@ fn detail(s: &App, session: &str, a: &Subagent, t: &Theme, k: &Kit) -> El {
     c = c.child(col().w_full().gap(6.0).child(heading(t, "Steps")).child(steps));
 
     if !a.running() && !a.report.trim().is_empty() {
-        c = c.child(col().key("agent-report").w_full().gap(6.0).child(heading(t, "Report")).child(crate::session::reply(&a.report, false, t, k)));
+        c = c.child(col().key("agent-report").w_full().gap(6.0).child(heading(t, "Report")).child(crate::session::reply(&a.report, false, crate::session::text_width("agent-report"), t, k)));
     }
     c
 }

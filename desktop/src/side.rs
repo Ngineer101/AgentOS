@@ -50,7 +50,7 @@ pub fn content(s: &App, session: &str, t: &Theme, k: &Kit) -> El {
         (None, None) => col().child(t.small("No side questions.")),
     };
     let streaming = pending.is_some() || thread.is_some_and(|th| th.streaming());
-    let content = col().key("side-content").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).child(body.w_full().px(16.0).py(14.0));
+    let content = col().key("side-content").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).child(col().w_full().px(16.0).py(14.0).child(body.w_full()));
 
     col().key("side-pane").w_full().grow(1.0).min_h(0.0).child(bar).child(content).child(follow_up(s, t, streaming || thread.is_none()))
 }
@@ -112,7 +112,7 @@ fn tab(t: &Theme, session: &str, side_id: &str, title: &str, on: bool, busy: boo
 /// The questions and answers of one side conversation.
 fn conversation(t: &Theme, k: &Kit, th: &SideThread) -> El {
     let mac = t.mac();
-    let mut c = col().gap(12.0);
+    let mut c = col().key("side-conversation").gap(12.0);
     let n = th.turns.len();
     for (i, turn) in th.turns.iter().enumerate() {
         if !turn.question.is_empty() {
@@ -131,13 +131,13 @@ fn conversation(t: &Theme, k: &Kit, th: &SideThread) -> El {
         }
         let last = i + 1 == n;
         if !turn.answer.is_empty() {
-            c = c.child(crate::session::reply(&turn.answer, false, t, k).key(format!("side-answer-{}-{i}", th.side_id)));
+            c = c.child(crate::session::reply(&turn.answer, false, crate::session::text_width("side-conversation"), t, k).key(format!("side-answer-{}-{i}", th.side_id)));
         }
         if last && !turn.ended {
             if th.live.is_empty() {
                 c = c.child(row().key("side-thinking").gap(6.0).center_y().child(icon(&ic::SPINNER, 12.0).color(t.text2).looping(rune::LoopSpec::rotation(0.9))).child(t.small("Answering…")));
             } else {
-                c = c.child(crate::session::reply(&th.live, true, t, k).key("side-live"));
+                c = c.child(crate::session::reply(&th.live, true, crate::session::text_width("side-conversation"), t, k).key("side-live"));
             }
         }
         if let Some(e) = &turn.error {
