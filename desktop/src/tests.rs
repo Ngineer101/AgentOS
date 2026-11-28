@@ -3638,6 +3638,66 @@ fn opening_a_session_focuses_its_composer() {
     }
 }
 
+/// A press on the note box's padding, not just on its text, puts the keyboard in the note.
+#[test]
+fn a_press_anywhere_on_the_note_box_focuses_the_note() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let focused = |ui: &rune::Runtime<model::App>, key: &str| ui.elements().iter().any(|e| e.key.as_deref() == Some(key) && e.focused);
+    // Left, top, right, bottom.
+    let rect = |ui: &rune::Runtime<model::App>, key: &str| {
+        let [x, y, w, h] = ui.elements().iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not on screen")).rect;
+        [x, y, x + w, y + h]
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 1200.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "notes").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        let (b, p) = (rect(&ui, "note-field"), rect(&ui, "note-text"));
+        assert!(p[0] - b[0] >= 8.0 && p[1] - b[1] >= 6.0, "{look:?}: the box has padding around the text: {b:?} {p:?}");
+        let spots = [
+            ("the top left corner's padding", b[0] + 3.0, b[1] + 3.0),
+            ("the padding left of the text", b[0] + 3.0, (p[1] + p[3]) / 2.0),
+            ("the padding above the text", (b[0] + b[2]) / 2.0, b[1] + 2.0),
+            ("the right edge beside the text", b[2] - 3.0, (p[1] + p[3]) / 2.0),
+            ("the bottom edge", (b[0] + b[2]) / 2.0, b[3] - 2.0),
+        ];
+        for (what, x, y) in spots {
+            ui.update(|s, tx| {
+                s.note_edit.focused = false;
+                tx.blur();
+            });
+            ui.frame(0.016);
+            ui.frame(0.016);
+            assert!(!focused(&ui, "note-text"), "{look:?}: nothing has focus before the press on {what}");
+            ui.pointer_down(x, y);
+            ui.frame(0.016);
+            assert!(focused(&ui, "note-text"), "{look:?}: a press on {what} focuses the note as it goes down");
+            ui.pointer_up(x, y);
+            ui.frame(0.016);
+            let before = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+            let b2 = before.clone();
+            ui.update(move |s, _| *b2.borrow_mut() = s.note_edit.text.clone());
+            ui.key(rune::KeyEvent { key: rune::Key::Text("h".into()), mods: rune::Mods::default() });
+            ui.frame(0.016);
+            let typed = std::rc::Rc::new(std::cell::Cell::new(false));
+            let (t2, b3) = (typed.clone(), before.clone());
+            ui.update(move |s, _| {
+                let was = b3.borrow().clone();
+                t2.set(s.note_edit.text.len() == was.len() + 1 && s.note_edit.text.contains('h'));
+                s.note_edit.replace_text(was);
+            });
+            assert!(typed.get(), "{look:?}: typing after a press on {what} goes into the note");
+        }
+    }
+}
+
 /// A press anywhere on the composer's box that no button takes (its padding, the gaps in the
 /// row of controls) puts the keyboard in the message, as the button goes down.
 #[test]

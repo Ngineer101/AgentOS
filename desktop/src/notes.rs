@@ -293,7 +293,9 @@ fn editor(s: &App, t: &Theme) -> El {
         .on_submit(|s: &mut App, _: &mut Tx| s.note_edit.insert("\n"))
         // ⌘↩ / Ctrl+Enter saves; the window's other shortcuts still work here.
         .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| (ev.mods.alt || ev.mods.cmd || ev.mods.ctrl) && crate::commands::on_key(s, ev, tx));
-    let mut field = row().w_full().px(if mac { 10.0 } else { 12.0 }).py(if mac { 8.0 } else { 10.0 }).items_start().radius(t.box_radius).fill(t.field).child(rune::auto_grow(input, 10, 40));
+    // The whole box is the text field, as for the composer: a press on its padding focuses the
+    // note as the button goes down, with the caret at the nearer end.
+    let mut field = row().key("note-field").role("textbox").w_full().px(if mac { 10.0 } else { 12.0 }).py(if mac { 8.0 } else { 10.0 }).items_start().radius(t.box_radius).fill(t.field).child(rune::auto_grow(input, 10, 40));
     if mac {
         field = field.border(0.5, t.field_border);
     }
