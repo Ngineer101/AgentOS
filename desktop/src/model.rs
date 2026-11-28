@@ -760,6 +760,10 @@ pub struct App {
     /// The jump keys' modifier is held (⌘ on macOS, Alt on GNOME): the sidebar shows
     /// ⌘1…9 / Alt+1…9 in place of the ages.
     pub jump_held: bool,
+    /// The system says this window is the one in front, taking the keys.
+    pub window_focused: bool,
+    /// What the host was last told about you being at this app, and when (`client.presence`).
+    pub presence_told: Option<(bool, std::time::Instant)>,
     /// Save `collapsed` and `sidebar_w` to the prefs file (off in tests and offline snapshots).
     pub save_prefs: bool,
     /// The sidebar's width as dragged by its edge; `None` is the look's own.
@@ -925,6 +929,8 @@ pub fn init() -> App {
         show_all: HashSet::new(),
         hover_row: None,
         jump_held: false,
+        window_focused: false,
+        presence_told: None,
         save_prefs: false,
         sidebar_w: None,
         seen: None,
@@ -935,7 +941,34 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     serde_json::from_value(v).ok()
 }
 
+/// You are at the app while its window is in front and has had input this recently.
+pub const PRESENCE_IDLE: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+/// While you are, the host hears so again this often; it forgets after 150 seconds without.
+pub const PRESENCE_REPEAT: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl App {
+    /// Tell the host whether you are at this app, so it keeps notifications off your phone
+    /// while you are: when that changes, and again every minute while it holds (the host
+    /// stops believing an app that has gone quiet). `last_input` is when the window last
+    /// took a key, the pointer or the wheel.
+    pub fn tell_presence(&mut self, last_input: Option<std::time::Instant>, now: std::time::Instant) {
+        if self.conn != Conn::Connected {
+            // A new connection starts as "not here" on the host.
+            self.presence_told = None;
+            return;
+        }
+        let active = self.window_focused && last_input.is_some_and(|t| now.saturating_duration_since(t) < PRESENCE_IDLE);
+        let due = match self.presence_told {
+            None => active,
+            Some((told, at)) => told != active || (active && now.saturating_duration_since(at) >= PRESENCE_REPEAT),
+        };
+        if due {
+            // An older host doesn't know the method; it notifies the phone as before.
+            self.call(Tag::Quiet, m::CLIENT_PRESENCE, json!({"active": active}));
+            self.presence_told = Some((active, now));
+        }
+    }
+
     pub fn call(&self, tag: Tag, method: &'static str, params: Value) {
         if let Some(b) = &self.bridge {
             b.call(tag, method, params);
@@ -2216,6 +2249,7 @@ impl App {
             }
             FromHost::Connected { admin, remote } => {
                 self.conn = Conn::Connected;
+                self.presence_told = None;
                 self.admin = admin;
                 self.link_remote = remote.is_some();
                 if let Some(name) = remote {

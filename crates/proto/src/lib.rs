@@ -42,7 +42,9 @@ pub use types::*;
 /// 12: a browser per workspace (`browser.*`), admin only.
 /// 13: files agents send you (`agent.file` events, read with
 /// `attachment.read`), such as recordings of the browser.
-pub const PROTOCOL_VERSION: u32 = 13;
+/// 14: a desktop app says when you are at it (`client.presence`); phones are
+/// not notified meanwhile.
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

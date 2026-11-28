@@ -18,6 +18,9 @@
 //! key (ChaCha20-Poly1305) and opened on the phone by the app's notification
 //! service extension; Apple only carries the generic alert "A session needs
 //! you".
+//!
+//! Nothing is sent while you are at a desktop app ([`crate::presence`]): the
+//! app shows it already. A test notification is always sent.
 
 use crate::bus::BusMsg;
 use crate::ctx::Ctx;
@@ -386,6 +389,10 @@ impl Push {
             loop {
                 match rx.recv().await {
                     Ok(BusMsg::Event(ev)) => {
+                        // At a desktop app, you already see it there.
+                        if me.ctx.presence.anyone() {
+                            continue;
+                        }
                         if let Some((pref, content, collapse)) = me.content_for(&ev) {
                             // APNs may be slow; never hold up the bus.
                             let me = me.clone();

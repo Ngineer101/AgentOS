@@ -320,6 +320,15 @@ is refused. The host listened on no TCP port throughout.
   ffprobe reads, a viewer coming and going) pass. iOS **never compiled**;
   no pixels seen on desktop or iOS; not played on a real iPhone.
 
+- **No phone notifications while you are at the desktop app** (28 Nov 2026,
+  protocol 14). The desktop app tells the host (`client.presence`) while its
+  window is in front and has had input in the last three minutes, again
+  every minute; the host sends phones nothing meanwhile (test notifications
+  excepted). The host stops believing it when the connection closes or after
+  150 seconds of silence. Always on, no setting. Tested in process (host and
+  desktop); the end-to-end test through the APNs stand-in runs only in CI,
+  and it has not been tried with a real desktop and iPhone.
+
 ## Known issues
 
 - `agenthost-cli::remote::connect` reports why a tunnel closed only as text; the FFI parses the code out of it.

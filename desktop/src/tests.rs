@@ -4560,3 +4560,79 @@ fn a_reply_copies_its_code_and_scrolls_a_wide_table() {
     }
     std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
 }
+
+/// The host hears when you are at the app (its window in front, input in the last few
+/// minutes), so it keeps notifications off your phone meanwhile: once per change, and again
+/// each minute while it holds.
+#[test]
+fn the_host_hears_while_you_are_at_the_app() {
+    use crate::model::{PRESENCE_IDLE, PRESENCE_REPEAT};
+    use agenthost_proto::methods::CLIENT_PRESENCE;
+    use std::time::{Duration, Instant};
+    let mut app = demo("agent-files");
+    let (fake, _from_host, mut to_host) = bridge::Bridge::fake();
+    app.bridge = Some(fake);
+    app.conn = model::Conn::Connected;
+    let mut told = move || {
+        let mut all = vec![];
+        while let Ok(cmd) = to_host.try_recv() {
+            if let bridge::ToHost::Call { method, params, tag } = cmd {
+                if method == CLIENT_PRESENCE {
+                    assert_eq!(tag, bridge::Tag::Quiet, "an older host's refusal is not shown");
+                    all.push(params["active"].as_bool().unwrap());
+                }
+            }
+        }
+        all
+    };
+    let t0 = Instant::now();
+    let s = Duration::from_secs;
+
+    // Open behind another window, or in front and untouched: not here, and nothing to say.
+    app.tell_presence(Some(t0), t0);
+    app.window_focused = true;
+    app.tell_presence(None, t0);
+    assert_eq!(told(), [] as [bool; 0]);
+    // In front and in use: said once, then once a minute.
+    app.tell_presence(Some(t0), t0);
+    app.tell_presence(Some(t0), t0 + s(30));
+    assert_eq!(told(), [true]);
+    app.tell_presence(Some(t0 + s(50)), t0 + PRESENCE_REPEAT);
+    assert_eq!(told(), [true]);
+    // No input for a few minutes: you have walked away.
+    let quiet = t0 + s(50) + PRESENCE_IDLE;
+    app.tell_presence(Some(t0 + s(50)), quiet - s(1));
+    assert_eq!(told(), [true], "still here, a minute on");
+    app.tell_presence(Some(t0 + s(50)), quiet);
+    app.tell_presence(Some(t0 + s(50)), quiet + s(600));
+    assert_eq!(told(), [false]);
+    // Back, then to another window.
+    app.tell_presence(Some(quiet + s(700)), quiet + s(700));
+    app.window_focused = false;
+    app.tell_presence(Some(quiet + s(700)), quiet + s(701));
+    assert_eq!(told(), [true, false]);
+    // A new connection knows nothing: it is told again.
+    app.window_focused = true;
+    app.tell_presence(Some(quiet + s(702)), quiet + s(702));
+    assert_eq!(told(), [true]);
+    app.conn = model::Conn::Connecting;
+    app.tell_presence(Some(quiet + s(703)), quiet + s(703));
+    app.conn = model::Conn::Connected;
+    app.tell_presence(Some(quiet + s(704)), quiet + s(704));
+    assert_eq!(told(), [true]);
+
+    // The window's own focus is what counts.
+    let mut ui = crate::app().headless_runtime((1180.0, 760.0), rune::Env::default());
+    let front = |ui: &mut rune::Runtime<model::App>| {
+        ui.frame(0.016);
+        let seen = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen2 = seen.clone();
+        ui.update(move |s, _| seen2.set(s.window_focused));
+        seen.get()
+    };
+    assert!(!front(&mut ui));
+    ui.window_focus(true);
+    assert!(front(&mut ui));
+    ui.window_focus(false);
+    assert!(!front(&mut ui));
+}

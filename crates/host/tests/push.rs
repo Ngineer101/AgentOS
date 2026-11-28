@@ -330,3 +330,75 @@ async fn a_phone_sets_up_notifications_and_gets_sealed_ones_when_a_session_needs
     let all: PushStatus = desk.call(m::PUSH_CLEAR_KEY, json!({})).await.unwrap();
     assert!(!all.configured && all.key_id.is_none());
 }
+
+#[tokio::test]
+async fn a_phone_is_not_notified_while_you_are_at_a_desktop_app() {
+    let (apns, sent) = fake_apns().await;
+    let relay = DevRelay::start("127.0.0.1:0").await.unwrap();
+    let dir = short_tempdir();
+    let mut cfg = test_config(dir.path());
+    cfg.relay_url = Some(relay.url());
+    cfg.apns_url = Some(apns);
+    let th = TestHost::start_in(dir, cfg).await;
+    let state = pair_device(&th).await;
+    let (phone, _, _) = remote::connect(&state).await.unwrap();
+    let (desk, mut dn) = th.client().await;
+
+    let sk = SigningKey::random(&mut rand::rngs::OsRng);
+    let pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
+    let _: PushStatus = phone
+        .call(m::PUSH_SET_KEY, json!({"key_p8": pem, "key_id": "KEY1234567", "team_id": "TEAM123456"}))
+        .await
+        .unwrap();
+    let key = [7u8; 32];
+    let _: PushStatus = phone
+        .call(m::PUSH_REGISTER, json!({"token": TOKEN, "topic": "dev.agenthost.ios", "environment": "production", "key": URL_SAFE_NO_PAD.encode(key)}))
+        .await
+        .unwrap();
+    let _: PushStatus = phone
+        .call(m::PUSH_SET_PREFS, json!({"prefs": {"approvals": true, "turn_done": true}}))
+        .await
+        .unwrap();
+
+    let ws = th.workspace_id(&desk).await;
+    let sid = desk.create_session(&ws, AgentKind::Fake).await.unwrap().session_id;
+    wait_state(&desk, &sid, SessionState::Idle, T).await;
+    desk.subscribe(&sid, 0).await.unwrap();
+
+    // At the desktop: the turn ends and the phone stays quiet.
+    desk.request(m::CLIENT_PRESENCE, json!({"active": true})).await.unwrap();
+    desk.prompt(&sid, "one").await.unwrap();
+    collect_until(&mut dn, T, turn_end).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(sent.lock().unwrap().len(), 0);
+    // A test notification is asked for, so it is sent all the same.
+    let r: PushTestResult = phone.call(m::PUSH_TEST, json!({})).await.unwrap();
+    assert_eq!(r.sent, 1, "{:?}", r.errors);
+    wait_sent(&sent, 1).await;
+
+    // Away from it (another window, or no input for a while): the phone hears.
+    desk.request(m::CLIENT_PRESENCE, json!({"active": false})).await.unwrap();
+    desk.prompt(&sid, "two").await.unwrap();
+    collect_until(&mut dn, T, turn_end).await;
+    let s = wait_sent(&sent, 2).await;
+    assert_eq!(content(&key, &s[1]).body, "Fake agent: echo: two");
+
+    // A desktop app that goes away without saying so stops counting.
+    let (other, _on) = th.client().await;
+    other.request(m::CLIENT_PRESENCE, json!({"active": true})).await.unwrap();
+    desk.prompt(&sid, "three").await.unwrap();
+    collect_until(&mut dn, T, turn_end).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(sent.lock().unwrap().len(), 2);
+    drop(other);
+    drop(_on);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    desk.prompt(&sid, "four").await.unwrap();
+    collect_until(&mut dn, T, turn_end).await;
+    let s = wait_sent(&sent, 3).await;
+    assert_eq!(content(&key, &s[2]).body, "Fake agent: echo: four");
+
+    // It has to say which.
+    let e = phone.request(m::CLIENT_PRESENCE, json!({})).await.unwrap_err();
+    assert_eq!(e.code, codes::INVALID_PARAMS);
+}

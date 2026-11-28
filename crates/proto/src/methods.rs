@@ -133,6 +133,13 @@ pub const PUSH_UNREGISTER: &str = "push.unregister";
 pub const PUSH_SET_PREFS: &str = "push.set_prefs";
 pub const PUSH_TEST: &str = "push.test";
 
+/// A desktop app says whether you are at it: its window is focused and has had
+/// input in the last few minutes. It says so again every minute while that
+/// holds; the host forgets it after 150 seconds of silence or when the
+/// connection closes. While any connection is present, phones are not
+/// notified. Phones don't call this.
+pub const CLIENT_PRESENCE: &str = "client.presence";
+
 /// Automations: saved sessions that run on a schedule, from a webhook or by
 /// hand. Phones may manage them, except webhook triggers and pre-approved
 /// tools, which the host checks per field (admin only).
@@ -290,6 +297,8 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SCREEN_START | SCREEN_STOP | SCREEN_ATTACH
         // A device's own notifications; the key only lets the host talk to Apple.
         | PUSH_SET_KEY | PUSH_REGISTER | PUSH_UNREGISTER | PUSH_SET_PREFS | PUSH_TEST
+        // Keeps notifications off phones while it holds, as unregistering them would.
+        | CLIENT_PRESENCE
         // A deferred session.create + session.prompt. Webhook triggers and
         // pre-approved tools widen policy: the host requires admin for those.
         | AUTOMATION_CREATE | AUTOMATION_UPDATE | AUTOMATION_DELETE | AUTOMATION_RUN_NOW

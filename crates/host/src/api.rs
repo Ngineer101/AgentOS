@@ -118,10 +118,13 @@ struct Conn {
     browser_tabs: HashMap<String, crate::browser::Attachment>,
     greeted: bool,
     pending_after: Option<After>,
+    /// This connection in `Ctx::presence`.
+    presence: u64,
 }
 
 impl Drop for Conn {
     fn drop(&mut self) {
+        self.host.ctx.presence.gone(self.presence);
         for (_, t) in self.subs.drain() {
             t.abort();
         }
@@ -140,7 +143,9 @@ pub async fn serve_connection(
     outbound: mpsc::Sender<String>,
 ) {
     let mut bus = host.ctx.bus.subscribe();
+    let presence = host.ctx.presence.connection();
     let mut conn = Conn {
+        presence,
         host,
         principal,
         out: outbound,
@@ -512,6 +517,11 @@ impl Conn {
             m::SCREEN_ATTACH => Err(RpcError::invalid_params(
                 "screen.attach must be the first message on a new device tunnel",
             )),
+            m::CLIENT_PRESENCE => {
+                let pp: ClientPresenceParams = params(p)?;
+                h.ctx.presence.set(self.presence, pp.active);
+                Ok(json!({}))
+            }
             m::PUSH_STATUS => to_value(h.push.status(self.principal.device_id.as_deref())?),
             m::PUSH_SET_KEY => {
                 h.push.set_key(params(p)?, device_display_name(&self.principal.label))?;

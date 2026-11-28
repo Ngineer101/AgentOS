@@ -21,6 +21,7 @@ pub mod installer;
 pub mod mcp;
 pub mod mp4;
 pub mod notes;
+pub mod presence;
 pub mod profiles;
 pub mod prstate;
 pub mod projects;

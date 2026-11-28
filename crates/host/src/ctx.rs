@@ -32,6 +32,8 @@ pub struct Ctx {
     /// the agents at the same time as the host; an agent that exits then is
     /// the host stopping, not the session failing.
     pub stopping: AtomicBool,
+    /// Whether you are at a desktop app, which keeps notifications off phones.
+    pub presence: crate::presence::Presence,
 }
 
 impl Ctx {

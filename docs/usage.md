@@ -95,6 +95,12 @@ ask, when an agent finishes its turn or a session fails). Turn them on while
 pairing or in Settings → Notifications; there is nothing to set up on the
 host.
 
+While you are at the desktop app, the phone stays quiet: the app already
+shows what a notification would say. "At the app" means its window is in
+front and you have typed, clicked or moved the pointer in it in the last
+three minutes. Switch to another window, walk away or close the app and
+notifications reach the phone again. There is no setting for this.
+
 Apple accepts notifications for an app only with the APNs key of the team
 that signs it, so the relay of whoever publishes the app holds that key and
 passes notifications on to Apple

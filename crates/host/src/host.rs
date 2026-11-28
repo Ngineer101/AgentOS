@@ -109,6 +109,7 @@ impl Host {
             uploads,
             voice,
             stopping: Default::default(),
+            presence: Default::default(),
         });
         let sessions = SessionManager::new(ctx.clone());
         let screen = crate::screen::Screen::new(ctx.clone());

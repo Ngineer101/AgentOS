@@ -1624,6 +1624,12 @@ pub struct PushSetPrefsParams {
     pub prefs: PushPrefs,
 }
 
+/// `client.presence`: whether you are at this desktop app right now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClientPresenceParams {
+    pub active: bool,
+}
+
 /// `push.test`: send a test notification. A device tests itself; the desktop
 /// names one (`device_id`) or, leaving it out, every registered device.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

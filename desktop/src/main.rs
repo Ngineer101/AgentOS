@@ -54,6 +54,9 @@ fn hostname() -> String {
 
 fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     let changed = s.drain();
+    // Every pass comes at least each 30 seconds (the wake at the end), often enough for the
+    // host to keep believing it and to notice within the minute that you have stopped.
+    s.tell_presence(rune::last_input(), std::time::Instant::now());
     // A terminal you asked for wins over the composer of the session it opened in.
     let prompt = s.take_prompt_focus();
     if s.take_terminal_focus() {
@@ -121,6 +124,13 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     commands::on_key(s, ev, tx)
 }
 
+/// The window came to the front or left it. The host hears at once, so a session that needs
+/// you a moment after you switch away reaches your phone.
+fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
+    s.window_focused = focused;
+    s.tell_presence(rune::last_input(), std::time::Instant::now());
+}
+
 /// Holding the jump keys' modifier alone (⌘ on macOS, Alt on GNOME) shows their numbers.
 fn on_modifiers(s: &mut App, m: rune::Mods, _: &mut Tx) {
     let held = if s.look.mac() { m.cmd && !m.alt && !m.shift && !m.ctrl } else { m.alt && !m.ctrl && !m.shift && !m.logo };
@@ -151,6 +161,7 @@ pub(crate) fn app() -> rune::App<App> {
     })
     .chrome(chrome)
     .on_modifiers(on_modifiers)
+    .on_focus(on_focus)
     .standard_menus();
     if look.mac() {
         for item in commands::menu_bar() {
