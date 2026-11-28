@@ -1,0 +1,23 @@
+crates/host/src/gitremote.rs
+  s_5df80d26e52e22::t_046f57768ba167 462-464,687-745
+crates/host/src/worktree.rs
+  s_5df80d26e52e22::t_5b07de157f8fb9 29-31,146-204,209-210,218-220,784-908
+docs/security.md
+  s_5df80d26e52e22::t_023a0237e0bb76 54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4a5477e03e6b9706c21cd49e116b9235f1caafd3",
+  "prompts": {},
+  "sessions": {
+    "s_5df80d26e52e22": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_5df80d26e52e22",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
