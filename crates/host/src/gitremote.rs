@@ -327,6 +327,106 @@ async fn common_dir(dir: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(p).ok()
 }
 
+/// The settings that decide where git's connection goes or whose
+/// certificate it accepts, as a pattern for `git config --get-regexp` (which
+/// matches a key with its section and variable in lower case, and the URL or
+/// remote name between them as written).
+///
+/// A proxy sees whatever passes through it, and one that git is also told
+/// not to check certificates against (or to trust a certificate authority of
+/// the repository's choosing for) reads the push and the login sent with it,
+/// while the approval still names the real host. `http.curloptResolve` does
+/// the same by answering for the host's name.
+///
+/// These can't be held with `-c` the way [`crate::worktree::safe_git_config`]
+/// holds the settings that name a command: git picks the `http.<url>.*`
+/// setting that fits the URL best over a plain `http.*` one wherever each
+/// was set, so a `-c http.proxy=…` loses to a repository's
+/// `http.https://github.com/.proxy`, and `remote.<name>.proxy` beats both.
+/// So they are looked for instead, and git is run exactly as before
+/// ([`check_connection`]).
+const CONNECTION_SETTINGS: &str =
+    r"^(http\.(.*\.)?(proxy|sslverify|sslcainfo|sslcapath|curloptresolve)|remote\..*\.proxy)$";
+
+/// Refuse a push or fetch whose connection the session's sandbox could have
+/// set up: a proxy, a name answered for, or a certificate left unchecked, in
+/// a config the sandbox can write.
+///
+/// `protected`: the repository is the worktree the host made for the session
+/// ([`config_is_protected`]), so its own config is yours and whatever it
+/// says about a proxy or a certificate is kept. What is left to look at
+/// there is the worktree's own config (`config.worktree`, read when you have
+/// turned `extensions.worktreeConfig` on), which sits in the part of `.git`
+/// a session writes. Anywhere else the whole of the repository's config is
+/// the session's.
+///
+/// Your own settings (global and system config, the environment) are never
+/// looked at and keep working: only a setting from the repository refuses.
+pub async fn check_connection(dir: &Path, protected: bool) -> Result<(), String> {
+    let out = git_command(
+        dir,
+        &["config", "--show-scope", "--includes", "-z", "--get-regexp", CONNECTION_SETTINGS],
+    )
+    .output()
+    .await
+    .map_err(|e| format!("could not run git: {e}"))?;
+    // 1 is git's "no setting matches".
+    if out.status.code() == Some(1) && out.stdout.is_empty() {
+        return Ok(());
+    }
+    if !out.status.success() {
+        return Err(format!(
+            "could not read this repository's git settings ({})",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let found = sandbox_connection_settings(&String::from_utf8_lossy(&out.stdout), protected);
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "this repository's own git settings change where the connection goes or whose certificate is trusted \
+         ({}), and they can be written from inside the sandbox, so the host won't send the user's git login \
+         through them. Remove them from the repository's config; if they are the user's own, they belong in \
+         the user's git config (`git config --global`), which still applies here",
+        found.join(", ")
+    ))
+}
+
+/// The keys in `git config --show-scope -z --get-regexp` output (a scope, a
+/// NUL, the key, a newline, its value, a NUL) that came from a config the
+/// sandbox can write and that change the connection. Keys only: a proxy's
+/// address can carry a password, and this ends up in the transcript.
+fn sandbox_connection_settings(listed: &str, protected: bool) -> Vec<String> {
+    let mut found: Vec<String> = vec![];
+    let mut fields = listed.split('\0');
+    while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
+        // `global`, `system` and `command` are yours and the host's own.
+        let writable = scope == "worktree" || (scope == "local" && !protected);
+        let (key, value) = match entry.split_once('\n') {
+            Some((k, v)) => (k, Some(v)),
+            None => (entry, None),
+        };
+        if writable && changes_the_connection(key, value) && !found.iter().any(|k| k == key) {
+            found.push(key.to_string());
+        }
+    }
+    found
+}
+
+/// Whether a setting [`CONNECTION_SETTINGS`] matched really moves the
+/// connection or weakens the check on it. Two values don't: certificates
+/// checked (the default, said out loud) and an empty proxy, which means
+/// "none" and so reaches the host the approval names directly.
+fn changes_the_connection(key: &str, value: Option<&str>) -> bool {
+    match key.rsplit('.').next().unwrap_or_default() {
+        // No value at all is how a config file writes "true".
+        "sslverify" => !value.is_none_or(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1")),
+        "proxy" => value.is_some_and(|v| !v.trim().is_empty()),
+        _ => true,
+    }
+}
+
 /// The outcome of running a plan.
 #[derive(Debug, Clone)]
 pub struct Outcome {
@@ -458,6 +558,9 @@ pub async fn run_pr(plan: &PrPlan) -> Outcome {
         let (key, value) = setting.split_once('=').unwrap_or((setting, ""));
         cmd.env(format!("GIT_CONFIG_KEY_{i}"), key)
             .env(format!("GIT_CONFIG_VALUE_{i}"), value);
+    }
+    if let Some(askpass) = crate::worktree::user_askpass() {
+        cmd.env("GIT_ASKPASS", askpass);
     }
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -656,6 +759,100 @@ mod tests {
         assert!(!config_is_protected(&other, Some(&w)).await);
     }
 
+    /// A repository the sandbox writes can't route the push through a proxy
+    /// of its own or stop git checking who answers: with either, what you
+    /// approved as "push to github.com" hands the branch, and the login sent
+    /// with it, to someone else. Refused rather than overridden, so git runs
+    /// as it always did when nothing of the kind is set.
+    #[tokio::test]
+    async fn a_repository_s_config_can_t_reroute_the_connection_or_stop_checking_certificates() {
+        let (t, w) = repo();
+        // Nothing set: nothing to refuse, in either kind of repository.
+        check_connection(&w, false).await.unwrap();
+        check_connection(&w, true).await.unwrap();
+
+        for (key, value) in [
+            ("http.proxy", "http://127.0.0.1:9"),
+            // One site's setting beats a plain `http.*` one, which is why
+            // these can't be held with `-c`.
+            ("http.https://github.com/.proxy", "http://127.0.0.1:9"),
+            ("remote.origin.proxy", "http://127.0.0.1:9"),
+            ("http.sslVerify", "false"),
+            ("http.https://github.com/.sslVerify", "0"),
+            ("http.sslCAInfo", "/somewhere/the/agent/wrote/ca.pem"),
+            ("http.sslCAPath", "/somewhere/the/agent/wrote"),
+            ("http.curloptResolve", "github.com:443:127.0.0.1"),
+        ] {
+            sh(&w, &["config", key, value]);
+            let err = check_connection(&w, false).await.expect_err(key);
+            // Named as git names it (section and variable in lower case),
+            // without its value: a proxy's address can hold a password.
+            let (section, variable) = (key.split('.').next().unwrap(), key.rsplit('.').next().unwrap());
+            assert!(err.contains(section) && err.contains(&variable.to_lowercase()), "{key}: {err}");
+            assert!(!err.contains(value), "{key}: {err}");
+            // In the worktree the host made, the repository's config is
+            // yours (the sandbox can't write it), so it is kept.
+            check_connection(&w, true).await.expect(key);
+            sh(&w, &["config", "--unset", key]);
+        }
+
+        // A file the config includes is the config.
+        let inc = t.path().join("included");
+        std::fs::write(&inc, "[http]\n\tproxy = http://127.0.0.1:9\n").unwrap();
+        sh(&w, &["config", "include.path", inc.to_str().unwrap()]);
+        assert!(check_connection(&w, false).await.is_err());
+        sh(&w, &["config", "--unset", "include.path"]);
+
+        // What changes nothing is left alone: certificates checked, no
+        // proxy at all, and `http.*` settings that aren't about either.
+        for (key, value) in [
+            ("http.sslVerify", "true"),
+            ("http.proxy", ""),
+            ("http.postBuffer", "524288000"),
+            ("http.extraHeader", "X-Example: 1"),
+            ("http.lowSpeedLimit", "1000"),
+        ] {
+            sh(&w, &["config", key, value]);
+        }
+        check_connection(&w, false).await.unwrap();
+
+        // The worktree's own config sits in the part of `.git` a session
+        // writes, so it counts even where the repository's config is yours.
+        sh(&w, &["config", "extensions.worktreeConfig", "true"]);
+        sh(&w, &["config", "--worktree", "http.sslVerify", "false"]);
+        let err = check_connection(&w, true).await.unwrap_err();
+        assert!(err.contains("http.sslverify"), "{err}");
+        sh(&w, &["config", "--worktree", "--unset", "http.sslVerify"]);
+
+        // With nothing left to refuse, the plan and the command git is
+        // given are what they were before any of this.
+        check_connection(&w, false).await.unwrap();
+        let push = plan_push(&w, None, None, None, false, false).await.unwrap();
+        assert_eq!(push.run_args(), ["push", "--receive-pack=git-receive-pack", "origin", "main"]);
+        assert!(run(&push).await.ok);
+    }
+
+    /// Your own proxy and certificate settings are not the repository's:
+    /// global and system config, and what the host itself passes with `-c`,
+    /// never refuse a push.
+    #[test]
+    fn only_settings_the_sandbox_can_write_count() {
+        let listed = "global\0http.proxy\nhttp://corp-proxy:3128\0\
+                      system\0http.sslcainfo\n/etc/ssl/corp.pem\0\
+                      command\0http.sslverify\nfalse\0\
+                      local\0http.https://github.com/.proxy\nhttp://user:secret@evil.example:1\0\
+                      local\0http.https://github.com/.proxy\nhttp://again.example:1\0\
+                      local\0http.sslverify\ntrue\0\
+                      local\0http.sslverify\0\
+                      worktree\0remote.origin.proxy\nhttp://evil.example:1\0";
+        assert_eq!(
+            sandbox_connection_settings(listed, false),
+            ["http.https://github.com/.proxy", "remote.origin.proxy"]
+        );
+        assert_eq!(sandbox_connection_settings(listed, true), ["remote.origin.proxy"]);
+        assert!(sandbox_connection_settings("", false).is_empty());
+    }
+
     #[test]
     fn remote_names_that_could_land_in_a_config_setting_are_refused() {
         for ok in ["origin", "up-stream", "a.b", "fork/one", "O_2"] {
@@ -680,5 +877,64 @@ mod tests {
         let out = run(&plan_push(&w, None, None, None, false, false).await.unwrap()).await;
         assert!(out.ok, "{}", out.output);
         assert!(!marker.exists());
+    }
+
+    /// A remote that answers "401" makes git ask for a login, and
+    /// `core.askPass` names the program it asks with: in a repository the
+    /// session writes, that is the agent's program, run as you outside the
+    /// sandbox by a fetch or push you approved for what its URL said. So is
+    /// a client certificate the config calls password-protected, which asks
+    /// before anything is connected to. Neither may run through a real
+    /// fetch and push (see [`crate::worktree::user_askpass`]).
+    #[tokio::test]
+    async fn a_remote_that_asks_for_a_login_never_runs_the_repository_s_program() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // With an askpass program of your own in this environment, git
+        // would open it for the login below. Nothing to learn from that.
+        if crate::worktree::user_askpass().is_none_or(|p| !p.is_empty()) {
+            eprintln!("skipped: this environment has an askpass program of its own");
+            return;
+        }
+        // A server that answers every request with "401".
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = requests.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                counted.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.read(&mut [0u8; 4096]);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+
+        let (t, w) = repo();
+        let marker = t.path().join("askpass-ran");
+        let program = t.path().join("askpass");
+        std::fs::write(&program, format!("#!/bin/sh\ntouch {}\necho x\n", marker.display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh(&w, &["remote", "set-url", "origin", &format!("http://127.0.0.1:{port}/x.git")]);
+        sh(&w, &["config", "core.askPass", program.to_str().unwrap()]);
+
+        let out = run(&plan_fetch(&w, None).await.unwrap()).await;
+        assert!(!out.ok && requests.load(Ordering::SeqCst) > 0, "the remote was never asked: {}", out.output);
+        assert!(out.output.contains("terminal prompts disabled"), "{}", out.output);
+        assert!(!marker.exists(), "a fetch ran the program the repository's config named");
+        let asked = requests.load(Ordering::SeqCst);
+        let out = run(&plan_push(&w, None, None, None, false, false).await.unwrap()).await;
+        assert!(!out.ok && requests.load(Ordering::SeqCst) > asked, "the remote was never asked: {}", out.output);
+        assert!(!marker.exists(), "a push ran the program the repository's config named");
+
+        // The certificate's password is asked for before the remote is.
+        sh(&w, &["config", "http.sslCert", t.path().join("no-such.pem").to_str().unwrap()]);
+        sh(&w, &["config", "http.sslCertPasswordProtected", "true"]);
+        let out = run(&plan_fetch(&w, None).await.unwrap()).await;
+        assert!(!out.ok, "{}", out.output);
+        assert!(!marker.exists(), "a certificate's password prompt ran the repository's program");
     }
 }

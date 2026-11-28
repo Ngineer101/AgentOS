@@ -26,7 +26,9 @@ use tokio::process::Command;
 /// `-c` wins over every config file, so these hold whatever the repository
 /// says. They are also passed on to the git commands git itself starts
 /// (through `GIT_CONFIG_PARAMETERS`), so a local `upload-pack` gets them
-/// too. `remote.<name>.uploadpack` and `.receivepack` can't be pinned here —
+/// too. `core.askPass` is held through the environment instead, where it
+/// keeps git's own order ([`user_askpass`]).
+/// `remote.<name>.uploadpack` and `.receivepack` can't be pinned here —
 /// their key contains the remote's name, and a `-c` for a key the repository
 /// also sets only competes with it — so
 /// [`crate::gitremote::Plan::run_args`] pins those on the command line.
@@ -141,12 +143,71 @@ fn git_config(args: &[&str], env: &[(&str, &str)]) -> String {
     }
 }
 
+/// The program git starts to ask for a login when no credential helper has
+/// one, as the value for `GIT_ASKPASS`: yours, never the repository's.
+///
+/// `core.askPass` names that program, and git runs it as you whenever it
+/// needs a username or password it wasn't given: a remote that answers
+/// "401", or a client certificate the config calls password-protected,
+/// which asks before anything is connected to. A session writes its
+/// repository's config whenever that repository isn't the protected
+/// worktree the host made for it.
+///
+/// git looks for the program in a fixed order: `GIT_ASKPASS` in the
+/// environment, then `core.askPass`, then `SSH_ASKPASS` in the environment.
+/// The repository can only speak in the middle, so the answer that order
+/// gives without the repository is put at the front, where config can't
+/// reach: your own `core.askPass` (global and system config, which no
+/// sandbox can write), else `SSH_ASKPASS` (the password window a desktop
+/// sets up), else nothing. An empty `-c core.askPass=` would drop the
+/// repository's too, but it also ends git's search there, and the
+/// `SSH_ASKPASS` window would stop appearing.
+///
+/// `None`: the host's environment has `GIT_ASKPASS` already. git uses it
+/// before any config, so there is nothing to hold and nothing is changed.
+/// Read once.
+pub(crate) fn user_askpass() -> Option<&'static std::ffi::OsStr> {
+    static ASKPASS: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+    ASKPASS
+        .get_or_init(|| build_user_askpass(&[], std::env::var_os("GIT_ASKPASS"), std::env::var_os("SSH_ASKPASS")))
+        .as_deref()
+}
+
+/// [`user_askpass`], for a host whose environment has these two variables,
+/// reading your config with `env` added to git's environment (tests point
+/// it at a config of their own).
+fn build_user_askpass(
+    env: &[(&str, &str)],
+    git_askpass: Option<std::ffi::OsString>,
+    ssh_askpass: Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    if git_askpass.is_some() {
+        return None;
+    }
+    // Your own config wins over the system's, as it does for git. A value
+    // you set to nothing counts: git stops at it, and so does this.
+    let configured = ["--global", "--system"].iter().find_map(|scope| {
+        let out = std::process::Command::new("git")
+            .args(["config", scope, "--includes", "--get", "core.askPass"])
+            .envs(env.iter().copied())
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        let value = String::from_utf8_lossy(&out.stdout);
+        out.status
+            .success()
+            .then(|| std::ffi::OsString::from(value.strip_suffix('\n').unwrap_or(&value)))
+    });
+    Some(configured.or(ssh_askpass).unwrap_or_default())
+}
+
 /// `git -C <dir> <args>` as the host runs it, outside any sandbox: nothing
 /// from the repository runs (no hooks, e.g. `post-checkout` on `worktree
 /// add` or `pre-push`, which a repository can point into files the agent
 /// writes; no fsmonitor command, no command from its config at all, see
-/// [`safe_git_config`]), and the host's own environment can't point git
-/// somewhere else or make it prompt.
+/// [`safe_git_config`] and [`user_askpass`]), and the host's own environment
+/// can't point git somewhere else or make it prompt.
 pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir);
@@ -154,6 +215,9 @@ pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
         cmd.arg("-c").arg(c);
     }
     cmd.args(args);
+    if let Some(askpass) = user_askpass() {
+        cmd.env("GIT_ASKPASS", askpass);
+    }
     for v in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -716,5 +780,130 @@ mod tests {
         // The repository's helpers answered for neither, and never ran.
         assert!(!github.contains("theirs") && !other.contains("theirs"), "{github}{other}");
         assert!(!marker.exists(), "a helper the repository's config named ran");
+    }
+
+    /// `core.askPass` names the program git starts when it needs a login
+    /// nobody gave it, so a repository's must never be the one that runs,
+    /// and yours must be exactly the one that ran before: whatever plain
+    /// git would start in a repository that says nothing is what the host
+    /// starts in one that names its own. Checked with git itself, asked for
+    /// a login the way a push asks, for every way you might have set one.
+    #[test]
+    fn the_program_that_asks_for_a_login_is_yours_and_never_the_repository_s() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let log = t.path().join("asked");
+        let program = |name: &str| -> String {
+            let p = t.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\necho {name} >> {}\necho answer\n", log.display())).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.display().to_string()
+        };
+        let (yours, system, window, theirs) = (program("yours"), program("system"), program("window"), program("theirs"));
+        let sh = |dir: &Path, args: &[&str]| {
+            let s = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+            assert!(s.status.success(), "{args:?}: {}", String::from_utf8_lossy(&s.stderr));
+        };
+        // A repository that says nothing, and one that names a program.
+        let (plain, hostile) = (t.path().join("plain"), t.path().join("hostile"));
+        for r in [&plain, &hostile] {
+            std::fs::create_dir(r).unwrap();
+            sh(r, &["init", "-q"]);
+        }
+        sh(&hostile, &["config", "core.askPass", &theirs]);
+
+        // Which programs ran when git was asked for a login nobody has, and
+        // what git said. `held`: as the host runs git, in the hostile
+        // repository; otherwise plain git, in the plain one.
+        let asked = |held: bool, global: &str, system_config: &str, git_askpass: Option<&str>, ssh_askpass: Option<&str>| {
+            use std::io::Write;
+            let (g, s) = (t.path().join("gitconfig"), t.path().join("system-gitconfig"));
+            std::fs::write(&g, global).unwrap();
+            std::fs::write(&s, system_config).unwrap();
+            let env = [("GIT_CONFIG_GLOBAL", g.to_str().unwrap()), ("GIT_CONFIG_SYSTEM", s.to_str().unwrap())];
+            let _ = std::fs::remove_file(&log);
+            let mut cmd = std::process::Command::new("git");
+            cmd.arg("-C").arg(if held { &hostile } else { &plain });
+            if held {
+                for c in build_safe_git_config(&env) {
+                    cmd.arg("-c").arg(c);
+                }
+            }
+            // The host's environment, as this case has it.
+            cmd.args(["credential", "fill"]).envs(env).env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS");
+            if let Some(p) = git_askpass {
+                cmd.env("GIT_ASKPASS", p);
+            }
+            if let Some(p) = ssh_askpass {
+                cmd.env("SSH_ASKPASS", p);
+            }
+            if held {
+                if let Some(p) = build_user_askpass(&env, git_askpass.map(Into::into), ssh_askpass.map(Into::into)) {
+                    cmd.env("GIT_ASKPASS", p);
+                }
+            }
+            let mut child = cmd
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"protocol=https\nhost=example.org\n\n").unwrap();
+            let out = child.wait_with_output().unwrap();
+            let mut ran: Vec<String> = std::fs::read_to_string(&log).unwrap_or_default().lines().map(str::to_string).collect();
+            ran.dedup();
+            (ran, out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
+        };
+
+        let set = |program: &str| format!("[core]\n\taskPass = {program}\n");
+        let cases: &[(&str, String, String, Option<&str>, Option<&str>, &[&str])] = &[
+            ("nothing of yours", String::new(), String::new(), None, None, &[]),
+            ("your core.askPass", set(&yours), String::new(), None, None, &["yours"]),
+            ("the system's core.askPass", String::new(), set(&system), None, None, &["system"]),
+            ("yours over the system's", set(&yours), set(&system), None, None, &["yours"]),
+            // What a flat `-c core.askPass=` would have broken.
+            ("a desktop's SSH_ASKPASS", String::new(), String::new(), None, Some(&window), &["window"]),
+            ("your core.askPass before SSH_ASKPASS", set(&yours), String::new(), None, Some(&window), &["yours"]),
+            ("GIT_ASKPASS before everything", set(&yours), String::new(), Some(&window), Some(&system), &["window"]),
+            ("a GIT_ASKPASS set to nothing", set(&yours), String::new(), Some(""), Some(&window), &[]),
+            ("a core.askPass you set to nothing", "[core]\n\taskPass =\n".into(), set(&system), None, Some(&window), &[]),
+        ];
+        for (what, global, system_config, git_askpass, ssh_askpass, expect) in cases {
+            let before = asked(false, global, system_config, *git_askpass, *ssh_askpass);
+            let held = asked(true, global, system_config, *git_askpass, *ssh_askpass);
+            assert_eq!(before.0, *expect, "{what}: plain git is not what this test thinks it is: {}", before.2);
+            assert_eq!(held.0, before.0, "{what}: the host starts a different program than git did: {}", held.2);
+            assert_eq!(held.1, before.1, "{what}: {}", held.2);
+            assert!(!held.0.iter().any(|p| p == "theirs"), "{what}: the repository's program ran");
+            if expect.is_empty() {
+                assert!(held.2.contains("terminal prompts disabled"), "{what}: {}", held.2);
+            }
+        }
+        // And the test has teeth: without the hold, the repository's runs.
+        let (g, s) = (t.path().join("gitconfig"), t.path().join("system-gitconfig"));
+        std::fs::write(&g, "").unwrap();
+        std::fs::write(&s, "").unwrap();
+        let _ = std::fs::remove_file(&log);
+        let mut child = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&hostile)
+            .args(["-c", "credential.helper=", "credential", "fill"])
+            .env("GIT_CONFIG_GLOBAL", &g)
+            .env("GIT_CONFIG_SYSTEM", &s)
+            .env_remove("GIT_ASKPASS")
+            .env_remove("SSH_ASKPASS")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        {
+            use std::io::Write;
+            child.stdin.take().unwrap().write_all(b"protocol=https\nhost=example.org\n\n").unwrap();
+        }
+        child.wait().unwrap();
+        assert!(std::fs::read_to_string(&log).unwrap_or_default().contains("theirs"));
     }
 }

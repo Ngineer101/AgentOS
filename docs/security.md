@@ -51,8 +51,16 @@ outside the sandbox.
   in, a repository inside the session's folder, a shared folder, a quick
   task) the settings are the agent's, and a fetch there asks. Git is run so
   that nothing in those settings can name a command for it to run, whichever
-  folder it is: no hooks, no `sshCommand`, no credential helper, no proxy
+  folder it is: no hooks, no `sshCommand`, no credential helper or `askPass` program, no proxy
   command, no transport helper, no submodules.
+  A proxy, or a certificate left unchecked, is not a command but does the
+  same harm quietly: the approval names the real host while the push and the
+  login git sends pass through someone else. So where the sandbox can write
+  the repository's settings, a push or fetch is refused while they hold an
+  `http` proxy, `sslVerify` off, a certificate authority of their own, or
+  `curloptResolve` (checked before you are asked and again after you
+  answer). Your own git config's proxy and certificates are untouched, and
+  so are those of the repository the session's worktree came from.
 - **Any other command that needs your logins** (`gh pr edit`,
   `gh issue create`, a deploy CLI) goes through `agenthost__run_command`: you
   see the exact argument list and its input, and the host runs it as you in
