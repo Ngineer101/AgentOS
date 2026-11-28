@@ -1,0 +1,21 @@
+desktop/src/notes.rs
+  s_9e1431892f5138::t_a07168065f14cc 296-298
+desktop/src/tests.rs
+  s_9e1431892f5138::t_2bf8630a22d0f6 3641-3700
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9b937fec478562012dde061efb8ffc5bc851e03a",
+  "prompts": {},
+  "sessions": {
+    "s_9e1431892f5138": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_9e1431892f5138",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
