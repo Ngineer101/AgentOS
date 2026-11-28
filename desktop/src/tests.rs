@@ -3638,20 +3638,17 @@ fn opening_a_session_focuses_its_composer() {
     }
 }
 
-/// Each passage goes in quoted, its reply under it, and the message last.
+/// A passage is quoted line by line, blank lines kept.
 #[test]
-fn replies_quote_each_passage_above_the_message() {
-    let r = |id: u64, quote: &str, reply: &str| model::QuoteReply { id, quote: quote.into(), reply: rune::TextEdit::new(reply) };
-    let replies = [r(1, "  The cache never expires.\n", " Make it expire after a day. "), r(2, "Step one\n\nStep two", "")];
-    assert_eq!(model::with_replies(&replies, " Then run the tests. "), "> The cache never expires.\n\nMake it expire after a day.\n\n> Step one\n>\n> Step two\n\nThen run the tests.");
-    assert_eq!(model::with_replies(&replies[..1], ""), "> The cache never expires.\n\nMake it expire after a day.");
-    assert_eq!(model::with_replies(&[], "Just this"), "Just this");
+fn a_passage_is_quoted_in_markdown() {
+    assert_eq!(model::quoted("  The cache never expires.  \n"), "> The cache never expires.");
+    assert_eq!(model::quoted("Step one\n\nStep two"), "> Step one\n>\n> Step two");
 }
 
-/// Selecting text in the transcript offers Reply; each reply waits over the composer with
-/// its own field, and Return sends them all, with the message, as one prompt.
+/// Selecting text in the transcript offers Reply, which quotes it in the message box with the
+/// caret under it. Each reply adds to the message; only sending sends it, all in one.
 #[test]
-fn selected_text_can_be_replied_to_and_all_replies_go_in_one_message() {
+fn replying_to_selected_text_quotes_it_in_the_message_and_sends_nothing_yet() {
     use crate::look::Look;
     let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
@@ -3721,50 +3718,33 @@ fn selected_text_can_be_replied_to_and_all_replies_go_in_one_message() {
             ui.pointer_up(bx, by);
             tick(ui, 3);
         };
+        let pending = |ui: &mut rune::Runtime<model::App>| read(ui, &|s| s.transcripts.get("ses_1").map_or(0, |t| t.pending.len()).to_string());
+        let before = pending(&mut ui);
+        let prompt = |ui: &mut rune::Runtime<model::App>| read(ui, &|s| s.prompt.text.clone());
+        ui.update(|s, _| s.prompt.replace_text("Two things.\n"));
         pick(&mut ui, &first);
-        let q1 = read(&mut ui, &|s| s.replies.get("ses_1").and_then(|r| r.first()).map(|r| r.quote.clone()).unwrap_or_default());
-        assert!(q1.len() > 3 && first.text.as_deref().unwrap().starts_with(&q1), "{look:?}: the passage is the selected start of the text: {q1:?}");
+        let q1 = prompt(&mut ui);
+        let p1 = q1.strip_prefix("Two things.\n\n> ").and_then(|q| q.strip_suffix("\n\n")).unwrap_or_else(|| panic!("{look:?}: the passage is quoted after the text: {q1:?}"));
+        assert!(p1.len() > 3 && first.text.as_deref().unwrap().starts_with(p1), "{look:?}: the quote is the selected start of the reply: {p1:?}");
         assert!(info(&ui, "reply-selection").is_none(), "{look:?}: the selection is taken");
-        let rid = read(&mut ui, &|s| s.replies["ses_1"][0].id.to_string());
-        assert!(info(&ui, &format!("reply-{rid}")).is_some_and(|e| e.focused), "{look:?}: the reply field has the keyboard");
+        assert!(info(&ui, "prompt").is_some_and(|e| e.focused), "{look:?}: the message has the keyboard");
         typed(&mut ui, "Why?");
+        assert_eq!(prompt(&mut ui), format!("{q1}Why?"), "{look:?}: typing goes under the quote");
 
-        // A second passage, and a third that's dropped again.
+        // A second reply adds to the message; nothing has been sent.
         pick(&mut ui, &last);
-        pick(&mut ui, &last);
-        let ids = read(&mut ui, &|s| s.replies["ses_1"].iter().map(|r| r.id.to_string()).collect::<Vec<_>>().join(","));
-        let ids: Vec<&str> = ids.split(',').collect();
-        assert_eq!(ids.len(), 3, "{look:?}");
-        typed(&mut ui, "Drop me");
-        let x = info(&ui, &format!("reply-remove-{}", ids[2])).unwrap().rect;
-        ui.pointer_down(x[0] + x[2] / 2.0, x[1] + x[3] / 2.0);
-        ui.frame(0.016);
-        ui.pointer_up(x[0] + x[2] / 2.0, x[1] + x[3] / 2.0);
-        tick(&mut ui, 3);
-        assert!(info(&ui, &format!("reply-card-{}", ids[2])).is_none(), "{look:?}: the dropped reply is gone");
-        assert!(info(&ui, "prompt").is_some_and(|e| e.focused), "{look:?}: the message has the keyboard again");
-        typed(&mut ui, "Then fix it.");
+        let q2 = prompt(&mut ui);
+        let p2 = q2.strip_prefix(&format!("{q1}Why?\n\n> ")).and_then(|q| q.strip_suffix("\n\n")).unwrap_or_else(|| panic!("{look:?}: the second passage is quoted under the first reply: {q2:?}"));
+        typed(&mut ui, "And this.");
+        assert_eq!(pending(&mut ui), before, "{look:?}: replying sends nothing");
 
-        // Return in a reply field sends the lot as one message.
-        ui.update(move |_, tx| tx.focus(format!("reply-{}", ids[1]), false));
-        tick(&mut ui, 2);
-        typed(&mut ui, "And this");
-        let q2 = read(&mut ui, &|s| s.replies["ses_1"][1].quote.clone());
-        let before = read(&mut ui, &|s| s.transcripts.get("ses_1").map_or(0, |t| t.pending.len()).to_string());
+        // Sending sends it all, once.
         ui.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
         tick(&mut ui, 2);
+        assert_eq!(pending(&mut ui), (before.parse::<usize>().unwrap() + 1).to_string(), "{look:?}: one message");
         let sent = read(&mut ui, &|s| s.transcripts["ses_1"].pending.last().map(|p| p.payload["text"].as_str().unwrap_or("").to_string()).unwrap_or_default());
-        assert_eq!(read(&mut ui, &|s| s.transcripts["ses_1"].pending.len().to_string()), (before.parse::<usize>().unwrap() + 1).to_string(), "{look:?}: one message");
-        assert_eq!(sent, format!("> {q1}\n\nWhy?\n\n> {q2}\n\nAnd this\n\nThen fix it."), "{look:?}");
-        assert!(read(&mut ui, &|s| format!("{}{}", s.replies.contains_key("ses_1"), s.prompt.text)) == "false", "{look:?}: the replies and the message went");
-        assert!(info(&ui, "replies").is_none(), "{look:?}");
-
-        // The demo scene's replies lay out over the composer, one card each.
-        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session-replies").unwrap().1;
-        ui.update(move |s, _| f(s));
-        tick(&mut ui, 3);
-        let (c1, c2, b) = (info(&ui, "reply-card-1").unwrap().rect, info(&ui, "reply-card-2").unwrap().rect, info(&ui, "composer-box").unwrap().rect);
-        assert!(c1[1] + c1[3] <= c2[1] && c2[1] + c2[3] <= b[1], "{look:?}: the cards stack above the composer: {c1:?} {c2:?} {b:?}");
+        assert_eq!(sent, format!("Two things.\n\n> {p1}\n\nWhy?\n\n> {p2}\n\nAnd this."), "{look:?}");
+        assert_eq!(prompt(&mut ui), "", "{look:?}");
     }
 }
 

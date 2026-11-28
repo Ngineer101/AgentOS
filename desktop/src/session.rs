@@ -319,9 +319,6 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
     } else if let Some(p) = crate::agents::running_pill(s, id, t) {
         area = area.child(p);
     }
-    if let Some(r) = reply_cards(s, id, t) {
-        area = area.child(r);
-    }
     let area = area.child(boxc.child(actions));
     column(t, area)
 }
@@ -339,8 +336,7 @@ fn send_button(s: &App, sess: &Session, t: &Theme) -> El {
     let uploading = s.files.get(id).is_some_and(|f| f.iter().any(|f| matches!(f.state, FileState::Uploading)));
     let has_files = s.files.get(id).is_some_and(|f| !f.is_empty());
     // While dictating there is something to send: the words still coming.
-    let has_replies = s.replies.get(id).is_some_and(|r| !r.is_empty());
-    let empty = s.prompt.text.trim().is_empty() && !has_files && !has_replies && matches!(s.mic, Mic::Idle);
+    let empty = s.prompt.text.trim().is_empty() && !has_files && matches!(s.mic, Mic::Idle);
     let working = matches!(sess.state, SessionState::Running | SessionState::WaitingApproval);
     let size = if mac { 28.0 } else { 34.0 };
     let b = row().key("send").size(size, size).radius(size / 2.0).center().role("button").focusable(true);
@@ -794,60 +790,6 @@ fn file_chips(s: &App, id: &str, t: &Theme) -> Option<El> {
     Some(r)
 }
 
-/// The passages being replied to, over the composer: each quoted, with its own reply field
-/// and a button to drop it. They all go with the next message.
-fn reply_cards(s: &App, id: &str, t: &Theme) -> Option<El> {
-    let replies = s.replies.get(id).filter(|r| !r.is_empty())?;
-    let mac = t.mac();
-    let mut cards = col().key("replies").w_full().gap(6.0);
-    for r in replies {
-        let rid = r.id;
-        let quote = row()
-            .w_full()
-            .gap(8.0)
-            .items_start()
-            .child(
-                text(r.quote.clone())
-                    .font(TextStyle::new(t.fs_small, 400.0).lh((t.fs_small * 1.45).round()))
-                    .color(t.text2)
-                    .wrap_anywhere()
-                    .max_lines(3)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .pl(8.0)
-                    .border_sides([0.0, 0.0, 0.0, 2.0], t.accent),
-            )
-            .child(t.icon_button(&ic::CLOSE, if mac { 12.0 } else { 14.0 }, "Remove Reply", move |s: &mut App, tx: &mut Tx| s.remove_reply(rid, tx)).key(format!("reply-remove-{rid}")));
-        let input = rune::text_input(&r.reply, TextStyle::new(t.fs, 400.0).lh((t.fs * 1.45).round()))
-            .key(format!("reply-{rid}"))
-            .wrap_anywhere()
-            .label("Reply to this passage")
-            .w_full()
-            .color(t.text)
-            .placeholder("Reply to this…", t.text3)
-            .caret(t.text, t.accent.alpha(0.35))
-            .on_edit(rune::edit_access(move |s: &mut App| s.reply_edit(rid)))
-            // Return sends the message, these replies and all; Shift+Return is a new line.
-            .on_submit(|s: &mut App, _: &mut Tx| s.send_prompt())
-            .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| (ev.mods.alt || ev.mods.cmd || ev.mods.ctrl) && crate::commands::on_key(s, ev, tx));
-        let mut card = col()
-            .key(format!("reply-card-{rid}"))
-            .w_full()
-            .gap(6.0)
-            .px(if mac { 12.0 } else { 14.0 })
-            .py(if mac { 8.0 } else { 10.0 })
-            .radius(t.card_radius)
-            .fill(t.card)
-            // A press on the card's padding goes to its reply field, as the composer's does.
-            .role("textbox")
-            .child(quote)
-            .child(rune::auto_grow(input, 1, 6));
-        card = if mac { card.border(0.5, t.card_border) } else { card.box_shadow(rune::Shadow { spread: 1.0, color: Color::BLACK.alpha(0.3), ..Default::default() }) };
-        cards = cards.child(card);
-    }
-    Some(cards)
-}
-
 /// The Reply button over the transcript's selected text, once the press making it is released,
 /// while the session can take a message: above the selection's first line in view, else
 /// under its last. A press on it leaves the selection be, so it can read it.
@@ -877,7 +819,7 @@ pub fn reply_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
             .shadow(4.0, 14.0, Color::BLACK.alpha(0.3))
             .role("button")
             .label("Reply to the selected text")
-            .help("Reply to this in your next message")
+            .help("Quote this in your message, to reply to it")
             .hover(Color::WHITE.alpha(0.08))
             .press(Color::WHITE.alpha(0.14))
             .keeps_text_selection()

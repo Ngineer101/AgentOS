@@ -1029,15 +1029,11 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         session(s);
         chip(s);
     }),
-    // Two passages of the reply being replied to, over the message: one answered, one not yet.
+    // Two passages of the reply quoted in the message, each with a reply under it.
     ("session-replies", |s| {
-        use crate::model::QuoteReply;
         session(s);
         chip(s);
-        let r = |id: u64, quote: &str, reply: &str| QuoteReply { id, quote: quote.into(), reply: rune::TextEdit::new(reply) };
-        s.replies.insert("ses_1".into(), vec![r(1, "The test passes locally.", "Does it pass in CI too?"), r(2, "The flaky part was the sleep before the second poll.", "")]);
-        s.reply_ids = 2;
-        s.prompt.replace_text("Then open a PR.");
+        s.prompt.replace_text("> The test passes locally.\n\nDoes it pass in CI too?\n\n> The flaky part was the sleep before the second poll.\n\nThen remove the sleep.");
     }),
     ("session-long-words", long_words),
     ("session-markdown", markdown),

@@ -476,31 +476,9 @@ pub fn mime_decodes(mime: &str) -> bool {
     matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp")
 }
 
-/// A passage of the transcript picked to reply to, and what you're saying about it: it goes
-/// with the next message, quoted, with your reply under it.
-pub struct QuoteReply {
-    pub id: u64,
-    pub quote: String,
-    pub reply: TextEdit,
-}
-
-/// The message sent for `text` with these replies: each passage quoted as Markdown (`> `),
-/// its reply under it, then the message itself, a blank line between each.
-pub fn with_replies(replies: &[QuoteReply], text: &str) -> String {
-    let mut parts: Vec<String> = vec![];
-    for r in replies {
-        let quote = r.quote.trim().lines().map(|l| if l.trim().is_empty() { ">".to_string() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n");
-        parts.push(quote);
-        let reply = r.reply.text.trim();
-        if !reply.is_empty() {
-            parts.push(reply.to_string());
-        }
-    }
-    let text = text.trim();
-    if !text.is_empty() {
-        parts.push(text.to_string());
-    }
-    parts.join("\n\n")
+/// `passage` quoted in Markdown (`> ` on each line), as a reply in a message quotes it.
+pub fn quoted(passage: &str) -> String {
+    passage.trim().lines().map(|l| if l.trim().is_empty() { ">".to_string() } else { format!("> {}", l.trim_end()) }).collect::<Vec<_>>().join("\n")
 }
 
 /// A file picked for the next message.
@@ -657,16 +635,9 @@ pub struct App {
     pub notice: Option<String>,
     /// Files waiting to go with the next message, by session.
     pub files: HashMap<String, Vec<PendingFile>>,
-    /// Passages of the transcript being replied to, waiting to go with the next message, by
-    /// session, in the order picked.
-    pub replies: HashMap<String, Vec<QuoteReply>>,
-    /// The last [`QuoteReply::id`] given out.
-    pub reply_ids: u64,
     /// The transcript's selected text, once the press making it is released: the Reply
     /// button floats over it.
     pub chat_selection: Option<String>,
-    /// What a reply field whose reply was just removed edits until the view catches up.
-    pub reply_scratch: TextEdit,
     /// Images sent with the open session's messages, by attachment id (protocol 7).
     pub images: HashMap<String, SentImage>,
     /// Decodes [`App::images`]; set up with the window's waker.
@@ -891,10 +862,7 @@ pub fn init() -> App {
         error: None,
         notice: None,
         files: HashMap::new(),
-        replies: HashMap::new(),
-        reply_ids: 0,
         chat_selection: None,
-        reply_scratch: TextEdit::new(""),
         next_local_id: 1,
         voice: None,
         screen_share: None,
@@ -1576,7 +1544,6 @@ impl App {
         self.prompt_for = None;
         self.drafts.clear();
         self.files.clear();
-        self.replies.clear();
         self.chat_selection = None;
         self.images.clear();
         self.signing_in.clear();
@@ -1800,8 +1767,7 @@ impl App {
             Mic::Idle => {}
         }
         let id = id.clone();
-        let replies = self.replies.get(&id).map(|r| r.as_slice()).unwrap_or(&[]);
-        let text = with_replies(replies, &self.prompt.text);
+        let text = self.prompt.text.trim().to_string();
         let files = self.files.get(&id).map(|f| f.as_slice()).unwrap_or(&[]);
         if files.iter().any(|f| matches!(f.state, FileState::Uploading)) {
             self.notice = Some("Wait a moment: files are still uploading.".into());
@@ -1819,8 +1785,8 @@ impl App {
         if text.is_empty() && ids.is_empty() {
             return;
         }
-        // `/btw <question>` asks on the side, when the agent can (and nothing is being replied to).
-        let side = self.session(&id).is_some_and(|x| x.side_questions) && replies.is_empty();
+        // `/btw <question>` asks on the side, when the agent can.
+        let side = self.session(&id).is_some_and(|x| x.side_questions);
         if let Some(q) = parse_btw(&text).filter(|_| side) {
             if q.is_empty() {
                 self.notice = Some("Type your question after /btw.".into());
@@ -1843,7 +1809,6 @@ impl App {
         self.call(Tag::Prompt { session: id.clone(), prompt_id }, m::SESSION_PROMPT, params);
         self.prompt.clear();
         self.files.remove(&id);
-        self.replies.remove(&id);
     }
 
     /// The transcript's text selection changed: the Reply button shows over it once released.
@@ -1859,43 +1824,22 @@ impl App {
         self.current().is_some_and(|x| x.archived_at.is_none() && !x.state.is_terminal())
     }
 
-    /// Reply to the transcript's selected text: it goes with the next message, quoted, and
-    /// the keyboard goes to its reply field.
+    /// Reply to the transcript's selected text: it goes into the message, quoted, after what's
+    /// there, with the caret under it to say something about it. Reply to as many passages as
+    /// you like; it all goes when you send.
     pub fn reply_to_selection(&mut self, tx: &mut rune::Tx) {
-        let Screen::Session(id) = &self.screen else { return };
-        let Some(quote) = self.chat_selection.take() else { return };
-        if !self.can_prompt() {
+        if !matches!(self.screen, Screen::Session(_)) || !self.can_prompt() {
             return;
         }
-        self.reply_ids += 1;
-        let rid = self.reply_ids;
-        let mut reply = TextEdit::new("");
-        reply.focused = true;
-        self.prompt.focused = false;
-        for r in self.replies.values_mut().flatten() {
-            r.reply.focused = false;
-        }
-        self.replies.entry(id.clone()).or_default().push(QuoteReply { id: rid, quote, reply });
-        tx.clear_text_selection();
-        tx.focus_when_shown(format!("reply-{rid}"), false);
-    }
-
-    /// Drop a passage being replied to; the keyboard goes back to the message.
-    pub fn remove_reply(&mut self, rid: u64, tx: &mut rune::Tx) {
-        for list in self.replies.values_mut() {
-            list.retain(|r| r.id != rid);
-        }
-        self.replies.retain(|_, l| !l.is_empty());
+        let Some(passage) = self.chat_selection.take() else { return };
+        let keep = self.prompt.text.trim_end().len();
+        let gap = if keep == 0 { "" } else { "\n\n" };
+        // Over any trailing blank lines, so each quote sits a blank line from what's before it.
+        self.prompt.set_selection(keep, self.prompt.text.len());
+        self.prompt.insert(&format!("{gap}{}\n\n", quoted(&passage)));
         self.prompt.focused = true;
+        tx.clear_text_selection();
         tx.focus("prompt", false);
-    }
-
-    /// The reply field of passage `rid`.
-    pub fn reply_edit(&mut self, rid: u64) -> &mut TextEdit {
-        match self.replies.values_mut().flatten().find(|r| r.id == rid) {
-            Some(r) => &mut r.reply,
-            None => &mut self.reply_scratch,
-        }
     }
 
     /// Put the open session's last prompt back in the empty composer. True if there was one.
