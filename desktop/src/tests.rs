@@ -3638,6 +3638,196 @@ fn opening_a_session_focuses_its_composer() {
     }
 }
 
+/// Each passage goes in quoted, its reply under it, and the message last.
+#[test]
+fn replies_quote_each_passage_above_the_message() {
+    let r = |id: u64, quote: &str, reply: &str| model::QuoteReply { id, quote: quote.into(), reply: rune::TextEdit::new(reply) };
+    let replies = [r(1, "  The cache never expires.\n", " Make it expire after a day. "), r(2, "Step one\n\nStep two", "")];
+    assert_eq!(model::with_replies(&replies, " Then run the tests. "), "> The cache never expires.\n\nMake it expire after a day.\n\n> Step one\n>\n> Step two\n\nThen run the tests.");
+    assert_eq!(model::with_replies(&replies[..1], ""), "> The cache never expires.\n\nMake it expire after a day.");
+    assert_eq!(model::with_replies(&[], "Just this"), "Just this");
+}
+
+/// Selecting text in the transcript offers Reply; each reply waits over the composer with
+/// its own field, and Return sends them all, with the message, as one prompt.
+#[test]
+fn selected_text_can_be_replied_to_and_all_replies_go_in_one_message() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let info = |ui: &rune::Runtime<model::App>, key: &str| ui.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+    let read = |ui: &mut rune::Runtime<model::App>, f: &dyn Fn(&model::App) -> String| {
+        let r = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let r2 = r.clone();
+        ui.update_if(|s, _| {
+            *r2.borrow_mut() = f(s);
+            false
+        });
+        let v = r.borrow().clone();
+        v
+    };
+    let tick = |ui: &mut rune::Runtime<model::App>, n: usize| {
+        for _ in 0..n {
+            ui.frame(0.016);
+        }
+    };
+    let typed = |ui: &mut rune::Runtime<model::App>, s: &str| {
+        for c in s.chars() {
+            ui.key(rune::KeyEvent { key: rune::Key::Text(c.to_string()), mods: rune::Mods::default() });
+            ui.frame(0.016);
+        }
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 900.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+        ui.update(move |s, _| {
+            s.look = look;
+            f(s);
+            s.approvals.clear();
+        });
+        tick(&mut ui, 3);
+        assert!(info(&ui, "reply-selection").is_none(), "{look:?}: no Reply without a selection");
+        let vp = info(&ui, "transcript").unwrap().rect;
+        // The visible lines of text in the transcript, widest first, a line or more each.
+        let mut texts: Vec<_> = ui
+            .elements()
+            .into_iter()
+            .filter(|e| e.role == "text" && e.text.as_deref().is_some_and(|t| t.len() > 40) && e.rect[2] > 200.0 && e.rect[1] > vp[1] + 40.0 && e.rect[1] + 30.0 < vp[1] + vp[3])
+            // The agent's replies: their Markdown's blocks.
+            .filter(|e| e.path.contains("/transcript-rows/ev-") && e.path.rsplit('/').next().is_some_and(|b| b.starts_with('b')))
+            .collect();
+        texts.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+        assert!(!texts.is_empty(), "{look:?}: a reply to select in the transcript");
+        let (first, last) = (texts[0].clone(), texts[texts.len() - 1].clone());
+        let pick = |ui: &mut rune::Runtime<model::App>, e: &rune::ElementInfo| {
+            let (x0, y) = (e.rect[0] + 2.0, e.rect[1] + 8.0);
+            ui.pointer_move(x0, y);
+            ui.pointer_down(x0, y);
+            ui.frame(0.016);
+            for k in 1..=5 {
+                ui.pointer_move(x0 + 30.0 * k as f32, y);
+                ui.frame(0.016);
+            }
+            assert!(info(ui, "reply-selection").is_none(), "{look:?}: Reply waits for the release");
+            ui.pointer_up(x0 + 150.0, y);
+            ui.frame(0.016);
+            ui.frame(0.016);
+            let b = info(ui, "reply-selection").unwrap_or_else(|| panic!("{look:?}: Reply shows over the selection"));
+            assert!(b.rect[1] + b.rect[3] <= y && b.rect[1] >= vp[1], "{look:?}: Reply is above the selected line: {:?}", b.rect);
+            let (bx, by) = (b.rect[0] + b.rect[2] / 2.0, b.rect[1] + b.rect[3] / 2.0);
+            ui.pointer_move(bx, by);
+            ui.pointer_down(bx, by);
+            ui.frame(0.016);
+            ui.pointer_up(bx, by);
+            tick(ui, 3);
+        };
+        pick(&mut ui, &first);
+        let q1 = read(&mut ui, &|s| s.replies.get("ses_1").and_then(|r| r.first()).map(|r| r.quote.clone()).unwrap_or_default());
+        assert!(q1.len() > 3 && first.text.as_deref().unwrap().starts_with(&q1), "{look:?}: the passage is the selected start of the text: {q1:?}");
+        assert!(info(&ui, "reply-selection").is_none(), "{look:?}: the selection is taken");
+        let rid = read(&mut ui, &|s| s.replies["ses_1"][0].id.to_string());
+        assert!(info(&ui, &format!("reply-{rid}")).is_some_and(|e| e.focused), "{look:?}: the reply field has the keyboard");
+        typed(&mut ui, "Why?");
+
+        // A second passage, and a third that's dropped again.
+        pick(&mut ui, &last);
+        pick(&mut ui, &last);
+        let ids = read(&mut ui, &|s| s.replies["ses_1"].iter().map(|r| r.id.to_string()).collect::<Vec<_>>().join(","));
+        let ids: Vec<&str> = ids.split(',').collect();
+        assert_eq!(ids.len(), 3, "{look:?}");
+        typed(&mut ui, "Drop me");
+        let x = info(&ui, &format!("reply-remove-{}", ids[2])).unwrap().rect;
+        ui.pointer_down(x[0] + x[2] / 2.0, x[1] + x[3] / 2.0);
+        ui.frame(0.016);
+        ui.pointer_up(x[0] + x[2] / 2.0, x[1] + x[3] / 2.0);
+        tick(&mut ui, 3);
+        assert!(info(&ui, &format!("reply-card-{}", ids[2])).is_none(), "{look:?}: the dropped reply is gone");
+        assert!(info(&ui, "prompt").is_some_and(|e| e.focused), "{look:?}: the message has the keyboard again");
+        typed(&mut ui, "Then fix it.");
+
+        // Return in a reply field sends the lot as one message.
+        ui.update(move |_, tx| tx.focus(format!("reply-{}", ids[1]), false));
+        tick(&mut ui, 2);
+        typed(&mut ui, "And this");
+        let q2 = read(&mut ui, &|s| s.replies["ses_1"][1].quote.clone());
+        let before = read(&mut ui, &|s| s.transcripts.get("ses_1").map_or(0, |t| t.pending.len()).to_string());
+        ui.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        tick(&mut ui, 2);
+        let sent = read(&mut ui, &|s| s.transcripts["ses_1"].pending.last().map(|p| p.payload["text"].as_str().unwrap_or("").to_string()).unwrap_or_default());
+        assert_eq!(read(&mut ui, &|s| s.transcripts["ses_1"].pending.len().to_string()), (before.parse::<usize>().unwrap() + 1).to_string(), "{look:?}: one message");
+        assert_eq!(sent, format!("> {q1}\n\nWhy?\n\n> {q2}\n\nAnd this\n\nThen fix it."), "{look:?}");
+        assert!(read(&mut ui, &|s| format!("{}{}", s.replies.contains_key("ses_1"), s.prompt.text)) == "false", "{look:?}: the replies and the message went");
+        assert!(info(&ui, "replies").is_none(), "{look:?}");
+
+        // The demo scene's replies lay out over the composer, one card each.
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session-replies").unwrap().1;
+        ui.update(move |s, _| f(s));
+        tick(&mut ui, 3);
+        let (c1, c2, b) = (info(&ui, "reply-card-1").unwrap().rect, info(&ui, "reply-card-2").unwrap().rect, info(&ui, "composer-box").unwrap().rect);
+        assert!(c1[1] + c1[3] <= c2[1] && c2[1] + c2[3] <= b[1], "{look:?}: the cards stack above the composer: {c1:?} {c2:?} {b:?}");
+    }
+}
+
+/// A press on the note box's padding, not just on its text, puts the keyboard in the note.
+#[test]
+fn a_press_anywhere_on_the_note_box_focuses_the_note() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let focused = |ui: &rune::Runtime<model::App>, key: &str| ui.elements().iter().any(|e| e.key.as_deref() == Some(key) && e.focused);
+    // Left, top, right, bottom.
+    let rect = |ui: &rune::Runtime<model::App>, key: &str| {
+        let [x, y, w, h] = ui.elements().iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not on screen")).rect;
+        [x, y, x + w, y + h]
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 1200.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "notes").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        let (b, p) = (rect(&ui, "note-field"), rect(&ui, "note-text"));
+        assert!(p[0] - b[0] >= 8.0 && p[1] - b[1] >= 6.0, "{look:?}: the box has padding around the text: {b:?} {p:?}");
+        let spots = [
+            ("the top left corner's padding", b[0] + 3.0, b[1] + 3.0),
+            ("the padding left of the text", b[0] + 3.0, (p[1] + p[3]) / 2.0),
+            ("the padding above the text", (b[0] + b[2]) / 2.0, b[1] + 2.0),
+            ("the right edge beside the text", b[2] - 3.0, (p[1] + p[3]) / 2.0),
+            ("the bottom edge", (b[0] + b[2]) / 2.0, b[3] - 2.0),
+        ];
+        for (what, x, y) in spots {
+            ui.update(|s, tx| {
+                s.note_edit.focused = false;
+                tx.blur();
+            });
+            ui.frame(0.016);
+            ui.frame(0.016);
+            assert!(!focused(&ui, "note-text"), "{look:?}: nothing has focus before the press on {what}");
+            ui.pointer_down(x, y);
+            ui.frame(0.016);
+            assert!(focused(&ui, "note-text"), "{look:?}: a press on {what} focuses the note as it goes down");
+            ui.pointer_up(x, y);
+            ui.frame(0.016);
+            let before = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+            let b2 = before.clone();
+            ui.update(move |s, _| *b2.borrow_mut() = s.note_edit.text.clone());
+            ui.key(rune::KeyEvent { key: rune::Key::Text("h".into()), mods: rune::Mods::default() });
+            ui.frame(0.016);
+            let typed = std::rc::Rc::new(std::cell::Cell::new(false));
+            let (t2, b3) = (typed.clone(), before.clone());
+            ui.update(move |s, _| {
+                let was = b3.borrow().clone();
+                t2.set(s.note_edit.text.len() == was.len() + 1 && s.note_edit.text.contains('h'));
+                s.note_edit.replace_text(was);
+            });
+            assert!(typed.get(), "{look:?}: typing after a press on {what} goes into the note");
+        }
+    }
+}
+
 /// A press anywhere on the composer's box that no button takes (its padding, the gaps in the
 /// row of controls) puts the keyboard in the message, as the button goes down.
 #[test]

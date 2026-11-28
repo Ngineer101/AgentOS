@@ -38,6 +38,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
     }
     let mut root = col().key("root").w_full().h_full().fill(t.window).child(body);
+    if let Some(b) = crate::session::reply_button(s, &t, cx) {
+        root = root.child(b);
+    }
     if s.menu.is_some() && s.menu != Some(Menu::Login) && !matches!(s.menu, Some(Menu::Pick(_))) {
         root = root.child(menu_layer(s, &t));
     }
