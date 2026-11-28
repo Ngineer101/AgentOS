@@ -1,0 +1,37 @@
+desktop/src/agentfile.rs
+  s_d7579c751aabcd::t_55cd62e6207ab3 371
+desktop/src/agents.rs
+  s_d7579c751aabcd::t_7a90ea7910901d 307
+desktop/src/demo.rs
+  s_d7579c751aabcd::t_5e058e939f16f9 551-580,1033
+desktop/src/icons.rs
+  s_d7579c751aabcd::t_9022c09aaea897 32-33
+desktop/src/session.rs
+  s_d7579c751aabcd::t_785cfc9e69d414 25-31,36-41,49-72,81-91,159,980
+desktop/src/side.rs
+  s_d7579c751aabcd::t_604330ff471070 53,115,134,140
+desktop/src/tests.rs
+  s_d7579c751aabcd::t_2519c941abf5ef 4333-4392
+ios/AgentHost/App/DemoData.swift
+  s_d7579c751aabcd::t_380c83971c8964 392-407
+ios/AgentHost/Views/MarkdownView.swift
+  s_d7579c751aabcd::t_3ac9d9db92cd21 49-52,182-183,187-196,198-203,205-223,225-231,236-269
+ios/AgentHost/Views/SessionView.swift
+  s_d7579c751aabcd::t_21e6e912954d89 1251-1256,1260-1271,1289-1319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7537355706aa9a88b915c5ede322aee5231d90ae",
+  "prompts": {},
+  "sessions": {
+    "s_d7579c751aabcd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_d7579c751aabcd",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
