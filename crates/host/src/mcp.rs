@@ -1131,6 +1131,18 @@ impl Gateway {
             self.session_worktree_dir(session_id).as_deref(),
         )
         .await;
+        // The connection is yours to set up, not the repository's: a proxy
+        // or an unchecked certificate in a config the sandbox can write
+        // would carry the push, and your login, somewhere the approval
+        // doesn't name. Refused before anyone is asked.
+        if let Err(e) = crate::gitremote::check_connection(&plan.dir, protected).await {
+            self.ctx.audit.log(
+                "git.refused",
+                json!({"session_id": session_id, "command": plan.command(), "url": plan.url, "dir": plan.dir, "protected": protected, "why": e}),
+            );
+            finish("failed", &e);
+            return text_result(&format!("AgentOS: {e}"), true);
+        }
         if push {
             let reason = s("reason").unwrap_or_default();
             let mut note = "Uses your git credentials. Nothing from the repository runs (its hooks are skipped).".to_string();
@@ -1202,6 +1214,17 @@ impl Gateway {
                 finish("denied", "the user denied this fetch");
                 return text_result("The user denied this fetch.", true);
             }
+        }
+        // And looked at again now that the answer is in: an approval can
+        // wait for minutes, and the sandbox could write those settings all
+        // that time.
+        if let Err(e) = crate::gitremote::check_connection(&plan.dir, protected).await {
+            self.ctx.audit.log(
+                "git.refused",
+                json!({"session_id": session_id, "command": plan.command(), "url": plan.url, "dir": plan.dir, "protected": protected, "why": e}),
+            );
+            finish("failed", &e);
+            return text_result(&format!("AgentOS: {e}"), true);
         }
         let out = crate::gitremote::run(&plan).await;
         self.ctx.audit.log(

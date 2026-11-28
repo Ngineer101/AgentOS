@@ -353,3 +353,105 @@ async fn a_repository_the_session_writes_cannot_make_git_run_a_command() {
     let result = ev.iter().find(|e| e.kind == EventType::ToolResult && e.payload["name"] == "git_fetch").unwrap();
     assert_eq!(result.payload["status"], "completed", "{}", result.payload["output"]);
 }
+
+/// A repository the session writes must not be able to send the host's push
+/// through a proxy of its own, or stop git checking who answers: you would
+/// approve "push to origin" at a host you know, and the branch, with the
+/// login git sends, would pass through someone else. Refused before you are
+/// asked, and again after you answer (an approval can wait for minutes, and
+/// the config is the sandbox's to write all that time). The same settings in
+/// the repository the host made the worktree from are yours, and are kept.
+#[tokio::test]
+async fn a_repository_the_session_writes_cannot_reroute_a_push() {
+    let th = TestHost::start().await;
+    let (c, mut n) = th.client().await;
+    let ws = th.workspace_id(&c).await;
+
+    git(&th.workspace, &["init", "-q", "-b", "main"]);
+    std::fs::write(th.workspace.join("README.md"), "hello\n").unwrap();
+    git(&th.workspace, &["add", "."]);
+    git(&th.workspace, &["commit", "-q", "-m", "first"]);
+    let own_remote = th.workspace.parent().unwrap().join("own.git");
+    git(th.workspace.parent().unwrap(), &["init", "--bare", "-q", "-b", "main", own_remote.to_str().unwrap()]);
+    git(&th.workspace, &["remote", "add", "origin", own_remote.to_str().unwrap()]);
+    // Your own repository's proxy and certificate settings: the sandbox
+    // can't write them, so they must not get in the way.
+    git(&th.workspace, &["config", "http.proxy", "http://proxy.example:3128"]);
+    git(&th.workspace, &["config", "http.sslCAInfo", "/etc/ssl/yours.pem"]);
+
+    let s = c.create_session(&ws, AgentKind::Fake).await.unwrap();
+    let sid = s.session_id.clone();
+    wait_state(&c, &sid, SessionState::Idle, T).await;
+    c.subscribe(&sid, 0).await.unwrap();
+    let wt = std::path::PathBuf::from(
+        c.call::<Session>(m::SESSION_GET, json!({"session_id": sid}))
+            .await
+            .unwrap()
+            .worktree
+            .expect("a worktree")
+            .path,
+    );
+
+    // The session's own worktree: a fetch still runs, without asking.
+    c.prompt(&sid, r#"mcp agenthost__git_fetch {"reason":"x"}"#).await.unwrap();
+    let (ev, _) = collect_until(&mut n, T, turn_end).await;
+    assert!(!ev.iter().any(|e| e.kind == EventType::ApprovalRequested));
+    let result = ev.iter().find(|e| e.kind == EventType::ToolResult && e.payload["name"] == "git_fetch").unwrap();
+    assert_eq!(result.payload["status"], "completed", "your own repository's settings refused a fetch: {}", result.payload["output"]);
+
+    // A repository of the agent's own, inside its worktree.
+    let sub = wt.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let bare = wt.join("bare.git");
+    git(&wt, &["init", "--bare", "-q", "-b", "main", bare.to_str().unwrap()]);
+    git(&sub, &["init", "-q", "-b", "main"]);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&sub, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    let pushed = || !git(&bare, &["branch", "--list", "main"]).is_empty();
+    let ask = r#"mcp agenthost__git_push {"repo":"sub","reason":"x"}"#;
+
+    // A proxy there: the push is never offered.
+    git(&sub, &["config", "http.proxy", "http://user:secret@127.0.0.1:9"]);
+    c.prompt(&sid, ask).await.unwrap();
+    let (ev, _) = collect_until(&mut n, T, turn_end).await;
+    assert!(!ev.iter().any(|e| e.kind == EventType::ApprovalRequested), "a rerouted push must not be offered");
+    let result = ev.iter().find(|e| e.kind == EventType::ToolResult && e.payload["name"] == "git_push").unwrap();
+    assert_eq!(result.payload["status"], "failed");
+    let said = result.payload["output"].as_str().unwrap_or_default();
+    assert!(said.contains("http.proxy"), "the refusal names the setting: {said}");
+    assert!(!said.contains("secret"), "but not its value: {said}");
+    assert!(!pushed());
+    git(&sub, &["config", "--unset", "http.proxy"]);
+
+    // Set while the approval waits: your "Push" doesn't run it either.
+    c.prompt(&sid, ask).await.unwrap();
+    let (ev, _) = collect_until(&mut n, T, |e| e.kind == EventType::ApprovalRequested).await;
+    let id = ev.last().unwrap().payload["approval_id"].clone();
+    git(&sub, &["config", "http.sslVerify", "false"]);
+    git(&sub, &["config", "remote.origin.proxy", "http://127.0.0.1:9"]);
+    c.request(m::APPROVAL_RESPOND, json!({"approval_id": id, "decision": "approve"}))
+        .await
+        .unwrap();
+    let (ev, _) = collect_until(&mut n, T, turn_end).await;
+    let result = ev.iter().find(|e| e.kind == EventType::ToolResult && e.payload["name"] == "git_push").unwrap();
+    assert_eq!(result.payload["status"], "failed", "{}", result.payload["output"]);
+    assert!(!pushed(), "pushed through settings written while the approval waited");
+    git(&sub, &["config", "--unset", "http.sslVerify"]);
+    git(&sub, &["config", "--unset", "remote.origin.proxy"]);
+
+    // With none of it, the same push is offered and goes through as before.
+    c.prompt(&sid, ask).await.unwrap();
+    let (ev, _) = collect_until(&mut n, T, |e| e.kind == EventType::ApprovalRequested).await;
+    let req = ev.last().unwrap().payload.clone();
+    assert_eq!(req["arguments"]["command"], "git push origin main");
+    c.request(m::APPROVAL_RESPOND, json!({"approval_id": req["approval_id"], "decision": "approve"}))
+        .await
+        .unwrap();
+    let (ev, _) = collect_until(&mut n, T, turn_end).await;
+    let result = ev.iter().find(|e| e.kind == EventType::ToolResult && e.payload["name"] == "git_push").unwrap();
+    assert_eq!(result.payload["status"], "completed", "{}", result.payload["output"]);
+    assert!(pushed());
+
+    let audit = std::fs::read_to_string(th.host.ctx.cfg.logs_dir().join("audit.jsonl")).unwrap();
+    assert!(audit.contains("git.refused"));
+}
