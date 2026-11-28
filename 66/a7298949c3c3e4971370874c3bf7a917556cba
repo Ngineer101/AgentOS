@@ -1,0 +1,49 @@
+crates/host/src/api.rs
+  s_d7a240be45f33f::t_0a7f8667781be2 121-122,127,146,148,520-524
+crates/host/src/ctx.rs
+  s_d7a240be45f33f::t_b6fa557efc37a6 35-36
+crates/host/src/host.rs
+  s_d7a240be45f33f::t_fd71932580b28d 112
+crates/host/src/lib.rs
+  s_d7a240be45f33f::t_ab7d09a8a99132 24
+crates/host/src/presence.rs
+  s_d7a240be45f33f::t_e36ea8498110fd 1-90
+crates/host/src/push.rs
+  s_d7a240be45f33f::t_f370398fcc25ce 21-23,392-395
+crates/host/tests/presence_core.rs
+  s_d7a240be45f33f::t_139e9d935138d2 1-84
+crates/host/tests/push.rs
+  s_d7a240be45f33f::t_26e4beec36607e 333-404
+crates/proto/src/lib.rs
+  s_d7a240be45f33f::t_d88c54388dc401 45-47
+crates/proto/src/methods.rs
+  s_d7a240be45f33f::t_f370b3feec3390 136-142,300-301
+crates/proto/src/types.rs
+  s_d7a240be45f33f::t_7248b8db6cbf20 1627-1632
+desktop/src/main.rs
+  s_d7a240be45f33f::t_a60774f415c27f 57-59,127-133,164
+desktop/src/model.rs
+  s_d7a240be45f33f::t_47f778f7225cd4 763-766,932-933,944-948,950-971,2252
+desktop/src/tests.rs
+  s_d7a240be45f33f::t_566a0079111fd2 4563-4638
+docs/status.md
+  s_d7a240be45f33f::t_ac79a51d356b24 323-331
+docs/usage.md
+  s_d7a240be45f33f::t_e3061a725ff977 98-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "66a7298949c3c3e4971370874c3bf7a917556cba",
+  "prompts": {},
+  "sessions": {
+    "s_d7a240be45f33f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_d7a240be45f33f",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
