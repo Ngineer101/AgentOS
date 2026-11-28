@@ -559,6 +559,9 @@ pub async fn run_pr(plan: &PrPlan) -> Outcome {
         cmd.env(format!("GIT_CONFIG_KEY_{i}"), key)
             .env(format!("GIT_CONFIG_VALUE_{i}"), value);
     }
+    if let Some(askpass) = crate::worktree::user_askpass() {
+        cmd.env("GIT_ASKPASS", askpass);
+    }
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -874,5 +877,64 @@ mod tests {
         let out = run(&plan_push(&w, None, None, None, false, false).await.unwrap()).await;
         assert!(out.ok, "{}", out.output);
         assert!(!marker.exists());
+    }
+
+    /// A remote that answers "401" makes git ask for a login, and
+    /// `core.askPass` names the program it asks with: in a repository the
+    /// session writes, that is the agent's program, run as you outside the
+    /// sandbox by a fetch or push you approved for what its URL said. So is
+    /// a client certificate the config calls password-protected, which asks
+    /// before anything is connected to. Neither may run through a real
+    /// fetch and push (see [`crate::worktree::user_askpass`]).
+    #[tokio::test]
+    async fn a_remote_that_asks_for_a_login_never_runs_the_repository_s_program() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // With an askpass program of your own in this environment, git
+        // would open it for the login below. Nothing to learn from that.
+        if crate::worktree::user_askpass().is_none_or(|p| !p.is_empty()) {
+            eprintln!("skipped: this environment has an askpass program of its own");
+            return;
+        }
+        // A server that answers every request with "401".
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = requests.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                counted.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.read(&mut [0u8; 4096]);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+
+        let (t, w) = repo();
+        let marker = t.path().join("askpass-ran");
+        let program = t.path().join("askpass");
+        std::fs::write(&program, format!("#!/bin/sh\ntouch {}\necho x\n", marker.display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh(&w, &["remote", "set-url", "origin", &format!("http://127.0.0.1:{port}/x.git")]);
+        sh(&w, &["config", "core.askPass", program.to_str().unwrap()]);
+
+        let out = run(&plan_fetch(&w, None).await.unwrap()).await;
+        assert!(!out.ok && requests.load(Ordering::SeqCst) > 0, "the remote was never asked: {}", out.output);
+        assert!(out.output.contains("terminal prompts disabled"), "{}", out.output);
+        assert!(!marker.exists(), "a fetch ran the program the repository's config named");
+        let asked = requests.load(Ordering::SeqCst);
+        let out = run(&plan_push(&w, None, None, None, false, false).await.unwrap()).await;
+        assert!(!out.ok && requests.load(Ordering::SeqCst) > asked, "the remote was never asked: {}", out.output);
+        assert!(!marker.exists(), "a push ran the program the repository's config named");
+
+        // The certificate's password is asked for before the remote is.
+        sh(&w, &["config", "http.sslCert", t.path().join("no-such.pem").to_str().unwrap()]);
+        sh(&w, &["config", "http.sslCertPasswordProtected", "true"]);
+        let out = run(&plan_fetch(&w, None).await.unwrap()).await;
+        assert!(!out.ok, "{}", out.output);
+        assert!(!marker.exists(), "a certificate's password prompt ran the repository's program");
     }
 }

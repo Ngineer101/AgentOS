@@ -51,7 +51,7 @@ outside the sandbox.
   in, a repository inside the session's folder, a shared folder, a quick
   task) the settings are the agent's, and a fetch there asks. Git is run so
   that nothing in those settings can name a command for it to run, whichever
-  folder it is: no hooks, no `sshCommand`, no credential helper, no proxy
+  folder it is: no hooks, no `sshCommand`, no credential helper or `askPass` program, no proxy
   command, no transport helper, no submodules.
   A proxy, or a certificate left unchecked, is not a command but does the
   same harm quietly: the approval names the real host while the push and the
