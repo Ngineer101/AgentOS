@@ -22,13 +22,23 @@ pub fn humanize(tool: &str) -> String {
 
 /// An agent's reply rendered as Markdown. `streaming` is for the reply still arriving.
 /// Links open in the browser, but only web and mail links: the text comes from the agent.
-pub(crate) fn reply(src: &str, streaming: bool, t: &Theme, k: &Kit) -> El {
-    let st = MarkdownStyle::from_kit(k)
+///
+/// `width` is the column the reply lays out in, when the caller knows it (see [`text_width`]):
+/// a table wider than it then scrolls sideways with a scroll bar under it, shown while the
+/// pointer is over the table. Without it a wide table still scrolls, with no bar.
+/// Each finished code block has a Copy button in its top right corner.
+pub(crate) fn reply(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: &Kit) -> El {
+    let mut st = MarkdownStyle::from_kit(k)
         .text(t.text)
         .body_font(TextStyle::new(t.fs_msg, 400.0).lh((t.fs_msg * 1.6).round()))
         .inline_code_bg(Color::WHITE.alpha(if t.mac() { 0.08 } else { 0.10 }))
         .code_block(Color::BLACK.alpha(0.22), t.card_border)
-        .code_block_font(TextStyle::new(t.fs_mono, 400.0).mono().lh((t.fs_mono * 1.55).round()));
+        .code_block_font(TextStyle::new(t.fs_mono, 400.0).mono().lh((t.fs_mono * 1.55).round()))
+        .table_scroll_bar(Color::WHITE.alpha(0.30), Color::WHITE.alpha(0.50));
+    if let Some(w) = width {
+        st = st.text_width(w);
+    }
+    let (fill, ring, ink, radius, mac) = (t.window, t.card_border, t.text2, t.btn_radius, t.mac());
     Markdown::new(src)
         .style(st)
         .selectable(true)
@@ -36,12 +46,47 @@ pub(crate) fn reply(src: &str, streaming: bool, t: &Theme, k: &Kit) -> El {
         .scroll_wide(true)
         // A word too long for its line (a hash, a URL, an encoded command) breaks inside it.
         .wrap_anywhere(true)
+        .code_frame(move |card, c| {
+            // Not while the block is still arriving: half a command is no use on the clipboard.
+            if c.open {
+                return card;
+            }
+            let code = c.source.to_string();
+            let copy = row()
+                .key("copy")
+                .size(24.0, 24.0)
+                .center()
+                .radius(radius)
+                .fill(fill)
+                .border(if mac { 0.5 } else { 1.0 }, ring)
+                .role("button")
+                .label("Copy code")
+                .help("Copy")
+                .focusable(true)
+                .hover(Color::WHITE.alpha(0.08))
+                .press(Color::WHITE.alpha(0.14))
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| copy_code(s, &code, tx))
+                .child(icon(&ic::COPY, 13.0).color(ink))
+                .pin(None, Some(6.0), Some(6.0), None);
+            col().key(format!("code-{}", c.index)).w_full().child(card).child(copy)
+        })
         .on_link(|s: &mut App, url: &str| {
             if is_web_link(url) {
                 s.open_queue.push(url.to_string());
             }
         })
         .build(k)
+}
+
+/// Put a code block's text on the clipboard and say so.
+pub(crate) fn copy_code(s: &mut App, code: &str, tx: &mut Tx) {
+    tx.copy(code.to_string());
+    s.notice = Some("Copied code".into());
+}
+
+/// The width of the element keyed `key` as last laid out, to hand [`reply`] as its column.
+pub(crate) fn text_width(key: &str) -> Option<f32> {
+    rune::memo::layout_with(key, |r| r[2].round()).filter(|w| *w > 0.0)
 }
 
 /// The readable column, centred.
@@ -111,7 +156,7 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
     lines = fold(lines, &mut run);
     let live = tr.map(|t| t.live.as_str()).filter(|l| !l.is_empty());
     if let Some(live) = live {
-        lines = lines.child(reply(live, true, t, k).key("live"));
+        lines = lines.child(reply(live, true, text_width("transcript-rows"), t, k).key("live"));
     }
     let pending = tr.map(|t| t.pending.as_slice()).unwrap_or(&[]);
     for p in pending {
@@ -932,7 +977,7 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             }
             row().w_full().child(el().grow(1.0)).child(c)
         }
-        EventType::AgentMessage => reply(p["text"].as_str().unwrap_or(""), false, t, k),
+        EventType::AgentMessage => reply(p["text"].as_str().unwrap_or(""), false, text_width("transcript-rows"), t, k),
         EventType::AgentThought => {
             let key = format!("th-{}", e.seq);
             let open = s.expanded.contains(&key);

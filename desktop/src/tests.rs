@@ -4330,3 +4330,63 @@ fn the_browser_asks_before_a_site_joins_the_workspaces_rules() {
     }
     std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
 }
+
+/// A reply's code block has a Copy button that puts its code on the clipboard and says so, and
+/// a table wider than the column scrolls sideways in its own viewport with a strip under it for
+/// its scroll bar, while the rest of the reply stays in the column. In both looks, and in a
+/// narrow window too.
+#[test]
+fn a_reply_copies_its_code_and_scrolls_a_wide_table() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [Look::Mac, Look::Gnome] {
+        for width in [1280.0, 820.0] {
+            let mut ui = crate::app().headless_runtime((width, 1400.0), rune::Env::default());
+            let clipboard = rune::clipboard::memory();
+            ui.use_clipboard(&clipboard);
+            let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session-markdown").unwrap().1;
+            ui.update(move |s, _| {
+                f(s);
+                s.look = look;
+            });
+            for _ in 0..3 {
+                ui.frame(0.016);
+            }
+            let els = ui.elements();
+            let at = format!("{look:?} {width}");
+            let column = els.iter().find(|e| e.key.as_deref() == Some("transcript-rows")).unwrap_or_else(|| panic!("{at}: no transcript"));
+            let (left, right) = (column.rect[0] - 0.5, column.rect[0] + column.rect[2] + 0.5);
+            // The table scrolls inside a viewport no wider than the column, and its rows are wider.
+            let reply = els.iter().find(|e| e.key.as_deref() == Some("ev-3")).unwrap_or_else(|| panic!("{at}: no reply"));
+            let sideways: Vec<_> = els.iter().filter(|e| e.scroll_axes[0] && e.path.starts_with(&format!("{}/", reply.path))).collect();
+            let table = sideways.iter().find(|v| els.iter().any(|e| e.path.starts_with(&format!("{}/", v.path)) && e.text.as_deref().is_some_and(|t| t.contains("resume_keeps_the_worktree")))).unwrap_or_else(|| panic!("{at}: the table doesn't scroll sideways"));
+            assert!(table.rect[0] >= left && table.rect[0] + table.rect[2] <= right, "{at}: the table's viewport {:?} is outside the column {left}..{right}", table.rect);
+            let widest = els.iter().filter(|e| e.path.starts_with(&format!("{}/", table.path))).map(|e| e.rect[0] + e.rect[2]).fold(0.0_f32, f32::max);
+            assert!(widest > table.rect[0] + table.rect[2] + 1.0, "{at}: the table fits ({widest} in {:?}), so this tests nothing", table.rect);
+            // Its scroll bar is in a strip of its own under the rows, as wide as the table.
+            let area = table.path.rsplit_once('/').unwrap().0;
+            let bar = els.iter().find(|e| e.path == format!("{area}/scroll-bar")).unwrap_or_else(|| panic!("{at}: no scroll bar under the table"));
+            assert!(bar.rect[1] >= table.rect[1] + table.rect[3] - 0.5 && bar.rect[3] >= 7.5, "{at}: the bar {:?} isn't under the table {:?}", bar.rect, table.rect);
+            // The code block's Copy button sits in its top right corner, inside the column.
+            let copy = els.iter().find(|e| e.path.starts_with(&format!("{}/", reply.path)) && e.key.as_deref() == Some("copy")).unwrap_or_else(|| panic!("{at}: no Copy button on the code block"));
+            let block = els.iter().find(|e| copy.path.strip_suffix("/copy") == Some(e.path.as_str())).unwrap();
+            assert_eq!((copy.role, copy.label.as_deref()), ("button", Some("Copy code")), "{at}");
+            assert!((block.rect[0] + block.rect[2] - (copy.rect[0] + copy.rect[2]) - 6.0).abs() < 1.0 && (copy.rect[1] - block.rect[1] - 6.0).abs() < 1.0, "{at}: the button {:?} isn't in the top right of {:?}", copy.rect, block.rect);
+            assert!(copy.rect[0] + copy.rect[2] <= right, "{at}: the button is outside the column");
+            let (x, y) = (copy.rect[0] + copy.rect[2] / 2.0, copy.rect[1] + copy.rect[3] / 2.0);
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            ui.frame(0.016);
+            assert_eq!(clipboard.text().as_deref().map(|s| s.as_str()), Some(crate::demo::MARKDOWN_CODE), "{at}");
+            let r = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let r2 = r.clone();
+            ui.update_if(move |s, _| {
+                *r2.borrow_mut() = s.notice.clone().or_else(|| s.toasts.last().map(|t| t.text.clone()));
+                false
+            });
+            assert_eq!(r.borrow().as_deref(), Some("Copied code"), "{at}");
+        }
+    }
+    std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}

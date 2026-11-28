@@ -368,7 +368,7 @@ pub fn item(s: &App, session_id: &str, f: &AgentFile, t: &Theme, k: &Kit) -> El 
     let id = a.attachment_id.clone();
     let mut c = col().key(format!("agent-file-{id}")).w_full().gap(8.0).items_start();
     if let Some(caption) = f.caption.as_deref().map(str::trim).filter(|x| !x.is_empty()) {
-        c = c.child(crate::session::reply(caption, false, t, k));
+        c = c.child(crate::session::reply(caption, false, crate::session::text_width(&format!("agent-file-{id}")), t, k));
     }
     let sid = session_id.to_string();
     let a2 = a.clone();

@@ -389,7 +389,22 @@ struct DemoData {
                 "tool_call_id": .string("call-1"), "status": .string("completed"), "output": .string("<html>…"),
             ]),
             Self.event(Self.quickSession, 4, EventKind.agentMessage, now - 3 * min, [
-                "text": .string("Rust 1.92 stabilises `async` closures in traits, adds lints for never-type fallback, and speeds up incremental builds by about 8%."),
+                "text": .string("""
+                    Rust 1.92 stabilises `async` closures in traits, adds lints for never-type fallback, and speeds up incremental builds by about 8%.
+
+                    To update:
+
+                    ```sh
+                    rustup update stable
+                    cargo +stable build --workspace
+                    ```
+
+                    | Change | Area | Before | After | Tracking issue |
+                    | --- | --- | ---: | ---: | --- |
+                    | Async closures in traits | Language | nightly | stable | rust-lang/rust#62290 |
+                    | Never-type fallback lints | Lints | allow | warn | rust-lang/rust#123748 |
+                    | Incremental builds | Compiler | 41.2 s | 37.9 s | rust-lang/rust#129776 |
+                    """),
             ]),
         ] { _ = rust.ingest(e) }
         if screen == .side {
