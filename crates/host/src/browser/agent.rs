@@ -469,7 +469,7 @@ impl Browsers {
     /// Send a tab's frames to a recording, starting its screencast if
     /// nobody watches it.
     async fn record_into(&self, inst: &Instance, tab_id: &str, sink: Arc<record::Sink>) -> Result<()> {
-        let start = {
+        {
             let mut st = inst.st.lock().unwrap();
             let t = st.tabs.iter_mut().find(|t| t.id == tab_id).ok_or_else(|| anyhow!("the tab closed"))?;
             if t.casting {
@@ -478,14 +478,8 @@ impl Browsers {
                 }
             }
             t.rec = Some(sink);
-            let start = !t.casting;
-            t.casting = true;
-            start.then_some((t.width, t.height))
-        };
-        if let Some((w, h)) = start {
-            inst.call(tab_id, "Page.startScreencast", super::screencast_params(w, h)).await?;
         }
-        Ok(())
+        inst.start_cast(tab_id).await
     }
 }
 

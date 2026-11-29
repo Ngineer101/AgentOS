@@ -43,7 +43,14 @@ const STDERR_KEPT: usize = 30;
 /// Messages kept per tab for `browser_console`.
 const LOG_KEPT: usize = 200;
 /// The largest picture side sent to a viewer.
-const MAX_FRAME_SIDE: u32 = 2560;
+/// The longest side of a picture, in pixels (the desktop decodes up to this).
+const MAX_FRAME_SIDE: u32 = 8192;
+/// JPEG quality of the panel's pictures: text stays clean at this, and they only cross a
+/// local socket.
+const FRAME_QUALITY: u32 = 92;
+/// How long a page that can't be screencast yet is asked again (see `Instance::start_cast`).
+const CAST_TRIES: u32 = 40;
+const CAST_RETRY: Duration = Duration::from_millis(150);
 
 /// Linux browsers that speak the DevTools protocol, by command name.
 const LINUX_BROWSERS: &[&str] = &["chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave-browser", "brave", "microsoft-edge-stable"];
@@ -228,6 +235,8 @@ struct Tab {
     session_id: Option<String>,
     width: u32,
     height: u32,
+    /// Picture pixels per CSS pixel.
+    scale: f32,
     back: bool,
     forward: bool,
     used: Instant,
@@ -256,6 +265,7 @@ impl Tab {
             session_id: self.session_id.clone(),
             width: self.width,
             height: self.height,
+            scale: self.scale,
             can_go_back: self.back,
             can_go_forward: self.forward,
         }
@@ -317,6 +327,35 @@ impl Instance {
     async fn call(&self, tab_id: &str, method: &str, params: Value) -> Result<Value> {
         let s = self.tab_session(tab_id).ok_or_else(|| anyhow!("the tab is closed"))?;
         self.cdp.call(method, params, Some(&s)).await
+    }
+
+    /// Start (or start again) a tab's screencast. Asked of Chromium every time, whatever
+    /// we believe is running: `casting` is set only once Chromium agreed. A page in the
+    /// middle of a navigation (a refused site turning into its error page, say) answers
+    /// "Not attached to an active page" for a moment, so this tries again for a while.
+    async fn start_cast(&self, tab_id: &str) -> Result<()> {
+        let mut tries = 0;
+        loop {
+            let (w, h, k) = {
+                let st = self.st.lock().unwrap();
+                let t = st.tabs.iter().find(|t| t.id == tab_id).ok_or_else(|| anyhow!("the tab is closed"))?;
+                (t.width, t.height, t.scale)
+            };
+            match self.call(tab_id, "Page.startScreencast", screencast_params(w, h, k)).await {
+                Ok(_) => {
+                    if let Some(t) = self.st.lock().unwrap().tabs.iter_mut().find(|t| t.id == tab_id) {
+                        t.casting = true;
+                    }
+                    return Ok(());
+                }
+                Err(e) if tries >= CAST_TRIES => return Err(e),
+                Err(e) => {
+                    tracing::debug!("browser: screencast of {tab_id} not started yet: {e:#}");
+                    tries += 1;
+                    tokio::time::sleep(CAST_RETRY).await;
+                }
+            }
+        }
     }
 
     fn stderr_tail(&self) -> String {
@@ -721,6 +760,7 @@ impl Browsers {
                 session_id,
                 width: w,
                 height: h,
+                scale: 1.0,
                 back: false,
                 forward: false,
                 used: Instant::now(),
@@ -797,17 +837,24 @@ impl Browsers {
     pub async fn resize(&self, p: BrowserResizeParams) -> Result<BrowserTab, RpcError> {
         let inst = self.by_tab(&p.tab_id)?;
         let (w, h) = clamp_size(Some(p.width), Some(p.height));
-        inst.call(&p.tab_id, "Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false})).await.map_err(rpc)?;
+        let k = match p.scale {
+            Some(k) if k.is_finite() => k.clamp(1.0, BROWSER_MAX_SCALE),
+            _ => inst.describe_tab(&p.tab_id).map(|t| t.scale).unwrap_or(1.0),
+        };
+        // The page is drawn at the display's own pixels, as a browser window on it would be:
+        // at 1 a HiDPI screen shows every page pixel stretched over several of its own.
+        inst.call(&p.tab_id, "Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": k, "mobile": false})).await.map_err(rpc)?;
         let restart = {
             let mut st = inst.st.lock().unwrap();
             let Some(t) = st.tabs.iter_mut().find(|t| t.id == p.tab_id) else { return Err(RpcError::not_found("no such tab")) };
             t.width = w;
             t.height = h;
+            t.scale = k;
             t.casting
         };
         if restart {
             // The picture's size cap follows the page's.
-            let _ = inst.call(&p.tab_id, "Page.startScreencast", screencast_params(w, h)).await;
+            let _ = inst.call(&p.tab_id, "Page.startScreencast", screencast_params(w, h, k)).await;
         }
         self.publish(&inst.workspace_id);
         inst.describe_tab(&p.tab_id).ok_or_else(|| RpcError::not_found("the tab closed"))
@@ -817,7 +864,7 @@ impl Browsers {
         let inst = self.by_tab(tab_id)?;
         inst.touch();
         let inner = Arc::new(ViewerInner::default());
-        let (start, size) = {
+        {
             let mut st = inst.st.lock().unwrap();
             let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) else { return Err(RpcError::not_found("no such tab")) };
             t.viewers.retain(|v| !v.gone.load(Ordering::Relaxed));
@@ -825,12 +872,12 @@ impl Browsers {
             if let Some(f) = &t.last_frame {
                 inner.offer(f.clone());
             }
-            let start = !t.casting;
-            t.casting = true;
-            (start, (t.width, t.height))
-        };
-        if start {
-            inst.call(tab_id, "Page.startScreencast", screencast_params(size.0, size.1)).await.map_err(rpc)?;
+        }
+        if let Err(e) = inst.start_cast(tab_id).await {
+            // Nothing is left behind: a viewer kept here would make the next attach look
+            // served while no pictures come.
+            inner.gone.store(true, Ordering::Relaxed);
+            return Err(rpc(e));
         }
         Ok(Attachment { tab_id: tab_id.to_string(), workspace_id: inst.workspace_id.clone(), inner, browsers: self.me.clone(), task: None })
     }
@@ -927,8 +974,9 @@ impl Browsers {
     }
 }
 
-fn screencast_params(w: u32, h: u32) -> Value {
-    json!({"format": "jpeg", "quality": 70, "maxWidth": w.min(MAX_FRAME_SIDE), "maxHeight": h.min(MAX_FRAME_SIDE), "everyNthFrame": 1})
+fn screencast_params(w: u32, h: u32, scale: f32) -> Value {
+    let px = |v: u32| ((v as f32 * scale).ceil() as u32).min(MAX_FRAME_SIDE);
+    json!({"format": "jpeg", "quality": FRAME_QUALITY, "maxWidth": px(w), "maxHeight": px(h), "everyNthFrame": 1})
 }
 
 fn button_name(b: BrowserButton) -> &'static str {

@@ -31,6 +31,8 @@ pub const BROWSER_DEFAULT_SIZE: (u32, u32) = (1280, 800);
 /// A tab's page size is kept within these.
 pub const BROWSER_MIN_SIZE: u32 = 200;
 pub const BROWSER_MAX_SIZE: u32 = 4096;
+/// The most picture pixels per CSS pixel a tab is drawn at.
+pub const BROWSER_MAX_SCALE: f32 = 3.0;
 /// Most hosts a browser remembers being refused.
 pub const BROWSER_BLOCKED_KEPT: usize = 8;
 
@@ -75,6 +77,9 @@ pub struct BrowserTab {
     /// The page's size in CSS pixels.
     pub width: u32,
     pub height: u32,
+    /// Picture pixels per CSS pixel: 1 unless a display asked for more (`browser.resize`).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: f32,
     pub can_go_back: bool,
     pub can_go_forward: bool,
 }
@@ -137,6 +142,18 @@ pub struct BrowserResizeParams {
     pub tab_id: String,
     pub width: u32,
     pub height: u32,
+    /// The display's pixels per point (2 on a HiDPI screen), so the page is drawn and
+    /// pictured that sharp; between 1 and [`BROWSER_MAX_SCALE`]. Left out, it stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 /// `browser.attach`: start getting a tab's picture on this connection, at

@@ -520,15 +520,19 @@ impl App {
 
     /// The view was laid out `w` by `h` points: a tab you opened follows the panel's size
     /// (an agent's keeps its own and is scaled to fit).
-    pub fn browser_fit(&mut self, w: f32, h: f32) {
+    /// The page takes the view's size, and the display's sharpness: `scale` is the display's
+    /// pixels per point, so on a HiDPI screen the page is drawn (and its picture sent) at the
+    /// screen's own pixels instead of being stretched.
+    pub fn browser_fit(&mut self, w: f32, h: f32, scale: f32) {
         self.web.view = Some((w, h));
+        let scale = if scale.is_finite() { scale.clamp(1.0, BROWSER_MAX_SCALE) } else { 1.0 };
         let size = self.view_size();
         let Some(t) = self.browser_tab() else { return };
-        if t.session_id.is_some() || (t.width.abs_diff(size.0) < 2 && t.height.abs_diff(size.1) < 2) {
+        if t.session_id.is_some() || (t.width.abs_diff(size.0) < 2 && t.height.abs_diff(size.1) < 2 && (t.scale - scale).abs() < 0.01) {
             return;
         }
         let tab = t.tab_id.clone();
-        self.browser_send(BrowserCmd::Resize { tab, width: size.0, height: size.1 });
+        self.browser_send(BrowserCmd::Resize { tab, width: size.0, height: size.1, scale });
     }
 
     /// A point in the view, in the page's CSS pixels: the picture is fitted and centred.
@@ -790,7 +794,7 @@ pub fn body(s: &App, t: &Theme) -> El {
                     s.browser_wheel(&e);
                     true
                 })
-                .on_layout(|s: &mut App, r: [f32; 4]| s.browser_fit(r[2], r[3]));
+                .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| s.browser_fit(r[2], r[3], tx.scale()));
             if waiting {
                 v = v.child(text(if x.loading { "Loading…" } else { "Waiting for the page…" }).font(t.font_small()).color(t.text2));
             }

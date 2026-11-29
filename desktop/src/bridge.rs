@@ -174,7 +174,7 @@ pub enum TermCmd {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrowserCmd {
     Input { tab: String, input: agenthost_proto::BrowserInput },
-    Resize { tab: String, width: u32, height: u32 },
+    Resize { tab: String, width: u32, height: u32, scale: f32 },
     /// Frames up to `frame` are drawn: the host may send more.
     Ack { tab: String, frame: u64 },
 }
@@ -663,7 +663,7 @@ fn browser_io(client: Arc<Client>) -> mpsc::UnboundedSender<BrowserCmd> {
             // Failures are the tab having gone; its `browser.changed` says so.
             let _ = match cmd {
                 BrowserCmd::Input { tab, input } => client.request(m::BROWSER_INPUT, json!({"tab_id": tab, "input": input})).await,
-                BrowserCmd::Resize { tab, width, height } => client.request(m::BROWSER_RESIZE, json!({"tab_id": tab, "width": width, "height": height})).await,
+                BrowserCmd::Resize { tab, width, height, scale } => client.request(m::BROWSER_RESIZE, json!({"tab_id": tab, "width": width, "height": height, "scale": scale})).await,
                 BrowserCmd::Ack { tab, frame } => client.request(m::BROWSER_ACK, json!({"tab_id": tab, "frame_id": frame})).await,
             };
         }

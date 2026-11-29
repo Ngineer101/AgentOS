@@ -3377,13 +3377,13 @@ fn the_browser_lays_out_and_sends_what_you_do() {
         assert!(read(&mut ui, &|s| s.web.attached.as_deref() == Some("tab_mine") && s.web.shown.page().is_none()), "{look:?}");
         assert!(read(&mut ui, &|s| {
             let (w, h) = s.web.view.unwrap();
-            s.web.sent.iter().any(|c| matches!(c, BrowserCmd::Resize { tab, width, height } if tab == "tab_mine" && width.abs_diff(w.round() as u32) <= 1 && height.abs_diff(h.round() as u32) <= 1))
+            s.web.sent.iter().any(|c| matches!(c, BrowserCmd::Resize { tab, width, height, .. } if tab == "tab_mine" && width.abs_diff(w.round() as u32) <= 1 && height.abs_diff(h.round() as u32) <= 1))
         }), "{look:?}: your tab is resized to the view");
 
         // The open session's agent opens another tab: the panel follows it.
         ui.update(|s, _| {
             let mut b = s.web.browsers["ws_relay"].clone();
-            b.tabs.push(BrowserTab { tab_id: "tab_new".into(), url: "https://accounts.example.com/".into(), title: "Sign in".into(), loading: true, session_id: Some("ses_1".into()), width: 1280, height: 800, can_go_back: false, can_go_forward: false });
+            b.tabs.push(BrowserTab { tab_id: "tab_new".into(), url: "https://accounts.example.com/".into(), title: "Sign in".into(), loading: true, session_id: Some("ses_1".into()), width: 1280, height: 800, scale: 1.0, can_go_back: false, can_go_forward: false });
             s.browser_changed(b);
         });
         ui.frame(0.016);
@@ -3416,7 +3416,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
     assert!(read(&mut ui, &|s| s.web.attached.as_deref() == Some("tab_mine")), "the other tab is shown instead");
     ui.update(|s, _| {
         let mut b = s.web.browsers["ws_relay"].clone();
-        b.tabs.push(BrowserTab { tab_id: "tab_agent".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, can_go_back: false, can_go_forward: false });
+        b.tabs.push(BrowserTab { tab_id: "tab_agent".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false });
         s.browser_changed(b);
     });
     ui.frame(0.016);
@@ -3431,7 +3431,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
         s.browser_attach_failed("tab_mine", "no such tab");
         s.error = None;
         let mut b = s.web.browsers["ws_relay"].clone();
-        b.tabs = vec![BrowserTab { tab_id: "tab_mine".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, can_go_back: false, can_go_forward: false }];
+        b.tabs = vec![BrowserTab { tab_id: "tab_mine".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false }];
         s.browser_changed(b);
     });
     ui.frame(0.016);

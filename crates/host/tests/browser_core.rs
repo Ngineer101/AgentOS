@@ -170,7 +170,7 @@ async fn an_agent_fills_a_form_and_the_panel_sees_it() {
     // The panel's own tab, resized to the panel, and back/forward.
     let mine = b.open(BrowserOpenParams { workspace_id: ws.clone(), url: Some("about:blank".into()), width: Some(500), height: Some(700) }).await.unwrap();
     assert_eq!((mine.width, mine.height, mine.session_id.clone()), (500, 700, None));
-    let mine2 = b.resize(BrowserResizeParams { tab_id: mine.tab_id.clone(), width: 640, height: 480 }).await.unwrap();
+    let mine2 = b.resize(BrowserResizeParams { tab_id: mine.tab_id.clone(), width: 640, height: 480, scale: None }).await.unwrap();
     assert_eq!((mine2.width, mine2.height), (640, 480));
     assert!(b.navigate(BrowserNavigateParams { tab_id: mine.tab_id.clone(), url: Some("file:///etc/passwd".into()), action: None }).await.is_err());
     b.close_tab(&mine.tab_id).await.unwrap();
@@ -323,4 +323,109 @@ async fn a_recording_of_the_agents_tab_is_an_mp4() {
     // Stopped, the tab's screencast stopped too (nobody watches).
     assert!(b.agent_record_stop("ses_r").await.is_err());
     host.browsers.close_all().await;
+}
+
+/// Not a pass/fail test: what the panel gets of a real site, the way the desktop asks for
+/// it (open, attach, size to the panel, Allow each refused site and reload). Prints a
+/// timeline and writes the frames to `AGENTHOST_TEST_BROWSER_OUT`.
+/// `AGENTHOST_TEST_BROWSER_URL=https://vercel.com AGENTHOST_TEST_BROWSER_OPEN=0|1`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_panel_gets_of_a_real_site() {
+    let Some(url) = std::env::var("AGENTHOST_TEST_BROWSER_URL").ok() else { return };
+    if !wanted() {
+        return;
+    }
+    let out = std::env::var("AGENTHOST_TEST_BROWSER_OUT").ok();
+    let open_web = std::env::var("AGENTHOST_TEST_BROWSER_OPEN").as_deref() == Ok("1");
+    let dir = tempdir();
+    let (host, ws) = open(dir.path());
+    if !open_web {
+        let mut w = host.ctx.store.workspace_get(&ws).unwrap().unwrap();
+        w.network = NetworkProfile::default();
+        host.ctx.store.workspace_update(&w).unwrap();
+    }
+    let b = &host.browsers;
+    let t0 = std::time::Instant::now();
+    let say = |what: String| eprintln!("[{:6.2}s] {what}", t0.elapsed().as_secs_f32());
+    let tab = b.open(BrowserOpenParams { workspace_id: ws.clone(), url: Some(url.clone()), ..Default::default() }).await.unwrap();
+    let tab_id = tab.tab_id.clone();
+    say(format!("opened {tab:?}"));
+    let mut a = b.attach(&tab_id).await.expect("the panel can attach to a tab that is still opening a refused site");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BrowserFrame>();
+    a.start(move |f| {
+        let tx = tx.clone();
+        async move { tx.send(f).is_ok() }
+    });
+    say("attached".into());
+    let scale: f32 = std::env::var("AGENTHOST_TEST_BROWSER_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0);
+    let r = b.resize(BrowserResizeParams { tab_id: tab_id.clone(), width: 1510, height: 1650, scale: Some(scale) }).await;
+    say(format!("resized: {:?}", r.map(|t| (t.width, t.height, t.scale))));
+    let mut sharp = false;
+    let mut frames = 0u32;
+    let mut allowed: Vec<String> = vec![];
+    let mut last = String::new();
+    let end = t0 + Duration::from_secs(40);
+    while std::time::Instant::now() < end {
+        match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            Ok(Some(f)) => {
+                frames += 1;
+                let jpeg = base64::engine::general_purpose::STANDARD.decode(&f.data).unwrap_or_default();
+                let px = jpeg_size(&jpeg);
+                // Only the first few and the odd one out: hundreds follow on a page that moves.
+                if frames <= 5 || frames % 50 == 0 {
+                    say(format!("frame {} page {}x{} CSS, picture {px:?} pixels, jpeg {} bytes", f.frame_id, f.page_width, f.page_height, jpeg.len()));
+                }
+                if (f.page_width, f.page_height) == (1510, 1650) && px == Some(((1510.0 * scale) as u32, (1650.0 * scale) as u32)) {
+                    sharp = true;
+                }
+                if let Some(o) = &out {
+                    // An absolute path: tests run in the crate's folder, not where cargo was started.
+                    std::fs::create_dir_all(o).expect("the folder for frames");
+                    std::fs::write(format!("{o}/frame-{}-{}.jpg", if open_web { "open" } else { "rules" }, if frames == 1 { "first" } else { "last" }), &jpeg).expect("a frame saved");
+                }
+                a.ack(f.frame_id);
+            }
+            Ok(None) => {
+                say("the frame channel closed".into());
+                break;
+            }
+            Err(_) => {}
+        }
+        let info = b.list().browsers.into_iter().find(|x| x.workspace_id == ws);
+        let now = format!("{info:?}");
+        if now != last {
+            say(format!("browser: {now}"));
+            last = now;
+        }
+        // Allow, as the panel's bar does: the rule, then a reload.
+        let blocked = info.map(|i| i.blocked).unwrap_or_default();
+        if let Some(h) = blocked.into_iter().find(|h| !allowed.contains(h)) {
+            let mut w = host.ctx.store.workspace_get(&ws).unwrap().unwrap();
+            w.network.custom_hosts.push(h.clone());
+            host.ctx.store.workspace_update(&w).unwrap();
+            allowed.push(h.clone());
+            let r = b.navigate(BrowserNavigateParams { tab_id: tab_id.clone(), url: None, action: Some(BrowserAction::Reload) }).await;
+            say(format!("allowed {h} and reloaded: {:?}", r.map(|t| (t.url, t.title, t.loading)).map_err(|e| e.message)));
+        }
+    }
+    say(format!("{frames} frames in all; allowed {allowed:?}"));
+    assert!(frames > 0, "the panel got no picture of {url}");
+    assert!(sharp, "no picture came at {scale} pixels per CSS pixel of a 1510x1650 page");
+    host.browsers.close_all().await;
+}
+
+/// A JPEG's size in pixels, from its frame header.
+fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2;
+    while i + 9 < d.len() {
+        if d[i] != 0xFF {
+            return None;
+        }
+        let (m, len) = (d[i + 1], u16::from_be_bytes([d[i + 2], d[i + 3]]) as usize);
+        if matches!(m, 0xC0..=0xC3) {
+            return Some((u16::from_be_bytes([d[i + 7], d[i + 8]]) as u32, u16::from_be_bytes([d[i + 5], d[i + 6]]) as u32));
+        }
+        i += 2 + len;
+    }
+    None
 }

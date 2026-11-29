@@ -647,6 +647,7 @@ fn browser(s: &mut App) {
         session_id: session.map(str::to_string),
         width: w,
         height: h,
+        scale: 1.0,
         can_go_back: session.is_some(),
         can_go_forward: false,
     };
