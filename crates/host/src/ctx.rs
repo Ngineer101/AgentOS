@@ -52,6 +52,36 @@ impl Ctx {
         Ok(ev)
     }
 
+    /// Waiting prompts that will not be sent: recorded and published.
+    pub fn drop_prompts(&self, session_id: &str, seqs: &[i64], reason: &str) {
+        match self.store.drop_prompts(session_id, seqs, reason) {
+            Ok(events) => {
+                for ev in events {
+                    self.bus.publish(BusMsg::Event(ev));
+                }
+            }
+            Err(e) => tracing::error!(session = %session_id, "drop waiting prompts: {e:#}"),
+        }
+    }
+
+    /// Every prompt still waiting in a session will not be sent, and nothing
+    /// is held back there any more (the session ended or failed).
+    pub fn drop_queued(&self, session_id: &str, reason: &str) {
+        let seqs: Vec<i64> = match self.store.queued_prompts(session_id) {
+            Ok(q) => q.iter().map(|e| e.seq).collect(),
+            Err(e) => {
+                tracing::error!(session = %session_id, "read waiting prompts: {e:#}");
+                return;
+            }
+        };
+        if !seqs.is_empty() {
+            self.drop_prompts(session_id, &seqs, reason);
+        }
+        if let Ok(true) = self.store.session_set_queue_paused(session_id, false) {
+            self.publish_session(session_id);
+        }
+    }
+
     /// Change state, record it, publish both the event and the session.
     pub fn set_state(
         &self,

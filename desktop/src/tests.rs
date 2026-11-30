@@ -4637,6 +4637,159 @@ fn the_host_hears_while_you_are_at_the_app() {
     assert!(!front(&mut ui));
 }
 
+/// Messages sent while the agent works. Behind a running turn they show under its work,
+/// marked Queued, and can be edited or removed; held back after a turn that failed, Send Now
+/// sends them; after Stop they read Not sent and can be sent again.
+#[test]
+fn queued_messages_can_be_changed_held_ones_sent_and_dropped_ones_sent_again() {
+    use crate::look::Look;
+    use agenthost_proto::methods as m;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let calls = |to_host: &mut tokio::sync::mpsc::UnboundedReceiver<bridge::ToHost>| {
+        let mut out = vec![];
+        while let Ok(cmd) = to_host.try_recv() {
+            if let bridge::ToHost::Call { tag, method, params } = cmd {
+                out.push((tag, method, params));
+            }
+        }
+        out
+    };
+    let start = |scene: &str, look: Look| {
+        let mut ui = crate::app().headless_runtime((1280.0, 1800.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        let (fake, from_host, to_host) = bridge::Bridge::fake();
+        let seq = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seq2 = seq.clone();
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            s.bridge = Some(fake);
+            seq2.set(s.transcripts["ses_1"].last_seq);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        (ui, from_host, to_host, seq.get())
+    };
+    let y = |ui: &mut rune::Runtime<model::App>, key: &str| ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen")).1;
+    for look in [Look::Mac, Look::Gnome] {
+        // Queued: the scene's last five events are the answered message, its turn, the
+        // reply, and the two that wait.
+        let (mut ui, from_host, mut to_host, last) = start("session-queue", look);
+        let (first, b, c) = (last - 4, last - 1, last);
+        for k in [format!("ev-{first}"), format!("ev-{b}"), format!("ev-{c}"), format!("queued-edit-{b}"), format!("queued-remove-{b}"), format!("queued-edit-{c}"), format!("queued-remove-{c}")] {
+            assert!(ui.find(&k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("queue-resume").is_none(), "{look:?}: nothing is held back");
+        // In order, under the turn they wait behind.
+        let reply = y(&mut ui, &format!("ev-{}", first + 2));
+        assert!(y(&mut ui, &format!("ev-{first}")) < reply && reply < y(&mut ui, &format!("ev-{b}")) && y(&mut ui, &format!("ev-{b}")) < y(&mut ui, &format!("ev-{c}")), "{look:?}");
+
+        click(&mut ui, &format!("queued-remove-{b}"));
+        let sent = calls(&mut to_host);
+        assert_eq!(sent.len(), 1, "{look:?}: {sent:?}");
+        assert_eq!((sent[0].1, &sent[0].2), (m::SESSION_PROMPT_REMOVE, &serde_json::json!({"session_id": "ses_1", "prompt_seq": b})), "{look:?}");
+        // The host says it is out of the queue: it goes from the transcript.
+        let note = |params: serde_json::Value| bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification { jsonrpc: "2.0".into(), method: m::N_EVENT.into(), params });
+        from_host.send(note(serde_json::json!({"session_id": "ses_1", "seq": last + 1, "type": "prompt.dropped", "payload": {"prompt_seq": b, "prompt_id": "x", "reason": "removed"}, "ts": 0}))).unwrap();
+        for _ in 0..3 {
+            ui.frame(0.016);
+        }
+        assert!(ui.find(&format!("ev-{b}")).is_none() && ui.find(&format!("ev-{c}")).is_some(), "{look:?}: the removed message still shows");
+
+        // Edit takes it out of the queue too, and then its words are in the composer.
+        click(&mut ui, &format!("queued-edit-{c}"));
+        let mut sent = calls(&mut to_host);
+        assert_eq!(sent.len(), 1, "{look:?}: {sent:?}");
+        let (tag, method, params) = sent.remove(0);
+        assert_eq!((method, params), (m::SESSION_PROMPT_REMOVE, serde_json::json!({"session_id": "ses_1", "prompt_seq": c})), "{look:?}");
+        from_host.send(bridge::FromHost::Reply { tag, result: Ok(serde_json::json!({"ok": true})) }).unwrap();
+        from_host.send(note(serde_json::json!({"session_id": "ses_1", "seq": last + 2, "type": "prompt.dropped", "payload": {"prompt_seq": c, "prompt_id": "y", "reason": "removed"}, "ts": 0}))).unwrap();
+        for _ in 0..3 {
+            ui.frame(0.016);
+        }
+        let text = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let t2 = text.clone();
+        ui.update_if(move |s, _| {
+            *t2.borrow_mut() = s.prompt.text.clone();
+            false
+        });
+        assert_eq!(*text.borrow(), "And tell me how long CI took.", "{look:?}");
+        assert!(ui.find(&format!("ev-{c}")).is_none(), "{look:?}");
+
+        // Held back: Send Now, and no "Working…" while nothing is with the agent.
+        let (mut ui, _from_host, mut to_host, last) = start("session-queue-held", look);
+        let (b, c) = (last - 2, last - 1);
+        for k in ["queue-held".to_string(), "queue-resume".to_string(), format!("queued-edit-{b}"), format!("queued-remove-{c}")] {
+            assert!(ui.find(&k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("working").is_none(), "{look:?}: it says Working… while held back");
+        click(&mut ui, "queue-resume");
+        let sent = calls(&mut to_host);
+        assert_eq!(sent.len(), 1, "{look:?}: {sent:?}");
+        assert_eq!((sent[0].1, &sent[0].2), (m::SESSION_QUEUE_RESUME, &serde_json::json!({"session_id": "ses_1"})), "{look:?}");
+
+        // Stopped: not sent, where the turn was stopped; Send Again sends its words anew.
+        let (mut ui, _from_host, mut to_host, last) = start("session-queue-stopped", look);
+        let (end, b, c) = (last - 2, last - 4, last - 3);
+        for k in [format!("ev-{b}"), format!("ev-{c}"), format!("send-again-{b}"), format!("send-again-{c}")] {
+            assert!(ui.find(&k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find(&format!("queued-edit-{b}")).is_none() && ui.find("queue-resume").is_none() && ui.find("working").is_none(), "{look:?}");
+        assert!(y(&mut ui, &format!("ev-{end}")) < y(&mut ui, &format!("ev-{b}")), "{look:?}: a dropped message shows after the turn that was stopped");
+        click(&mut ui, &format!("send-again-{c}"));
+        let sent = calls(&mut to_host);
+        assert_eq!(sent.len(), 1, "{look:?}: {sent:?}");
+        assert_eq!(sent[0].1, m::SESSION_PROMPT, "{look:?}");
+        assert_eq!((&sent[0].2["session_id"], &sent[0].2["text"]), (&serde_json::json!("ses_1"), &serde_json::json!("And tell me how long CI took.")), "{look:?}");
+        assert!(ui.find("working").is_some(), "{look:?}: the message sent again is on its way");
+    }
+}
+
+/// What the log says of each message: only those a new host tracks move from where they
+/// were recorded.
+#[test]
+fn prompt_fates_follow_the_log() {
+    use model::PromptFates;
+    let ev = |seq: i64, kind: EventType, payload: serde_json::Value| Event { session_id: "s".into(), seq, kind, payload, ts: 0 };
+    let said = |seq: i64, tracked: bool| ev(seq, EventType::Prompt, if tracked { serde_json::json!({"text": "t", "tracked": true}) } else { serde_json::json!({"text": "t"}) });
+    let began = |seq: i64, p: i64| ev(seq, EventType::SessionState, serde_json::json!({"state": "running", "prompt_seq": p}));
+    let dropped = |seq: i64, p: i64, why: &str| ev(seq, EventType::PromptDropped, serde_json::json!({"prompt_seq": p, "reason": why}));
+    let events = vec![
+        said(1, false),
+        began(2, 1),
+        said(3, true),
+        began(4, 3),
+        said(5, true),
+        said(6, true),
+        said(7, true),
+        dropped(8, 5, "stopped"),
+        dropped(9, 6, "removed"),
+        ev(10, EventType::SessionState, serde_json::json!({"state": "running"})),
+    ];
+    let f = PromptFates::of(&events);
+    assert!(!f.tracked(&events[0]) && f.tracked(&events[2]) && !f.tracked(&events[1]));
+    assert!(f.begun_by(&events[1]).is_none(), "an untracked message stays where it was recorded");
+    assert_eq!(f.begun_by(&events[3]).map(|e| e.seq), Some(3));
+    assert!(f.begun_by(&events[9]).is_none(), "back to running after an approval names no message");
+    assert_eq!(f.not_sent_by(&events[7]).map(|(e, again)| (e.seq, again)), Some((5, true)));
+    assert!(f.not_sent_by(&events[8]).is_none(), "a message taken back is gone");
+    assert_eq!(f.waiting().iter().map(|e| e.seq).collect::<Vec<_>>(), vec![7]);
+    // Once another turn has begun, sending the dropped one again is no longer on offer.
+    let mut later = events.clone();
+    later.push(began(11, 7));
+    let f = PromptFates::of(&later);
+    assert_eq!(f.not_sent_by(&later[7]).map(|(e, again)| (e.seq, again)), Some((5, false)));
+    assert!(f.waiting().is_empty());
+}
+
 /// Allow All in the Browser tab's bar: every site waiting joins the workspace's rules with one
 /// reload after the last, and what the page is refused next is allowed without asking, until
 /// the tab leaves that site or you press Stop.

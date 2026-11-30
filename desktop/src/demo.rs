@@ -89,6 +89,7 @@ fn base(s: &mut App) {
         side_questions: false,
         pull_request: None,
         pinned_at: None,
+        queue_paused: false,
         automation_id: None,
     };
     s.sessions = vec![
@@ -381,6 +382,7 @@ fn automations_screen(s: &mut App, id: &str) {
         automation_id: Some(auto.into()),
         pull_request: None,
         pinned_at: None,
+        queue_paused: false,
     };
     s.sessions.push(run_session("ses_r3", "auto_deps", "Upgrade dependencies", 21 * H));
     s.sessions.push(run_session("ses_r4", "auto_sentry", "Investigate Sentry alerts", 2 * H));
@@ -754,6 +756,44 @@ fn sent_images(s: &mut App) {
     }
 }
 
+/// ses_1 with messages sent while the agent works. `fate`: `queued` (two wait behind the
+/// running turn), `held` (the turn failed, so they wait for Send Now) or `stopped` (the
+/// turn was stopped, so they were not sent).
+fn queue(s: &mut App, fate: &str) {
+    session(s);
+    s.approvals.clear();
+    if let Some(i) = s.info.as_mut() {
+        i.protocol_version = 15;
+    }
+    let tr = s.transcripts.entry("ses_1".into()).or_default();
+    let seq = tr.last_seq.max(tr.events.last().map(|e| e.seq).unwrap_or(0));
+    let said = |text: &str| json!({"text": text, "prompt_id": format!("p-{text}"), "device": "local", "tracked": true});
+    let mut rows = vec![
+        (EventType::Prompt, said("Run the whole suite twice to be sure.")),
+        (EventType::SessionState, json!({"state": "running", "prompt_seq": seq + 1})),
+        (EventType::AgentMessage, json!({"text": "Running it twice now."})),
+        (EventType::Prompt, said("Then open a pull request.")),
+        (EventType::Prompt, said("And tell me how long CI took.")),
+    ];
+    match fate {
+        "held" => rows.push((EventType::TurnEnd, json!({"stop_reason": "error", "error": "the agent's connection dropped", "prompt_seq": seq + 1}))),
+        "stopped" => {
+            rows.push((EventType::TurnEnd, json!({"stop_reason": "cancelled", "prompt_seq": seq + 1})));
+            rows.push((EventType::PromptDropped, json!({"prompt_seq": seq + 4, "prompt_id": "p4", "reason": "stopped"})));
+            rows.push((EventType::PromptDropped, json!({"prompt_seq": seq + 5, "prompt_id": "p5", "reason": "stopped"})));
+        }
+        _ => {}
+    }
+    for (i, (kind, p)) in rows.into_iter().enumerate() {
+        tr.events.push(ev("ses_1", seq + 1 + i as i64, 60_000 + i as i64 * 1_000, kind, p));
+    }
+    tr.last_seq = tr.events.last().unwrap().seq;
+    if let Some(x) = s.sessions.iter_mut().find(|x| x.session_id == "ses_1") {
+        x.state = if fate == "queued" { SessionState::Running } else { SessionState::Idle };
+        x.queue_paused = fate == "held";
+    }
+}
+
 /// ses_1 after the agent sent three files: a recording of its browser tab (with its still),
 /// a screenshot and a CSV. The pictures are the app icon, as with sent images.
 fn agent_files(s: &mut App) {
@@ -910,6 +950,7 @@ fn subagents(s: &mut App) {
             side_questions: true,
             pull_request: None,
             pinned_at: None,
+            queue_paused: false,
             automation_id: None,
         },
     );
@@ -1451,6 +1492,11 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     }),
     // A message with only a screenshot (another image and a file with a question), shown
     // as pictures; `sent-image-viewer` opens the first.
+    // Messages sent while the agent works: queued behind the turn, held back after a turn
+    // that failed, and not sent after Stop.
+    ("session-queue", |s| queue(s, "queued")),
+    ("session-queue-held", |s| queue(s, "held")),
+    ("session-queue-stopped", |s| queue(s, "stopped")),
     ("sent-images", sent_images),
     ("sent-image-viewer", |s| {
         sent_images(s);

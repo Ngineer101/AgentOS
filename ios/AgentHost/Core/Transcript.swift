@@ -66,6 +66,10 @@ struct Transcript: Codable {
 /// One row of the rendered transcript.
 enum TranscriptRow: Identifiable {
     case prompt(seq: Int64, text: String, attachments: [AttachmentInfo], device: String?, ts: Int64)
+    /// A message that was waiting for the agent and was not sent (the turn
+    /// before it was stopped, or the session ended). `again`: sending it
+    /// again is still on offer, until the conversation has moved on.
+    case promptNotSent(seq: Int64, text: String, attachments: [AttachmentInfo], again: Bool)
     case agentMessage(seq: Int64, text: String)
     /// A file the agent sent: a recording, an image or any other file.
     case agentFile(seq: Int64, file: AgentFileInfo, ts: Int64)
@@ -82,6 +86,7 @@ enum TranscriptRow: Identifiable {
     var id: String {
         switch self {
         case let .prompt(seq, _, _, _, _): return "e\(seq)"
+        case let .promptNotSent(seq, _, _, _): return "e\(seq)"
         case let .agentMessage(seq, _): return "e\(seq)"
         case let .agentFile(seq, _, _): return "e\(seq)"
         case let .thought(seq, _): return "e\(seq)"
@@ -193,12 +198,80 @@ func markdownPreview(_ text: String, lines: Int = 3) -> String {
     return out.joined(separator: "\n")
 }
 
+/// A message still waiting for the agent: queued behind a turn, or held back.
+struct QueuedPrompt: Identifiable {
+    /// Its `prompt` event's seq (what `session.prompt_remove` takes).
+    var seq: Int64
+    var text: String
+    var attachments: [AttachmentInfo]
+    var id: Int64 { seq }
+}
+
+/// What the log says became of a session's messages. A host from protocol 15
+/// marks each `prompt` event `tracked`: such a message waits for the agent
+/// until its turn begins (the `running` state event that names it in
+/// `prompt_seq`) or it is dropped (`prompt.dropped`). Messages from older
+/// hosts aren't tracked and show where they were recorded.
+struct PromptFates {
+    /// Tracked `prompt` events by seq.
+    private(set) var tracked: [Int64: HostEvent] = [:]
+    private var started: Set<Int64> = []
+    private var dropped: Set<Int64> = []
+    /// The seq of the last event that began a turn.
+    private(set) var lastStart: Int64 = 0
+
+    init(_ events: [HostEvent]) {
+        for e in events {
+            let p = e.payload
+            switch e.type {
+            case EventKind.prompt:
+                if p["tracked"].bool == true { tracked[e.seq] = e }
+            case EventKind.sessionState:
+                if p["state"].string == SessionStateName.running, let seq = p["prompt_seq"].int {
+                    started.insert(seq)
+                    lastStart = e.seq
+                }
+            case EventKind.promptDropped:
+                if let seq = p["prompt_seq"].int { dropped.insert(seq) }
+            default:
+                break
+            }
+        }
+    }
+
+    /// The messages still waiting, oldest first.
+    var waiting: [QueuedPrompt] {
+        tracked.values
+            .filter { !started.contains($0.seq) && !dropped.contains($0.seq) }
+            .sorted { $0.seq < $1.seq }
+            .map { QueuedPrompt(seq: $0.seq, text: $0.payload["text"].string ?? "", attachments: AttachmentInfo.list(from: $0.payload["attachments"])) }
+    }
+}
+
+/// The messages of a session still waiting for the agent, oldest first.
+func queuedPrompts(_ events: [HostEvent]) -> [QueuedPrompt] {
+    PromptFates(events).waiting
+}
+
 /// Turn raw events into rows, laid out like the desktop transcript:
 /// tool results are merged into their tool-call rows. A subagent is one
 /// row; its own tool calls and messages go into that row, not the main
 /// flow.
 func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
     var rows: [TranscriptRow] = []
+    // A tracked message shows where its turn began or where it was dropped,
+    // not where it was recorded; while it waits it is not a row at all (see
+    // `queuedPrompts`).
+    let fates = PromptFates(events)
+    func promptRow(_ e: HostEvent) -> TranscriptRow {
+        .prompt(
+            seq: e.seq,
+            text: e.payload["text"].string ?? "",
+            attachments: AttachmentInfo.list(from: e.payload["attachments"]),
+            device: e.payload["device"].string.map(deviceDisplayName),
+            ts: e.ts
+        )
+    }
     var toolIndex: [String: Int] = [:]
     /// A subagent's call id → its row.
     var agentIndex: [String: Int] = [:]
@@ -266,13 +339,17 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
         }
         switch e.type {
         case EventKind.prompt:
-            rows.append(.prompt(
-                seq: e.seq,
-                text: p["text"].string ?? "",
-                attachments: AttachmentInfo.list(from: p["attachments"]),
-                device: p["device"].string.map(deviceDisplayName),
-                ts: e.ts
-            ))
+            if fates.tracked[e.seq] == nil { rows.append(promptRow(e)) }
+        case EventKind.promptDropped:
+            // Taken back by its sender: nothing to show.
+            if p["reason"].string != "removed", let seq = p["prompt_seq"].int, let said = fates.tracked[seq] {
+                rows.append(.promptNotSent(
+                    seq: said.seq,
+                    text: said.payload["text"].string ?? "",
+                    attachments: AttachmentInfo.list(from: said.payload["attachments"]),
+                    again: fates.lastStart < e.seq
+                ))
+            }
         case EventKind.agentMessage:
             rows.append(.agentMessage(seq: e.seq, text: p["text"].string ?? ""))
         case EventKind.agentThought:
@@ -351,6 +428,10 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
                 reason: p["reason"].string ?? ""
             ))
         case EventKind.sessionState:
+            // The turn of a message that waited begins here.
+            if p["state"].string == SessionStateName.running, let seq = p["prompt_seq"].int, let said = fates.tracked[seq] {
+                rows.append(promptRow(said))
+            }
             rows.append(.state(
                 seq: e.seq,
                 state: p["state"].string ?? "",

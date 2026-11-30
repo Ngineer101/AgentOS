@@ -44,7 +44,10 @@ pub use types::*;
 /// `attachment.read`), such as recordings of the browser.
 /// 14: a desktop app says when you are at it (`client.presence`); phones are
 /// not notified meanwhile.
-pub const PROTOCOL_VERSION: u32 = 14;
+/// 15: messages sent while the agent works wait their turn, and the log says
+/// what became of each (`prompt` events with `tracked`, `prompt.dropped`,
+/// `Session::queue_paused`, `session.prompt_remove`, `session.queue_resume`).
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

@@ -402,6 +402,16 @@ impl Conn {
                 h.sessions.cancel(&r.session_id)?;
                 Ok(json!({"ok": true}))
             }
+            m::SESSION_PROMPT_REMOVE => {
+                let r: SessionPromptRemoveParams = params(p)?;
+                h.sessions.remove_prompt(r).await?;
+                Ok(json!({"ok": true}))
+            }
+            m::SESSION_QUEUE_RESUME => {
+                let r: SessionRef = params(p)?;
+                h.sessions.resume_queue(&r.session_id)?;
+                Ok(json!({"ok": true}))
+            }
             m::SESSION_END => {
                 let r: SessionRef = params(p)?;
                 h.sessions.end(&r.session_id).await?;

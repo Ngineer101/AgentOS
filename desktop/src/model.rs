@@ -126,6 +126,77 @@ pub struct PendingPrompt {
     pub payload: Value,
 }
 
+/// What the log says became of a session's messages. A host from protocol 15 marks each
+/// `prompt` event `tracked`: such a message waits for the agent until its turn begins (the
+/// `running` state event that names it) or it is dropped (`prompt.dropped`). Messages from
+/// older hosts aren't tracked, and show where they were recorded.
+#[derive(Default)]
+pub struct PromptFates<'a> {
+    tracked: HashMap<i64, &'a Event>,
+    started: HashSet<i64>,
+    dropped: HashSet<i64>,
+    /// The seq of the last event that began a turn.
+    last_start: i64,
+}
+
+impl<'a> PromptFates<'a> {
+    pub fn of(events: &'a [Event]) -> Self {
+        let mut f = PromptFates::default();
+        for e in events {
+            match e.kind {
+                EventType::Prompt if e.payload["tracked"] == true => {
+                    f.tracked.insert(e.seq, e);
+                }
+                EventType::SessionState if e.payload["state"] == "running" => {
+                    if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                        f.started.insert(p);
+                        f.last_start = e.seq;
+                    }
+                }
+                EventType::PromptDropped => {
+                    if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                        f.dropped.insert(p);
+                    }
+                }
+                _ => {}
+            }
+        }
+        f
+    }
+
+    /// Whether `e` is a message whose place in the transcript is where its turn began or
+    /// where it was dropped, not where it was recorded.
+    pub fn tracked(&self, e: &Event) -> bool {
+        e.kind == EventType::Prompt && self.tracked.contains_key(&e.seq)
+    }
+
+    /// The message whose turn the state event `e` began.
+    pub fn begun_by(&self, e: &Event) -> Option<&'a Event> {
+        if e.kind != EventType::SessionState || e.payload["state"] != "running" {
+            return None;
+        }
+        self.tracked.get(&e.payload["prompt_seq"].as_i64()?).copied()
+    }
+
+    /// The message the `prompt.dropped` event `e` says was not sent, unless its sender took
+    /// it back (then there is nothing to show), and whether sending it again is still on
+    /// offer: until the conversation has moved on.
+    pub fn not_sent_by(&self, e: &Event) -> Option<(&'a Event, bool)> {
+        if e.kind != EventType::PromptDropped || e.payload["reason"] == "removed" {
+            return None;
+        }
+        let p = self.tracked.get(&e.payload["prompt_seq"].as_i64()?).copied()?;
+        Some((p, self.last_start < e.seq))
+    }
+
+    /// The messages still waiting for the agent, oldest first.
+    pub fn waiting(&self) -> Vec<&'a Event> {
+        let mut w: Vec<&Event> = self.tracked.values().filter(|e| !self.started.contains(&e.seq) && !self.dropped.contains(&e.seq)).copied().collect();
+        w.sort_by_key(|e| e.seq);
+        w
+    }
+}
+
 /// One side conversation (`/btw`), as the session's events tell it.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SideThread {
@@ -1844,6 +1915,35 @@ impl App {
         self.files.remove(&id);
     }
 
+    /// Take back a message that is waiting for the agent. `edit`: to change it, so its
+    /// words go back in the composer once the host has taken it out of the queue.
+    pub fn remove_waiting(&mut self, session: &str, prompt_seq: i64, edit: bool) {
+        let text = edit
+            .then(|| self.transcripts.get(session).and_then(|t| t.events.iter().find(|e| e.seq == prompt_seq && e.kind == EventType::Prompt)).and_then(|e| e.payload["text"].as_str()).map(String::from))
+            .flatten();
+        self.call(Tag::PromptRemoved { session: session.to_string(), edit: text }, m::SESSION_PROMPT_REMOVE, json!({"session_id": session, "prompt_seq": prompt_seq}));
+    }
+
+    /// Send a message that was not sent (the turn before it was stopped) again, as a new
+    /// one, with the files it had.
+    pub fn send_again(&mut self, session: &str, prompt_seq: i64) {
+        let Some(old) = self.transcripts.get(session).and_then(|t| t.events.iter().find(|e| e.seq == prompt_seq && e.kind == EventType::Prompt)).map(|e| e.payload.clone()) else { return };
+        let text = old["text"].as_str().unwrap_or("").to_string();
+        let ids: Vec<String> = old["attachments"].as_array().map(|a| a.iter().filter_map(|x| x["attachment_id"].as_str().map(String::from)).collect()).unwrap_or_default();
+        if text.is_empty() && ids.is_empty() {
+            return;
+        }
+        let prompt_id = uuid::Uuid::new_v4().to_string();
+        let mut params = json!({"session_id": session, "prompt_id": prompt_id, "text": text});
+        let mut payload = json!({"text": text, "prompt_id": prompt_id});
+        if !ids.is_empty() {
+            params["attachments"] = json!(ids);
+            payload["attachments"] = old["attachments"].clone();
+        }
+        self.transcripts.entry(session.to_string()).or_default().pending.push(PendingPrompt { prompt_id: prompt_id.clone(), payload });
+        self.call(Tag::Prompt { session: session.to_string(), prompt_id }, m::SESSION_PROMPT, params);
+    }
+
     /// The transcript's text selection changed: the Reply button shows over it once released.
     pub fn transcript_selection(&mut self, c: &rune::SelectionChange) {
         let sel = c.selection().filter(|_| !c.dragging()).map(|t| t.text().trim().to_string()).filter(|t| !t.is_empty());
@@ -2560,6 +2660,22 @@ impl App {
                     }
                     self.error = Some(format!("Send prompt failed: {}", e.message));
                 }
+                // Out of the queue: to edit it, its words go where they can be changed (after
+                // what is being written, if anything is).
+                (Tag::PromptRemoved { session, edit }, Ok(_)) => {
+                    if let Some(text) = edit.filter(|_| self.screen == Screen::Session(session.clone())) {
+                        if self.prompt.text.trim().is_empty() {
+                            self.prompt.replace_text(&text);
+                        } else {
+                            let keep = self.prompt.text.trim_end().len();
+                            self.prompt.set_selection(keep, self.prompt.text.len());
+                            self.prompt.insert(&format!("\n\n{text}"));
+                        }
+                        self.prompt.focused = true;
+                    }
+                }
+                // The agent got it first.
+                (Tag::PromptRemoved { .. }, Err(e)) => self.notice = Some(format!("Too late to change it: {}.", e.message)),
                 (Tag::Automations, Ok(v)) => {
                     self.automations = parse(v).unwrap_or_default();
                     // On screen without its runs (the first list, a reconnect): fetch them.
