@@ -1,0 +1,59 @@
+crates/cli/src/main.rs
+  s_f709f1bd13909d::t_3e98f269e73eb9 2243-2250
+crates/host/src/api.rs
+  s_f709f1bd13909d::t_65a0771adb283d 405-414
+crates/host/src/ctx.rs
+  s_f709f1bd13909d::t_245990bf5dcd45 55-84
+crates/host/src/push.rs
+  s_f709f1bd13909d::t_95816871e45570 1003,1197
+crates/host/src/session.rs
+  s_f709f1bd13909d::t_c7b2a2e44fdecc 13,51-57,161-166,258,401-404,407-409,423,427,430-444,446,448,464,469-473,551-574,602,652,661,948-949,951-956,1098-1099,1153-1200,1202-1204,1233,1241,1708-1709,1711-1713,1755,1759-1786,1788,1894,1901-1903,2335-2337,2339-2341,2348-2350,2377-2378,2383-2385,2387-2389
+crates/host/src/store.rs
+  s_f709f1bd13909d::t_86b8369b30d680 309,314,327-337,367-371,967-974,1003-1004,1010-1011,1022-1030,1034,1038-1090,1854,1946-1947,1994-1996,1999-2035
+crates/host/tests/queue_core.rs
+  s_f709f1bd13909d::t_7b67a5ad86a8eb 1-335
+crates/host/tests/session_start_core.rs
+  s_f709f1bd13909d::t_3e19f476c74827 148
+crates/proto/src/lib.rs
+  s_f709f1bd13909d::t_9d7955085d6de6 47-50
+crates/proto/src/methods.rs
+  s_f709f1bd13909d::t_25a9728904b188 22,24-29,295
+crates/proto/src/types.rs
+  s_f709f1bd13909d::t_725d125e4f6625 454-458,593-597,640-645,667,1036-1045
+desktop/src/bridge.rs
+  s_f709f1bd13909d::t_bed560f637bfe4 65-67
+desktop/src/demo.rs
+  s_f709f1bd13909d::t_7d102c6a4fd8ec 92,385,758-795,952,1494-1498
+desktop/src/model.rs
+  s_f709f1bd13909d::t_d57bd2346b9165 129-199,1918-1946,2663-2678
+desktop/src/session.rs
+  s_f709f1bd13909d::t_83412f3a1a8fbe 131-133,135-146,176-193,197-198,1046-1106,1111,1146-1147
+desktop/src/tests.rs
+  s_f709f1bd13909d::t_51dbb58356e12c 4639-4791
+docs/status.md
+  s_f709f1bd13909d::t_002f628d27ba8c 48
+ios/AgentHost/App/AppModel.swift
+  s_f709f1bd13909d::t_8870ed49e89931 1025-1035
+ios/AgentHost/Core/ProtocolModels.swift
+  s_f709f1bd13909d::t_4116a594e342aa 15-20,92-95,193-196,199,231
+ios/AgentHost/Core/Transcript.swift
+  s_f709f1bd13909d::t_82edd1dbf0e64d 69-72,89,201-255,262-274,342-352,431-434
+ios/AgentHost/Views/SessionView.swift
+  s_f709f1bd13909d::t_861774c17e7dda 58-60,70-71,73-76,584,616-620,625,632-678,870-893,1628-1674
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9a83d339d72b6107ff4500996c10242ea625264d",
+  "prompts": {},
+  "sessions": {
+    "s_f709f1bd13909d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_f709f1bd13909d",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
