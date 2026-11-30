@@ -48,6 +48,8 @@ const MAX_FRAME_SIDE: u32 = 8192;
 /// JPEG quality of the panel's pictures: text stays clean at this, and they only cross a
 /// local socket.
 const FRAME_QUALITY: u32 = 92;
+/// What agents and the panel are told while the browser is open as a window.
+pub const WINDOW_OPEN: &str = "this workspace's browser is open in a window of its own on the computer (the user is signing in there); it can be used here again once that window is closed";
 /// How long a page that can't be screencast yet is asked again (see `Instance::start_cast`).
 const CAST_TRIES: u32 = 40;
 const CAST_RETRY: Duration = Duration::from_millis(150);
@@ -312,6 +314,7 @@ impl Instance {
             running: self.alive.load(Ordering::Relaxed),
             tabs: st.tabs.iter().map(Tab::describe).collect(),
             blocked: st.blocked.iter().cloned().collect(),
+            window: false,
             error: None,
         }
     }
@@ -401,12 +404,31 @@ struct BrowserNet {
     ctx: Arc<Ctx>,
     workspace_id: String,
     browsers: Weak<Browsers>,
+    /// The browser as a window on screen ([`Browsers::open_window`]): it also reaches
+    /// [`PASSKEY_TUNNEL_HOSTS`].
+    window: bool,
+}
+
+/// Where a browser and a phone meet when you sign in with a passkey on the phone (the QR
+/// code): the phone's maker runs a relay both connect to, carrying data only the two can
+/// read. These are the two built into Chromium, Google's (Android) and Apple's (iPhone).
+/// The browser's window may reach them whatever the workspace's rules say, because without
+/// them the prompt it was opened for waits for ever; they don't join the rules, so agents
+/// and the headless browser reach them no more than before.
+pub const PASSKEY_TUNNEL_HOSTS: &[&str] = &["cable.ua5v.com", "cable.auth.com"];
+
+/// What a browser may reach: its workspace's hosts, and for a window the passkey relays.
+fn browser_hosts(mut workspace: Vec<String>, window: bool) -> Vec<String> {
+    if window {
+        workspace.extend(PASSKEY_TUNNEL_HOSTS.iter().map(|h| h.to_string()));
+    }
+    workspace
 }
 
 impl ProxyHooks for BrowserNet {
     fn allowed_hosts(&self) -> Vec<String> {
         match self.ctx.store.workspace_get(&self.workspace_id) {
-            Ok(Some(ws)) => crate::sandbox::profile_hosts(&ws.network),
+            Ok(Some(ws)) => browser_hosts(crate::sandbox::profile_hosts(&ws.network), self.window),
             _ => vec![],
         }
     }
@@ -417,6 +439,18 @@ impl ProxyHooks for BrowserNet {
     }
     fn gateway_socket(&self) -> Option<PathBuf> {
         None
+    }
+    /// Local pages it may show: the workspace's folder and its sessions' own folders,
+    /// which is what an agent of the workspace can read anyway.
+    fn file_roots(&self) -> Vec<PathBuf> {
+        let mut roots = vec![];
+        if let Ok(Some(ws)) = self.ctx.store.workspace_get(&self.workspace_id) {
+            roots.push(PathBuf::from(ws.path));
+        }
+        if let Ok(sessions) = self.ctx.store.session_list(Some(&self.workspace_id)) {
+            roots.extend(sessions.into_iter().filter_map(|s| s.worktree).map(|w| PathBuf::from(w.path)));
+        }
+        roots
     }
 }
 
@@ -435,6 +469,49 @@ pub struct Browsers {
     session_tabs: Mutex<HashMap<String, String>>,
     /// Recordings in progress, by session.
     recordings: Mutex<HashMap<String, Recording>>,
+    /// Workspaces whose browser is open as a window on screen ([`Browsers::open_window`]).
+    windows: Mutex<HashMap<String, Arc<Window>>>,
+}
+
+/// A workspace's browser open as an ordinary window, for what only the browser itself can
+/// ask (a passkey). Nothing drives it: it is yours until you close it.
+struct Window {
+    pid: u32,
+    /// Sites it was refused that a rule could allow, newest first.
+    blocked: Mutex<VecDeque<String>>,
+    _proxy: EgressProxy,
+}
+
+impl Window {
+    /// Ask it to quit as closing its window would, so it saves its cookies.
+    fn close(&self) {
+        // SAFETY: a signal to a process this host started and still waits on, so the id
+        // is not another's.
+        unsafe {
+            libc::kill(self.pid as libc::pid_t, libc::SIGTERM);
+        }
+    }
+}
+
+/// How Chromium is started as a window: the workspace's profile and proxy as in
+/// [`browser_args`], and otherwise as plain as can be, so its own prompts work.
+pub fn window_args(profile: &Path, proxy_port: u16, url: Option<&str>) -> Vec<String> {
+    let mut a: Vec<String> = ["--no-first-run", "--no-default-browser-check", "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic", "--ozone-platform-hint=auto", "--new-window"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    a.push(format!("--user-data-dir={}", profile.display()));
+    a.push(format!("--proxy-server=http://127.0.0.1:{proxy_port}"));
+    // As in `browser_args`: the same store, or the cookies of one could not be read by the other.
+    a.push(if cfg!(target_os = "macos") { "--use-mock-keychain".into() } else { "--password-store=basic".into() });
+    a.push(url.unwrap_or("about:blank").to_string());
+    a
+}
+
+/// What of a `browser.window`'s environment is passed on: the names in
+/// [`BROWSER_WINDOW_ENV`], with values a path or an address could be.
+pub fn window_env(env: &std::collections::BTreeMap<String, String>) -> Vec<(String, String)> {
+    env.iter().filter(|(k, v)| BROWSER_WINDOW_ENV.contains(&k.as_str()) && !v.is_empty() && v.len() <= 1024 && !v.contains(['\0', '\n'])).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
 /// A session's recording and the tab it records.
@@ -458,6 +535,7 @@ impl Browsers {
             errors: Mutex::default(),
             session_tabs: Mutex::default(),
             recordings: Mutex::default(),
+            windows: Mutex::default(),
         })
     }
 
@@ -483,6 +561,10 @@ impl Browsers {
         self.running.lock().unwrap().get(workspace_id).filter(|i| i.alive.load(Ordering::Relaxed)).cloned()
     }
 
+    fn window(&self, workspace_id: &str) -> Option<Arc<Window>> {
+        self.windows.lock().unwrap().get(workspace_id).cloned()
+    }
+
     fn by_tab(&self, tab_id: &str) -> Result<Arc<Instance>, RpcError> {
         let running = self.running.lock().unwrap();
         running
@@ -495,8 +577,12 @@ impl Browsers {
     fn info_for(&self, workspace_id: &str) -> BrowserInfo {
         let mut info = match self.instance(workspace_id) {
             Some(i) => i.info(),
-            None => BrowserInfo { workspace_id: workspace_id.into(), running: false, tabs: vec![], blocked: vec![], error: None },
+            None => BrowserInfo { workspace_id: workspace_id.into(), running: false, tabs: vec![], blocked: vec![], window: false, error: None },
         };
+        if let Some(w) = self.window(workspace_id) {
+            info.window = true;
+            info.blocked = w.blocked.lock().unwrap().iter().cloned().collect();
+        }
         info.error = self.errors.lock().unwrap().get(workspace_id).cloned();
         // What the rules have come to include since is no longer refused by them.
         if !info.blocked.is_empty() {
@@ -516,9 +602,10 @@ impl Browsers {
 
     pub fn list(&self) -> BrowserList {
         let mut ids: Vec<String> = self.running.lock().unwrap().keys().cloned().collect();
-        for id in self.errors.lock().unwrap().keys() {
-            if !ids.contains(id) {
-                ids.push(id.clone());
+        let more: Vec<String> = self.errors.lock().unwrap().keys().chain(self.windows.lock().unwrap().keys()).cloned().collect();
+        for id in more {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
         ids.sort();
@@ -532,7 +619,6 @@ impl Browsers {
     }
 
     fn blocked(&self, workspace_id: &str, host: &str, port: u16, reason: &str) {
-        let Some(inst) = self.instance(workspace_id) else { return };
         let shown = listed(host, port);
         // Listed for the app to ask about only if allowing it could help; the page's log
         // has every refusal.
@@ -540,6 +626,25 @@ impl Browsers {
             Ok(Some(ws)) => askable(&ws.network, host, port),
             _ => false,
         };
+        // Its window on screen is asked about in the app just the same.
+        if let Some(w) = self.window(workspace_id) {
+            let changed = {
+                let mut b = w.blocked.lock().unwrap();
+                if !ask || b.front() == Some(&shown) {
+                    false
+                } else {
+                    b.retain(|h| *h != shown);
+                    b.push_front(shown);
+                    b.truncate(BROWSER_BLOCKED_KEPT);
+                    true
+                }
+            };
+            if changed {
+                self.publish(workspace_id);
+            }
+            return;
+        }
+        let Some(inst) = self.instance(workspace_id) else { return };
         let changed = {
             let mut st = inst.st.lock().unwrap();
             for t in st.tabs.iter_mut() {
@@ -568,6 +673,9 @@ impl Browsers {
         if let Some(i) = self.instance(workspace_id) {
             return Ok(i);
         }
+        if self.window(workspace_id).is_some() {
+            return Err(RpcError::new(codes::UNAVAILABLE, WINDOW_OPEN));
+        }
         if self.ctx.store.workspace_get(workspace_id).map_err(|e| RpcError::internal(e.to_string()))?.is_none() {
             return Err(RpcError::not_found("no such workspace"));
         }
@@ -593,7 +701,7 @@ impl Browsers {
         let bin = find_browser().ok_or_else(|| anyhow!("{}", self.support().detail))?;
         let profile = self.profile_dir(workspace_id);
         crate::config::create_private_dir(&profile).context("browser profile folder")?;
-        let proxy = EgressProxy::start(Arc::new(BrowserNet { ctx: self.ctx.clone(), workspace_id: workspace_id.into(), browsers: self.me.clone() })).await?;
+        let proxy = EgressProxy::start(Arc::new(BrowserNet { ctx: self.ctx.clone(), workspace_id: workspace_id.into(), browsers: self.me.clone(), window: false })).await?;
         let pipes = Pipes::new()?;
         let mut cmd = tokio::process::Command::new(&bin);
         cmd.args(browser_args(&profile, proxy.http_port))
@@ -685,6 +793,80 @@ impl Browsers {
             }
         });
         Ok(inst)
+    }
+
+    /// Open the workspace's browser as a window on this computer's screen (see
+    /// [`BrowserWindowParams`]). The headless one stops first: a profile runs in one browser.
+    pub async fn open_window(&self, p: BrowserWindowParams) -> Result<BrowserInfo, RpcError> {
+        let url = p.url.as_deref().map(browser_url).transpose().map_err(RpcError::invalid_params)?;
+        let ws = p.workspace_id.clone();
+        let _g = self.starting.lock().await;
+        if self.window(&ws).is_some() {
+            return Ok(self.info_for(&ws));
+        }
+        if self.ctx.store.workspace_get(&ws).map_err(|e| RpcError::internal(e.to_string()))?.is_none() {
+            return Err(RpcError::not_found("no such workspace"));
+        }
+        let bin = find_browser().ok_or_else(|| RpcError::new(codes::UNAVAILABLE, self.support().detail))?;
+        if let Some(i) = self.instance(&ws) {
+            self.quit(&i).await;
+        }
+        let started = async {
+            let profile = self.profile_dir(&ws);
+            crate::config::create_private_dir(&profile).context("browser profile folder")?;
+            let proxy = EgressProxy::start(Arc::new(BrowserNet { ctx: self.ctx.clone(), workspace_id: ws.clone(), browsers: self.me.clone(), window: true })).await?;
+            let mut cmd = tokio::process::Command::new(&bin);
+            cmd.args(window_args(&profile, proxy.http_port, url.as_deref()))
+                .envs(window_env(&p.env))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            // SAFETY: only an async-signal-safe call (prctl) between fork and exec.
+            #[cfg(target_os = "linux")]
+            unsafe {
+                cmd.pre_exec(|| {
+                    // Its proxy is this host's: it closes, as you would close it, when the host goes.
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    Ok(())
+                });
+            }
+            let child = cmd.spawn().with_context(|| format!("could not run {}", bin.display()))?;
+            let pid = child.id().ok_or_else(|| anyhow!("the browser quit at once"))?;
+            anyhow::Ok((child, Arc::new(Window { pid, blocked: Mutex::default(), _proxy: proxy })))
+        };
+        let (mut child, win) = match started.await {
+            Ok(x) => x,
+            Err(e) => {
+                self.publish(&ws);
+                return Err(RpcError::new(codes::UNAVAILABLE, format!("the browser's window did not open: {e:#}")));
+            }
+        };
+        self.errors.lock().unwrap().remove(&ws);
+        self.windows.lock().unwrap().insert(ws.clone(), win.clone());
+        self.ctx.audit.log("browser.window", json!({"workspace_id": ws, "url": url}));
+        self.publish(&ws);
+        let (me, id) = (self.me.clone(), ws.clone());
+        tokio::spawn(async move {
+            let began = Instant::now();
+            let status = child.wait().await;
+            let Some(b) = me.upgrade() else { return };
+            {
+                let mut all = b.windows.lock().unwrap();
+                if all.get(&id).is_some_and(|w| Arc::ptr_eq(w, &win)) {
+                    all.remove(&id);
+                }
+            }
+            // Gone before anyone could have used it: it never showed (no display, or the
+            // profile is open in another browser).
+            if began.elapsed() < Duration::from_secs(3) {
+                let how = status.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
+                tracing::warn!(workspace_id = %id, "browser window closed at once: {how}");
+                b.errors.lock().unwrap().insert(id.clone(), format!("The browser's window closed as soon as it opened ({how})."));
+            }
+            b.ctx.audit.log("browser.window_closed", json!({"workspace_id": id}));
+            b.publish(&id);
+        });
+        Ok(self.info_for(&ws))
     }
 
     /// The browser's pipe closed: it quit, or crashed.
@@ -938,6 +1120,10 @@ impl Browsers {
 
     pub async fn stop(&self, workspace_id: &str) {
         self.errors.lock().unwrap().remove(workspace_id);
+        if let Some(w) = self.window(workspace_id) {
+            // The task waiting on it says so when it has gone.
+            w.close();
+        }
         match self.instance(workspace_id) {
             Some(i) => self.quit(&i).await,
             None => self.publish(workspace_id),
@@ -947,6 +1133,9 @@ impl Browsers {
     /// Stop the browser and delete its profile: signed out of everything.
     pub async fn clear(&self, workspace_id: &str) -> Result<(), RpcError> {
         let _g = self.starting.lock().await;
+        if self.window(workspace_id).is_some() {
+            return Err(RpcError::new(codes::UNAVAILABLE, "the browser is open in a window: close it first"));
+        }
         if let Some(i) = self.instance(workspace_id) {
             self.quit(&i).await;
         }
@@ -969,6 +1158,9 @@ impl Browsers {
 
     /// The host is shutting down: let every browser save its cookies.
     pub async fn close_all(&self) {
+        for w in self.windows.lock().unwrap().values() {
+            w.close();
+        }
         let all: Vec<Arc<Instance>> = self.running.lock().unwrap().values().cloned().collect();
         futures::future::join_all(all.iter().map(|i| self.quit(i))).await;
     }
@@ -1184,6 +1376,18 @@ fn snapshot_short(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_window_reaches_the_passkey_relays() {
+        let rules = vec!["vercel.com".to_string()];
+        for h in PASSKEY_TUNNEL_HOSTS {
+            assert!(crate::proxy::host_allowed(&browser_hosts(rules.clone(), true), h, 443), "{h}");
+            assert!(!crate::proxy::host_allowed(&browser_hosts(rules.clone(), false), h, 443), "{h}");
+        }
+        assert!(!crate::proxy::host_allowed(&browser_hosts(rules.clone(), true), "example.com", 443));
+        assert_eq!(browser_hosts(rules.clone(), false), rules);
+    }
+
 
     #[test]
     fn only_sites_the_rules_could_let_in_are_asked_about() {

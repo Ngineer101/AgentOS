@@ -26,6 +26,8 @@ use tokio::task::JoinHandle;
 /// The reserved name agents use to reach the MCP gateway.
 pub const GATEWAY_HOST: &str = "mcp.agenthost.internal";
 
+mod files;
+
 pub trait ProxyHooks: Send + Sync + 'static {
     /// The hosts allowed right now.
     fn allowed_hosts(&self) -> Vec<String>;
@@ -33,6 +35,13 @@ pub trait ProxyHooks: Send + Sync + 'static {
     fn on_denied(&self, host: &str, port: u16, reason: &str);
     /// Unix socket of the MCP gateway, if one serves this session.
     fn gateway_socket(&self) -> Option<PathBuf>;
+    /// Folders whose files this proxy serves itself, at
+    /// `http://files.localhost/<full path>` ([`agenthost_proto::BROWSER_FILES_HOST`]): a
+    /// workspace's browser previews local pages this way. None by default: an agent's
+    /// own proxy serves no files.
+    fn file_roots(&self) -> Vec<PathBuf> {
+        vec![]
+    }
 }
 
 /// Where the proxy is inside the sandbox, as a base URL for the gateway
@@ -366,6 +375,12 @@ async fn handle_http(mut stream: TcpStream, shared: &Shared) -> Result<()> {
         None => (after, "/"),
     };
     let (host, port) = split_host_port(authority, 80);
+    if host.eq_ignore_ascii_case(agenthost_proto::BROWSER_FILES_HOST) {
+        let roots = shared.hooks.file_roots();
+        if !roots.is_empty() {
+            return files::serve(&mut stream, &method, path, &text, &roots).await;
+        }
+    }
     let t = match connect(shared, &host, port).await {
         Ok(t) => t,
         Err(reason) => {

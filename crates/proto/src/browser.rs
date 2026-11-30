@@ -57,6 +57,11 @@ pub struct BrowserInfo {
     /// each. One leaves the list when the rules come to include it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked: Vec<String>,
+    /// It is open as a window of its own on the host's computer (`browser.window`), for
+    /// sign-ins that need the browser's own prompts. Until that window closes there are no
+    /// tabs here and agents can't use it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
     /// Why the browser could not start or stopped unexpectedly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -105,6 +110,28 @@ pub struct BrowserOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
 }
+
+/// `browser.window`: open a workspace's browser as an ordinary window on the host's own
+/// computer, on the same profile and behind the same network rules. A passkey, a security
+/// key or a phone's QR code is asked for by the browser itself, not by the page, so none of
+/// it can show in a tab's picture. The browser here stops first (a profile runs in one
+/// browser at a time) and can start again once the window is closed; what you signed in to
+/// there is signed in here. Returns the [`BrowserInfo`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BrowserWindowParams {
+    pub workspace_id: String,
+    /// The page to open it on (http(s) only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Where the asking app's own windows show ([`BROWSER_WINDOW_ENV`] names only): the
+    /// host may run as a service that was never told of the desktop session.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
+}
+
+/// The environment a `browser.window` may carry: what says which display and desktop
+/// session a window belongs to, nothing else.
+pub const BROWSER_WINDOW_ENV: &[&str] = &["WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "DBUS_SESSION_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BrowserTabRef {
@@ -272,9 +299,60 @@ pub struct BrowserChanged {
     pub browser: BrowserInfo,
 }
 
+/// The name a workspace's browser opens local files under: `http://files.localhost` and
+/// the file's full path. Not a server anywhere: the browser's own proxy answers it, with
+/// files in the workspace's folder and its sessions' folders only. The browser never opens
+/// `file:` addresses, which could read anything on the computer.
+pub const BROWSER_FILES_HOST: &str = "files.localhost";
+
+/// The address a local file opens at (see [`BROWSER_FILES_HOST`]); `path` is absolute.
+pub fn browser_file_url(path: &str) -> String {
+    let mut out = format!("http://{BROWSER_FILES_HOST}");
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The local file an address shows, if it is one of [`browser_file_url`]'s (query and
+/// fragment left off): for showing the path instead of the address.
+pub fn browser_file_path(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("http://")?.strip_prefix(BROWSER_FILES_HOST)?;
+    let path = rest.split(['?', '#']).next()?;
+    if !path.starts_with('/') {
+        return None;
+    }
+    String::from_utf8(percent_decode(path)).ok()
+}
+
+/// `%41` to `A`; a `%` that isn't one stays.
+pub fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        match (b[i], b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push(h * 16 + l);
+                i += 3;
+            }
+            (c, _, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 /// Turn what someone typed in an address bar into an http(s) URL, or say
 /// why not. Agents and the panel go through this, so the browser never opens
-/// files, `chrome://` pages or scripts.
+/// `file:` addresses, `chrome://` pages or scripts. A local file (a full path, or a
+/// `file://` address) becomes its [`browser_file_url`].
 pub fn browser_url(input: &str) -> Result<String, String> {
     let s = input.trim();
     if s.is_empty() {
@@ -284,6 +362,22 @@ pub fn browser_url(input: &str) -> Result<String, String> {
         return Ok(s.into());
     }
     let lower = s.to_ascii_lowercase();
+    if lower.starts_with("file:") {
+        // file:///home/x, file://localhost/home/x, file:/home/x
+        let rest = &s[5..];
+        let path = match rest.strip_prefix("//") {
+            Some(r) => r.strip_prefix("localhost").unwrap_or(r),
+            None => rest,
+        };
+        let path = path.split(['?', '#']).next().unwrap_or("");
+        if !path.starts_with('/') {
+            return Err("a file address needs the file's full path (file:///home/…)".into());
+        }
+        return String::from_utf8(percent_decode(path)).map(|p| browser_file_url(&p)).map_err(|_| "that file's name can't be read".into());
+    }
+    if s.starts_with('/') && !s.starts_with("//") {
+        return Ok(browser_file_url(s));
+    }
     let with_scheme = if lower.starts_with("http://") || lower.starts_with("https://") {
         s.to_string()
     } else {
@@ -319,6 +413,15 @@ mod tests {
     #[test]
     fn addresses_become_web_urls() {
         assert_eq!(browser_url("https://example.com/a").unwrap(), "https://example.com/a");
+        // Local files: a path or a file: address, opened under the files name.
+        let page = "http://files.localhost/home/lin/My%20Site/index.html";
+        assert_eq!(browser_url("/home/lin/My Site/index.html").unwrap(), page);
+        assert_eq!(browser_url("file:///home/lin/My%20Site/index.html").unwrap(), page);
+        assert_eq!(browser_url("file://localhost/home/lin/My%20Site/index.html#top").unwrap(), page);
+        assert!(browser_url("file://server/share/x.html").is_err() && browser_url("file:x.html").is_err());
+        assert_eq!(browser_file_path(&format!("{page}?v=2#top")).as_deref(), Some("/home/lin/My Site/index.html"));
+        assert_eq!(browser_file_path(&browser_file_url("/tmp/100%/ü.html")).as_deref(), Some("/tmp/100%/ü.html"));
+        assert_eq!((browser_file_path("https://files.localhost/x"), browser_file_path("http://files.localhost.evil.com/x"), browser_file_path("http://example.com/")), (None, None, None));
         assert_eq!(browser_url("  example.com ").unwrap(), "https://example.com");
         assert_eq!(browser_url("example.com:8443/x").unwrap(), "https://example.com:8443/x");
         assert_eq!(browser_url("localhost:3000").unwrap(), "http://localhost:3000");
@@ -329,7 +432,10 @@ mod tests {
 
     #[test]
     fn other_schemes_are_refused() {
-        for bad in ["file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "view-source:https://a.com", "data:text/html,hi", "devtools://x", "", "https://", "http:///x", "a b.com"] {
+        // A file: address is never opened as one: it becomes the files name, where only a
+        // workspace's own folders are served (the host's proxy refuses this one).
+        assert_eq!(browser_url("file:///etc/passwd").unwrap(), "http://files.localhost/etc/passwd");
+        for bad in ["chrome://settings", "javascript:alert(1)", "view-source:https://a.com", "data:text/html,hi", "devtools://x", "", "https://", "http:///x", "a b.com"] {
             assert!(browser_url(bad).is_err(), "{bad}");
         }
     }

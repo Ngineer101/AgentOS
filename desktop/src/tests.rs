@@ -4636,3 +4636,196 @@ fn the_host_hears_while_you_are_at_the_app() {
     ui.window_focus(false);
     assert!(!front(&mut ui));
 }
+
+/// Allow All in the Browser tab's bar: every site waiting joins the workspace's rules with one
+/// reload after the last, and what the page is refused next is allowed without asking, until
+/// the tab leaves that site or you press Stop.
+#[test]
+fn allow_all_allows_what_a_page_asks_for_until_it_leaves_the_site() {
+    use crate::browser::{page_host, SiteAnswer};
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    assert_eq!(page_host("https://Vercel.com/login?next=/a").as_deref(), Some("vercel.com"));
+    assert_eq!(page_host("http://user@host.example:8080/x").as_deref(), Some("host.example"));
+    assert_eq!((page_host("about:blank"), page_host("https://")), (None, None));
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let changed = |ui: &mut rune::Runtime<model::App>, blocked: &[&str], url: Option<&str>| {
+        let (hosts, url): (Vec<String>, Option<String>) = (blocked.iter().map(|h| h.to_string()).collect(), url.map(str::to_string));
+        ui.update(move |s, _| {
+            let mut b = s.web.browsers["ws_relay"].clone();
+            b.blocked = hosts.clone();
+            if let Some(u) = &url {
+                b.tabs.iter_mut().find(|t| t.tab_id == "tab_agent").unwrap().url = u.clone();
+            }
+            s.browser_changed(b);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    // The host's answer to an Allow: the workspace with the new rule.
+    let answer = |ui: &mut rune::Runtime<model::App>, host: &str| {
+        let host = host.to_string();
+        ui.update(move |s, _| {
+            let mut w = s.workspace("ws_relay").unwrap().clone();
+            w.network.custom_hosts.push(host.clone());
+            s.apply(bridge::FromHost::Reply { tag: bridge::Tag::BrowserSiteAllowed { workspace_id: "ws_relay".into(), host: host.clone() }, result: Ok(serde_json::to_value(&w).unwrap()) });
+        });
+        ui.frame(0.016);
+    };
+    let allows = |s: &model::App| s.web.calls.iter().filter(|(m, _)| *m == m::WORKSPACE_UPDATE).map(|(_, p)| p["add_custom_host"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let reloads = |s: &model::App| s.web.calls.iter().filter(|(m, _)| *m == m::BROWSER_NAVIGATE).count();
+
+    let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "browser").unwrap().1;
+    ui.update(move |s, _| f(s));
+    ui.frame(0.016);
+    ui.frame(0.016);
+    changed(&mut ui, &["cdn.example.com", "fonts.gstatic.com"], None);
+    // The bar's three buttons all fit in it.
+    let els = ui.elements();
+    let of = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not on screen")).rect;
+    let ask = of("browser-ask");
+    for k in ["browser-deny", "browser-allow-all", "browser-allow"] {
+        let b = of(k);
+        assert!(b[0] >= ask[0] && b[0] + b[2] <= ask[0] + ask[2] + 0.5, "{k} {b:?} is outside the bar {ask:?}");
+    }
+    assert!(ui.find("browser-allowing-all").is_none());
+
+    // Allow All: both at once, nothing left to ask, and the panel says what is going on.
+    click(&mut ui, "browser-allow-all");
+    ui.update(|s, _| {
+        assert_eq!(allows(s), ["cdn.example.com", "fonts.gstatic.com"]);
+        assert!(s.web.answers["ws_relay"].values().all(|v| *v == SiteAnswer::Allowing));
+        assert_eq!(s.browser_allowing_all("ws_relay"), Some("staging.relay.example.com"));
+    });
+    assert!(ui.find("browser-ask").is_none() && ui.find("browser-allowing-all").is_some());
+    // One reload, after the last of them is allowed.
+    answer(&mut ui, "cdn.example.com");
+    ui.update(|s, _| assert_eq!(reloads(s), 0));
+    answer(&mut ui, "fonts.gstatic.com");
+    ui.update(|s, _| assert_eq!(reloads(s), 1));
+
+    // The reloaded page gets further and is refused something new: allowed without asking.
+    changed(&mut ui, &["accounts.example.org"], None);
+    ui.update(|s, _| assert_eq!(allows(s).last().map(String::as_str), Some("accounts.example.org")));
+    assert!(ui.find("browser-ask").is_none());
+    answer(&mut ui, "accounts.example.org");
+    ui.update(|s, _| assert_eq!(reloads(s), 2));
+
+    // Another page of the same site: still allowing. Another site: it asks again.
+    changed(&mut ui, &[], Some("https://staging.relay.example.com/login"));
+    assert!(ui.find("browser-allowing-all").is_some());
+    changed(&mut ui, &["tracker.example.net"], Some("https://elsewhere.example.net/"));
+    ui.update(|s, _| {
+        assert_eq!(allows(s).len(), 3, "nothing allowed for another site");
+        assert!(s.web.allow_all.is_empty());
+    });
+    assert!(ui.find("browser-allowing-all").is_none() && ui.find("browser-ask").is_some());
+
+    // Stop ends it too.
+    click(&mut ui, "browser-allow-all");
+    assert!(ui.find("browser-allowing-all").is_some());
+    click(&mut ui, "browser-allow-all-stop");
+    assert!(ui.find("browser-allowing-all").is_none());
+    changed(&mut ui, &["late.example.net"], None);
+    ui.update(|s, _| assert_eq!(allows(s).len(), 4, "only the one that was waiting when Allow All was pressed"));
+    assert!(ui.find("browser-ask").is_some());
+}
+
+/// Open in a Window: the workspace's browser goes to a window on the computer (for a passkey
+/// prompt, which no tab's picture can show), the panel says so and can close it, and the page
+/// that was showing opens here again once that window is closed.
+#[test]
+fn the_browser_goes_to_a_window_and_the_page_comes_back() {
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "browser").unwrap().1;
+    ui.update(move |s, _| f(s));
+    ui.frame(0.016);
+    ui.frame(0.016);
+    // The button sits in the panel's footer, inside it.
+    let els = ui.elements();
+    let of = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not on screen")).rect;
+    let (foot, b) = (of("browser-foot"), of("browser-window"));
+    assert!(b[0] >= foot[0] && b[0] + b[2] <= foot[0] + foot[2] + 0.5 && b[2] > 20.0, "{b:?} in {foot:?}");
+
+    std::env::set_var("WAYLAND_DISPLAY", "wayland-test");
+    click(&mut ui, "browser-window");
+    ui.update(|s, _| {
+        let (method, p) = s.web.calls.last().unwrap().clone();
+        assert_eq!(method, m::BROWSER_WINDOW);
+        assert_eq!((p["workspace_id"].as_str(), p["url"].as_str()), (Some("ws_relay"), Some("https://staging.relay.example.com/settings")));
+        // Where this app's windows show, and nothing else of its environment.
+        assert_eq!(p["env"]["WAYLAND_DISPLAY"], "wayland-test");
+        assert!(p["env"].as_object().unwrap().keys().all(|k| agenthost_proto::BROWSER_WINDOW_ENV.contains(&k.as_str())), "{p}");
+        // The host's word: the browser is a window now, with no tabs here.
+        let mut b = s.web.browsers["ws_relay"].clone();
+        (b.window, b.running, b.tabs, b.blocked) = (true, false, vec![], vec![]);
+        s.browser_changed(b);
+    });
+    ui.frame(0.016);
+    ui.frame(0.016);
+    let said = ui.elements().iter().filter_map(|e| e.text.clone()).collect::<Vec<_>>().join(" ");
+    assert!(said.contains("open in a window of its own") && said.contains("passkey"), "{said}");
+    assert!(ui.find("browser-view").is_none());
+
+    // Close it from here: the host is asked to; when it says the window is gone, the page
+    // that was showing is opened again.
+    click(&mut ui, "browser-window-close");
+    ui.update(|s, _| {
+        assert_eq!(s.web.calls.last().unwrap(), &(m::BROWSER_STOP, json!({"workspace_id": "ws_relay"})));
+        assert!(!s.web.opening);
+        let mut b = s.web.browsers["ws_relay"].clone();
+        b.window = false;
+        s.browser_changed(b);
+        assert!(s.web.opening && s.web.reopen.is_empty(), "the page is on its way back");
+    });
+    ui.frame(0.016);
+    ui.frame(0.016);
+    assert!(ui.find("browser-window-close").is_none());
+}
+
+/// A local page opens by its path: the address field takes a path (or "~/…", or a file:
+/// address), asks the host for the files address, and shows the path again once it is open.
+#[test]
+fn a_local_file_opens_by_its_path() {
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "browser").unwrap().1;
+    ui.update(move |s, _| f(s));
+    ui.frame(0.016);
+    ui.update(|s, _| {
+        assert_eq!(agenthost_proto::browser_url("/home/lin/site/index.html").unwrap(), "http://files.localhost/home/lin/site/index.html");
+        s.error = None;
+        s.notice = None;
+        s.web.url = rune::TextEdit::new("file:///home/lin/My%20Site/index.html");
+        s.browser_go();
+        assert!(s.notice.is_none() && s.error.is_none(), "{:?} {:?}", s.notice, s.error);
+        // The host's word that the tab is there now: the field shows the path.
+        let mut b = s.web.browsers["ws_relay"].clone();
+        b.tabs.iter_mut().find(|t| t.tab_id == "tab_agent").unwrap().url = "http://files.localhost/home/lin/My%20Site/index.html".into();
+        s.browser_changed(b);
+        s.web.url.focused = false;
+        s.browser_tick();
+        assert_eq!(s.web.url.text, "/home/lin/My Site/index.html");
+        // Still no other scheme.
+        s.web.url = rune::TextEdit::new("chrome://settings");
+        s.browser_go();
+        assert!(s.notice.take().is_some_and(|n| n.contains("only web addresses")));
+    });
+}
