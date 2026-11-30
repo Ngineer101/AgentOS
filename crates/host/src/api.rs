@@ -703,6 +703,12 @@ impl Conn {
                 h.browsers.clear(&r.workspace_id).await?;
                 Ok(json!({"ok": true}))
             }
+            m::BROWSER_WINDOW => {
+                let wp: BrowserWindowParams = params(p)?;
+                // Its tabs go with the browser that showed them.
+                self.browser_tabs.retain(|_, a| a.workspace_id != wp.workspace_id);
+                to_value(h.browsers.open_window(wp).await?)
+            }
 
             m::DEVICE_LIST
             | m::DEVICE_PAIR_START

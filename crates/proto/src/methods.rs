@@ -208,6 +208,9 @@ pub const BROWSER_CLOSE_TAB: &str = "browser.close_tab";
 pub const BROWSER_STOP: &str = "browser.stop";
 /// Quit a workspace's browser and delete its profile: signed out everywhere.
 pub const BROWSER_CLEAR: &str = "browser.clear";
+/// Open a workspace's browser as a window on the host's computer, for sign-ins that need
+/// the browser's own prompts (passkeys): `BrowserWindowParams`, returns the `BrowserInfo`.
+pub const BROWSER_WINDOW: &str = "browser.window";
 
 // ---- Notifications (host -> client) ----
 /// A persisted event; params are an [`crate::Event`].
@@ -326,7 +329,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         // A browser signed in to your accounts, outside the sandbox.
         | BROWSER_LIST | BROWSER_OPEN | BROWSER_NAVIGATE | BROWSER_RESIZE | BROWSER_ATTACH
         | BROWSER_DETACH | BROWSER_ACK | BROWSER_INPUT | BROWSER_SELECTION | BROWSER_CLOSE_TAB
-        | BROWSER_STOP | BROWSER_CLEAR
+        | BROWSER_STOP | BROWSER_CLEAR | BROWSER_WINDOW
         | PUSH_CLEAR_KEY => Admin,
         _ => return None,
     })
@@ -374,6 +377,7 @@ mod tests {
             BROWSER_CLOSE_TAB,
             BROWSER_STOP,
             BROWSER_CLEAR,
+            BROWSER_WINDOW,
         ] {
             assert!(!phone.contains(&required_capability(m).unwrap()), "{m}");
         }

@@ -11,8 +11,9 @@ use crate::browser::AgentOut;
 /// What every browser tool says about the browser.
 const ABOUT: &str = "The browser is a real Chromium on the user's computer (outside your sandbox), one per workspace, \
      signed in to the sites the user signed in to in it; the user can watch it in the app's Browser panel. \
-     You get a tab of your own. It reaches the hosts this workspace's network settings allow, and nothing on the user's computer \
-     (no localhost) yet. Never type passwords or sign in yourself: if a page needs a sign-in, ask the user to sign in in the Browser panel, \
+     You get a tab of your own. It reaches the hosts this workspace's network settings allow. To preview a local page, give the file's \
+     full path (/…/index.html): files in this workspace's folder and its sessions' folders open, nothing else on the user's computer \
+     does, and no server on it (no localhost) yet. Never type passwords or sign in yourself: if a page needs a sign-in, ask the user to sign in in the Browser panel, \
      then carry on.";
 
 fn def(name: &str, title: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
@@ -32,7 +33,7 @@ pub(super) fn browser_tool_defs() -> Vec<Value> {
             "Open a page in the browser",
             &format!("Open a web address in your browser tab (or go back, forward, reload), wait for it to load, and return the page as an outline of its elements, each with a ref for the other tools. {ABOUT}"),
             json!({
-                "url": {"type": "string", "description": "An http(s) address; a bare host gets https://."},
+                "url": {"type": "string", "description": "An http(s) address (a bare host gets https://), or the full path of a local file in this workspace to preview it."},
                 "action": {"type": "string", "enum": ["back", "forward", "reload"], "description": "Instead of a url."}
             }),
             &[],

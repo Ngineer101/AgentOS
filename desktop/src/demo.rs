@@ -663,6 +663,7 @@ fn browser(s: &mut App) {
                 tab("tab_agent", "https://staging.relay.example.com/settings", "Settings – Relay (staging)", Some("ses_1"), 1280, 800),
             ],
             blocked: vec!["fonts.gstatic.com".into()],
+            window: false,
             error: None,
         }],
     }));
