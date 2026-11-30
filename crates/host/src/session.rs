@@ -10,6 +10,7 @@ use crate::bus::BusMsg;
 use crate::ctx::Ctx;
 use crate::proxy::{EgressProxy, ProxyHooks};
 use crate::sandbox::{self, SandboxPolicy};
+use crate::store::PromptAppend;
 use crate::title::{self, TitleSource};
 use crate::util::{now_ms, truncate};
 use agenthost_proto::jsonrpc::RpcError;
@@ -47,6 +48,13 @@ pub enum Cmd {
         attachments: Vec<Attachment>,
     },
     Cancel,
+    /// Take back a prompt that is still waiting.
+    RemovePrompt {
+        seq: i64,
+        reply: oneshot::Sender<Result<(), RpcError>>,
+    },
+    /// Send the waiting prompts that were held back.
+    ResumeQueue,
     End,
     /// The MCP gateway is holding (true) or released (false) a call for approval.
     Approval {
@@ -150,6 +158,12 @@ impl SessionManager {
             let actor = Actor::new(mgr.ctx.clone(), session, workspace, rx, tx, mgr.folders.clone());
             actor.run(resume).await;
             mgr.live.lock().unwrap().remove(&sid);
+            // A prompt that reached the actor as it stopped for good.
+            if let Ok(Some(s)) = mgr.ctx.store.session_get(&sid) {
+                if s.state.is_terminal() {
+                    mgr.ctx.drop_queued(&sid, "ended");
+                }
+            }
         });
     }
 
@@ -241,6 +255,7 @@ impl SessionManager {
             side_questions: false,
             pull_request: None,
             pinned_at: None,
+            queue_paused: false,
             automation_id: None,
             state: SessionState::Created,
             state_reason: None,
@@ -383,9 +398,15 @@ impl SessionManager {
                 "at most {MAX_ATTACHMENTS_PER_PROMPT} attachments per message"
             )));
         }
+        // Before anything is recorded: a prompt no agent will get is refused.
+        let h = self
+            .handle(&p.session_id)
+            .ok_or_else(|| RpcError::invalid_state("session is not running"))?;
         let mut attachments = vec![];
         for id in &p.attachments {
-            match self.ctx.uploads.get(id) {
+            // The session's kept copy too: a message that was not sent can be
+            // sent again with its pictures.
+            match self.ctx.uploads.get_for(&p.session_id, id) {
                 Ok((a, _)) => attachments.push(a),
                 // A retried prompt whose files were already handed over.
                 Err(e) => {
@@ -399,23 +420,32 @@ impl SessionManager {
                 }
             }
         }
-        let mut payload = json!({"text": p.text, "prompt_id": p.prompt_id, "device": origin});
+        let mut payload = json!({"text": p.text, "prompt_id": p.prompt_id, "device": origin, "tracked": true});
         if !attachments.is_empty() {
             payload["attachments"] = serde_json::to_value(&attachments).unwrap();
         }
-        let (ev, seq) = self
+        let ev = match self
             .ctx
             .store
-            .append_prompt(&p.session_id, &p.prompt_id, payload)
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        let Some(ev) = ev else {
-            return Ok(SessionPromptResult {
-                seq,
-                accepted: false,
-            });
+            .append_prompt(&p.session_id, &p.prompt_id, payload, MAX_QUEUED_PROMPTS)
+            .map_err(|e| RpcError::internal(e.to_string()))?
+        {
+            PromptAppend::New(ev) => ev,
+            PromptAppend::Known(seq) => {
+                return Ok(SessionPromptResult {
+                    seq,
+                    accepted: false,
+                })
+            }
+            PromptAppend::Full => {
+                return Err(RpcError::invalid_state(format!(
+                    "{MAX_QUEUED_PROMPTS} messages are already waiting for the agent; remove one, or wait for it to catch up"
+                )))
+            }
         };
+        let seq = ev.seq;
         // Images stay with the session, for clients to show again.
-        for a in attachments.iter().filter(|a| a.is_image()) {
+        for a in attachments.iter().filter(|a| a.is_image() && self.ctx.uploads.get(&a.attachment_id).is_ok()) {
             if let Err(e) = self.ctx.uploads.keep(&p.session_id, &a.attachment_id) {
                 tracing::warn!(session = %p.session_id, "keep {}: {e}", a.attachment_id);
             }
@@ -431,14 +461,16 @@ impl SessionManager {
                 Err(e) => tracing::warn!(session = %p.session_id, "title from the first message: {e:#}"),
             }
         }
-        let h = self
-            .handle(&p.session_id)
-            .ok_or_else(|| RpcError::invalid_state("session is not running"))?;
-        h.send(Cmd::Prompt {
+        let sent = h.send(Cmd::Prompt {
             seq,
             text: p.text,
             attachments,
         });
+        if !sent {
+            // The session stopped meanwhile.
+            self.ctx.drop_prompts(&p.session_id, &[seq], "ended");
+            return Err(RpcError::invalid_state("session is not running"));
+        }
         Ok(SessionPromptResult {
             seq,
             accepted: true,
@@ -516,6 +548,30 @@ impl SessionManager {
         })
     }
 
+    /// Take back a message that is still waiting for the agent.
+    pub async fn remove_prompt(&self, p: SessionPromptRemoveParams) -> Result<(), RpcError> {
+        self.get(&p.session_id)?;
+        let h = self
+            .handle(&p.session_id)
+            .ok_or_else(|| RpcError::invalid_state("session is not running"))?;
+        let (tx, rx) = oneshot::channel();
+        h.send(Cmd::RemovePrompt {
+            seq: p.prompt_seq,
+            reply: tx,
+        });
+        await_reply(rx).await
+    }
+
+    /// Send the waiting messages of a session whose queue is paused.
+    pub fn resume_queue(&self, session_id: &str) -> Result<(), RpcError> {
+        self.get(session_id)?;
+        let h = self
+            .handle(session_id)
+            .ok_or_else(|| RpcError::invalid_state("session is not running"))?;
+        h.send(Cmd::ResumeQueue);
+        Ok(())
+    }
+
     pub fn cancel(&self, session_id: &str) -> Result<(), RpcError> {
         self.get(session_id)?;
         let h = self
@@ -543,6 +599,7 @@ impl SessionManager {
                 self.ctx
                     .set_state(session_id, SessionState::Ended, Some("ended"), None)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
+                self.ctx.drop_queued(session_id, "ended");
             }
         }
         Ok(())
@@ -592,6 +649,7 @@ impl SessionManager {
                         Some("workspace was removed"),
                         None,
                     );
+                    self.ctx.drop_queued(&s.session_id, "ended");
                 }
                 (Some(_), None) => {
                     let _ = self.ctx.set_state(
@@ -600,6 +658,7 @@ impl SessionManager {
                         Some("the host restarted before the agent session was created"),
                         None,
                     );
+                    self.ctx.drop_queued(&s.session_id, "ended");
                 }
             }
         }
@@ -886,7 +945,15 @@ struct Actor {
     state: SessionState,
     temp_dir: PathBuf,
     agent: Option<Running>,
+    /// Prompts waiting for the agent, oldest first. The store has the same
+    /// list (`prompt_ids.status`), which is what survives a restart.
     queue: VecDeque<Queued>,
+    /// The queue is held back (`Session::queue_paused`): the turn before it
+    /// did not finish, or the host restarted.
+    paused: bool,
+    /// Start the queue's first prompt although it is held back: a message
+    /// sent while it was.
+    run_next: bool,
     /// The agent's `promptCapabilities` from `initialize`.
     prompt_caps: Value,
     turn: Option<TurnFuture>,
@@ -1028,6 +1095,8 @@ impl Actor {
             temp_dir,
             agent: None,
             queue: VecDeque::new(),
+            paused: false,
+            run_next: false,
             prompt_caps: Value::Null,
             turn: None,
             turn_prompt_seq: 0,
@@ -1081,7 +1150,58 @@ impl Actor {
         }
     }
 
+    /// After a restart: the prompts that were waiting wait again, held back
+    /// until the user says to send them (what they follow did not finish).
+    fn load_queue(&mut self) {
+        let waiting = match self.ctx.store.queued_prompts(&self.session.session_id) {
+            Ok(w) => w,
+            Err(e) => {
+                tracing::error!(session = %self.session.session_id, "read waiting prompts: {e:#}");
+                return;
+            }
+        };
+        for e in waiting {
+            if self.queue.iter().any(|q| q.seq == e.seq) {
+                continue;
+            }
+            self.queue.push_back(Queued {
+                seq: e.seq,
+                text: e.payload["text"].as_str().unwrap_or_default().to_string(),
+                attachments: serde_json::from_value(e.payload["attachments"].clone()).unwrap_or_default(),
+            });
+        }
+        self.paused = self.session.queue_paused;
+        self.set_paused(!self.queue.is_empty());
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        if self.paused == paused {
+            return;
+        }
+        self.paused = paused;
+        if !paused {
+            self.run_next = false;
+        }
+        match self.ctx.store.session_set_queue_paused(&self.session.session_id, paused) {
+            Ok(true) => self.ctx.publish_session(&self.session.session_id),
+            Ok(false) => {}
+            Err(e) => tracing::error!(session = %self.session.session_id, "hold the queue back: {e:#}"),
+        }
+    }
+
+    /// The waiting prompts will not be sent.
+    fn drop_queue(&mut self, reason: &str) {
+        let seqs: Vec<i64> = self.queue.drain(..).map(|q| q.seq).collect();
+        if !seqs.is_empty() {
+            self.ctx.drop_prompts(&self.session.session_id, &seqs, reason);
+        }
+        self.set_paused(false);
+    }
+
     async fn run(mut self, resume: bool) {
+        if resume {
+            self.load_queue();
+        }
         let exit = match self.start(resume).await {
             Ok(()) => self.main_loop().await,
             // The agent was stopped along with the host: resume next start.
@@ -1110,6 +1230,7 @@ impl Actor {
         }
         match exit {
             Exit::Ended => {
+                self.ctx.drop_queued(&self.session.session_id, "ended");
                 let _ = std::fs::remove_dir_all(&self.temp_dir);
                 let _ = std::fs::remove_file(self.temp_dir.with_extension("codex"));
                 let _ = std::fs::remove_dir_all(self.temp_dir.with_extension("cfg"));
@@ -1117,6 +1238,7 @@ impl Actor {
                 self.set_state(SessionState::Ended, Some("ended"), None);
             }
             Exit::Failed(reason, detail) => {
+                self.ctx.drop_queued(&self.session.session_id, "ended");
                 let _ = std::fs::remove_dir_all(&self.temp_dir);
                 let extra = if detail.is_null() { None } else { Some(detail) };
                 self.set_state(SessionState::Failed, Some(&reason), extra);
@@ -1583,8 +1705,12 @@ impl Actor {
 
     async fn main_loop(&mut self) -> Exit {
         loop {
-            if self.turn.is_none() && self.state == SessionState::Idle {
+            if self.turn.is_none() && self.state == SessionState::Idle && (!self.paused || self.run_next) {
+                self.run_next = false;
                 if let Some(q) = self.queue.pop_front() {
+                    if self.queue.is_empty() {
+                        self.set_paused(false);
+                    }
                     if let Err(e) = self.start_turn(q).await {
                         return Exit::Failed(format!("could not send prompt: {e}"), Value::Null);
                     }
@@ -1626,12 +1752,40 @@ impl Actor {
                     if self.turn.is_none() {
                         self.flush_all();
                     }
-                    self.queue.push_back(Queued {
+                    let q = Queued {
                         seq,
                         text,
                         attachments,
-                    })
+                    };
+                    if self.queue.iter().any(|x| x.seq == seq) {
+                        // Already read back from the store as the actor started.
+                    } else if self.paused && self.turn.is_none() && !self.run_next {
+                        // What the user says to a turn that did not finish is
+                        // answered first; what was waiting keeps waiting.
+                        self.queue.push_front(q);
+                        self.run_next = true;
+                    } else {
+                        self.queue.push_back(q);
+                    }
                 }
+                Step::Cmd(Some(Cmd::RemovePrompt { seq, reply })) => {
+                    let r = match self.queue.iter().position(|q| q.seq == seq) {
+                        Some(i) => {
+                            self.queue.remove(i);
+                            if i == 0 {
+                                self.run_next = false;
+                            }
+                            self.ctx.drop_prompts(&self.session.session_id, &[seq], "removed");
+                            if self.queue.is_empty() {
+                                self.set_paused(false);
+                            }
+                            Ok(())
+                        }
+                        None => Err(RpcError::invalid_state("the agent already has this message")),
+                    };
+                    let _ = reply.send(r);
+                }
+                Step::Cmd(Some(Cmd::ResumeQueue)) => self.set_paused(false),
                 Step::Settled => {
                     self.record_pending_calls();
                     self.flush_all();
@@ -1737,12 +1891,16 @@ impl Actor {
                     self.turn = None;
                     self.flush_all();
                     let reason = self.host_cancel_reason.take();
+                    let stopped_by_user = reason.is_none();
                     self.append(EventType::TurnEnd, json!({
                         "stop_reason": "cancelled",
                         "host_reason": reason.unwrap_or_else(|| "the agent did not stop in time; it was restarted".into()),
                         "prompt_seq": self.turn_prompt_seq,
                         "forced": true
                     }));
+                    if !stopped_by_user && !self.queue.is_empty() {
+                        self.set_paused(true);
+                    }
                     self.cancel_requested = false;
                     self.end_sides("the agent was restarted; ask again");
                     self.stop_agent().await;
@@ -2174,16 +2332,22 @@ impl Actor {
     }
 
     async fn request_cancel(&mut self, host_reason: Option<String>) {
+        // Stop is the user's: what waits behind the turn is not sent. When the
+        // host stops a turn, it waits (held back as the turn ends).
+        let by_user = host_reason.is_none();
         if self.turn.is_none() {
-            // Nothing running; drop queued prompts.
-            self.queue.clear();
+            if by_user {
+                self.drop_queue("stopped");
+            }
             return;
         }
         self.cancel_requested = true;
         if host_reason.is_some() {
             self.host_cancel_reason = host_reason;
         }
-        self.queue.clear();
+        if by_user {
+            self.drop_queue("stopped");
+        }
         if let Some(a) = &self.agent {
             let acp_id = self.session.acp_session_id.clone().unwrap_or_default();
             let _ = a
@@ -2210,11 +2374,19 @@ impl Actor {
         if self.cancel_requested && payload["stop_reason"] != "error" {
             payload["stop_reason"] = json!("cancelled");
         }
+        // The user's own Stop: what they say next is meant to be answered.
+        let stopped_by_user = self.cancel_requested && self.host_cancel_reason.is_none();
         if let Some(reason) = self.host_cancel_reason.take() {
             payload["host_reason"] = json!(reason);
         }
         payload["prompt_seq"] = json!(self.turn_prompt_seq);
+        // Messages written to follow a finished turn wait for the user's word
+        // when it did not finish.
+        let finished = payload["stop_reason"] == "end_turn";
         self.append(EventType::TurnEnd, payload);
+        if !finished && !stopped_by_user && !self.queue.is_empty() {
+            self.set_paused(true);
+        }
         self.cancel_requested = false;
         self.tools.retain(|_, t| !t.finished);
         if matches!(

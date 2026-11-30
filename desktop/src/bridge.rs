@@ -62,6 +62,9 @@ pub enum Tag {
     /// `session.prompt` of this prompt in this session: the pending bubble goes when the
     /// host records it, or back into the composer if it refuses.
     Prompt { session: String, prompt_id: String },
+    /// `session.prompt_remove` of a message that was waiting for the agent. `edit`: its
+    /// words, to put back in the composer once the host has taken it out of the queue.
+    PromptRemoved { session: String, edit: Option<String> },
     /// `automation.list`.
     Automations,
     /// `automation.create` or `automation.update` from the editor: errors show in it.

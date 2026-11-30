@@ -19,7 +19,14 @@ pub const SESSION_LIST: &str = "session.list";
 pub const SESSION_GET: &str = "session.get";
 pub const SESSION_CREATE: &str = "session.create";
 pub const SESSION_PROMPT: &str = "session.prompt";
+/// Stop the turn. Messages waiting behind it are not sent (`prompt.dropped`).
 pub const SESSION_CANCEL: &str = "session.cancel";
+/// Take back a message that is still waiting for the agent (protocol 15): a
+/// `SessionPromptRemoveParams`. Refused once the agent has it.
+pub const SESSION_PROMPT_REMOVE: &str = "session.prompt_remove";
+/// Send the waiting messages of a session whose queue is paused
+/// (`Session::queue_paused`, protocol 15): a `SessionRef`.
+pub const SESSION_QUEUE_RESUME: &str = "session.queue_resume";
 pub const SESSION_END: &str = "session.end";
 /// End a session if it is live and hide it from the session list.
 pub const SESSION_ARCHIVE: &str = "session.archive";
@@ -285,7 +292,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST => Read,
-        SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_END | SESSION_ARCHIVE
+        SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
         // What the session's agent can already read out in the conversation.

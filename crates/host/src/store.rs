@@ -306,11 +306,12 @@ fn row_session(r: &Row) -> rusqlite::Result<Session> {
             _ => None,
         },
         pinned_at: r.get(19)?,
+        queue_paused: r.get::<_, Option<i64>>(21)?.unwrap_or(0) != 0,
     })
 }
 const SESSION_COLS: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, title, created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state";
 /// [`SESSION_COLS`] to read: the title shown is the user's, else the host's.
-const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state";
+const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused";
 
 fn row_profile(r: &Row) -> rusqlite::Result<AgentProfile> {
     Ok(AgentProfile {
@@ -322,6 +323,17 @@ fn row_profile(r: &Row) -> rusqlite::Result<AgentProfile> {
     })
 }
 const PROFILE_COLS: &str = "profile_id, agent, name, config_dir, created_at";
+
+/// What [`Store::append_prompt`] did.
+#[derive(Debug)]
+pub enum PromptAppend {
+    /// Recorded: its `prompt` event.
+    New(Event),
+    /// This prompt id was recorded before, at this seq.
+    Known(i64),
+    /// As many prompts as may wait are waiting.
+    Full,
+}
 
 /// Columns added after the first release, for databases created before them.
 const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
@@ -352,6 +364,11 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("sessions", "pinned_at", "INTEGER"),
     // Whether the session's pull request is open, merged or closed (`PullRequestState`).
     ("sessions", "pr_state", "TEXT"),
+    // What became of a prompt: `queued` (waiting for the agent), `started`
+    // or `dropped`. Null on prompts from before the host kept track, which
+    // are never sent again.
+    ("prompt_ids", "status", "TEXT"),
+    ("sessions", "queue_paused", "INTEGER"),
 ];
 
 fn row_workspace(r: &Row) -> rusqlite::Result<Workspace> {
@@ -947,6 +964,14 @@ impl Store {
         if let Some(r) = reason {
             payload["reason"] = Value::String(r.to_string());
         }
+        // The turn of a waiting prompt begins: with the state change, so the
+        // log and the queue never disagree about it.
+        if let (SessionState::Running, Some(seq)) = (state, extra.as_ref().and_then(|e| e["prompt_seq"].as_i64())) {
+            tx.execute(
+                "UPDATE prompt_ids SET status = 'started' WHERE session_id = ?1 AND seq = ?2 AND status = 'queued'",
+                params![session_id, seq],
+            )?;
+        }
         if let Some(Value::Object(m)) = extra {
             for (k, v) in m {
                 payload[k] = v;
@@ -975,12 +1000,15 @@ impl Store {
             .optional()?)
     }
 
+    /// Record a prompt once per `prompt_id`, as waiting for the agent. No
+    /// more than `max_queued` wait in a session.
     pub fn append_prompt(
         &self,
         session_id: &str,
         prompt_id: &str,
         payload: Value,
-    ) -> Result<(Option<Event>, i64)> {
+        max_queued: usize,
+    ) -> Result<PromptAppend> {
         let mut db = self.db();
         let tx = db.transaction()?;
         if let Some(seq) = tx
@@ -991,16 +1019,75 @@ impl Store {
             )
             .optional()?
         {
-            return Ok((None, seq));
+            return Ok(PromptAppend::Known(seq));
+        }
+        let queued: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM prompt_ids WHERE session_id = ?1 AND status = 'queued'",
+            params![session_id],
+            |r| r.get(0),
+        )?;
+        if queued as usize >= max_queued {
+            return Ok(PromptAppend::Full);
         }
         let ev = append_in_tx(&tx, session_id, EventType::Prompt, payload)?;
         tx.execute(
-            "INSERT INTO prompt_ids (session_id, prompt_id, seq) VALUES (?1, ?2, ?3)",
+            "INSERT INTO prompt_ids (session_id, prompt_id, seq, status) VALUES (?1, ?2, ?3, 'queued')",
             params![session_id, prompt_id, ev.seq],
         )?;
         tx.commit()?;
-        let seq = ev.seq;
-        Ok((Some(ev), seq))
+        Ok(PromptAppend::New(ev))
+    }
+
+    /// The prompts still waiting for the agent, oldest first.
+    pub fn queued_prompts(&self, session_id: &str) -> Result<Vec<Event>> {
+        let db = self.db();
+        let mut st = db.prepare(
+            "SELECT e.session_id, e.seq, e.type, e.payload, e.ts FROM prompt_ids p JOIN events e ON e.session_id = p.session_id AND e.seq = p.seq WHERE p.session_id = ?1 AND p.status = 'queued' ORDER BY e.seq",
+        )?;
+        let rows = st
+            .query_map(params![session_id], row_event)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Waiting prompts that will not be sent: each one still waiting is
+    /// marked and gets a `prompt.dropped` event. Returns those events.
+    pub fn drop_prompts(&self, session_id: &str, seqs: &[i64], reason: &str) -> Result<Vec<Event>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let mut events = vec![];
+        for seq in seqs {
+            let prompt_id: Option<String> = tx
+                .query_row(
+                    "SELECT prompt_id FROM prompt_ids WHERE session_id = ?1 AND seq = ?2 AND status = 'queued'",
+                    params![session_id, seq],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(prompt_id) = prompt_id else { continue };
+            tx.execute(
+                "UPDATE prompt_ids SET status = 'dropped' WHERE session_id = ?1 AND seq = ?2",
+                params![session_id, seq],
+            )?;
+            events.push(append_in_tx(
+                &tx,
+                session_id,
+                EventType::PromptDropped,
+                serde_json::json!({"prompt_seq": seq, "prompt_id": prompt_id, "reason": reason}),
+            )?);
+        }
+        tx.commit()?;
+        Ok(events)
+    }
+
+    /// Whether the session's waiting prompts are held back. Returns whether
+    /// that changed.
+    pub fn session_set_queue_paused(&self, session_id: &str, paused: bool) -> Result<bool> {
+        let n = self.db().execute(
+            "UPDATE sessions SET queue_paused = ?2 WHERE session_id = ?1 AND COALESCE(queue_paused, 0) != ?2",
+            params![session_id, paused as i64],
+        )?;
+        Ok(n > 0)
     }
 
     pub fn events_after(
@@ -1764,6 +1851,7 @@ mod tests {
             side_questions: false,
             pull_request: None,
             pinned_at: None,
+            queue_paused: false,
             automation_id: None,
             state: SessionState::Created,
             state_reason: None,
@@ -1855,8 +1943,8 @@ mod tests {
     fn older_sessions_are_titled_from_their_first_message() {
         let (st, sid) = setup();
         assert_eq!(st.backfill_prompt_titles().unwrap(), 0, "no messages yet");
-        st.append_prompt(&sid, "p1", json!({"text": "make the tests pass. then push"})).unwrap();
-        st.append_prompt(&sid, "p2", json!({"text": "and the docs"})).unwrap();
+        st.append_prompt(&sid, "p1", json!({"text": "make the tests pass. then push"}), 20).unwrap();
+        st.append_prompt(&sid, "p2", json!({"text": "and the docs"}), 20).unwrap();
         assert_eq!(st.first_prompt_text(&sid).unwrap().as_deref(), Some("make the tests pass. then push"));
         assert_eq!(st.backfill_prompt_titles().unwrap(), 1);
         assert_eq!(st.session_get(&sid).unwrap().unwrap().title.as_deref(), Some("Make the tests pass"));
@@ -1903,10 +1991,46 @@ mod tests {
     #[test]
     fn prompts_are_idempotent() {
         let (st, sid) = setup();
-        let (e1, s1) = st.append_prompt(&sid, "p1", json!({"text":"hi"})).unwrap();
-        let (e2, s2) = st.append_prompt(&sid, "p1", json!({"text":"hi"})).unwrap();
-        assert!(e1.is_some() && e2.is_none());
-        assert_eq!(s1, s2);
+        let PromptAppend::New(e1) = st.append_prompt(&sid, "p1", json!({"text":"hi"}), 20).unwrap() else { panic!("not recorded") };
+        let PromptAppend::Known(s2) = st.append_prompt(&sid, "p1", json!({"text":"hi"}), 20).unwrap() else { panic!("recorded twice") };
+        assert_eq!(e1.seq, s2);
         assert_eq!(st.events_after(&sid, 0, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn waiting_prompts_are_kept_until_started_or_dropped() {
+        let (st, sid) = setup();
+        let seq = |r: PromptAppend| match r {
+            PromptAppend::New(e) => e.seq,
+            other => panic!("{other:?}"),
+        };
+        let a = seq(st.append_prompt(&sid, "a", json!({"text":"a"}), 3).unwrap());
+        let b = seq(st.append_prompt(&sid, "b", json!({"text":"b"}), 3).unwrap());
+        let c = seq(st.append_prompt(&sid, "c", json!({"text":"c"}), 3).unwrap());
+        assert!(matches!(st.append_prompt(&sid, "d", json!({"text":"d"}), 3).unwrap(), PromptAppend::Full));
+        // A prompt id seen before is known even when no more may wait.
+        assert!(matches!(st.append_prompt(&sid, "a", json!({"text":"a"}), 3).unwrap(), PromptAppend::Known(s) if s == a));
+        let waiting = |st: &Store| st.queued_prompts(&sid).unwrap().iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(waiting(&st), vec![a, b, c]);
+
+        // Its turn beginning takes a prompt off the list, with the state change.
+        st.set_state(&sid, SessionState::Starting, None, None).unwrap();
+        st.set_state(&sid, SessionState::Idle, None, None).unwrap();
+        st.set_state(&sid, SessionState::Running, None, Some(json!({"prompt_seq": a}))).unwrap();
+        assert_eq!(waiting(&st), vec![b, c]);
+
+        // Dropping says so in the log, once.
+        let dropped = st.drop_prompts(&sid, &[a, b], "stopped").unwrap();
+        assert_eq!(dropped.len(), 1, "a had started");
+        assert_eq!(dropped[0].kind, EventType::PromptDropped);
+        assert_eq!(dropped[0].payload, json!({"prompt_seq": b, "prompt_id": "b", "reason": "stopped"}));
+        assert!(st.drop_prompts(&sid, &[b], "stopped").unwrap().is_empty());
+        assert_eq!(waiting(&st), vec![c]);
+        seq(st.append_prompt(&sid, "d", json!({"text":"d"}), 3).unwrap());
+
+        assert!(!st.session_get(&sid).unwrap().unwrap().queue_paused);
+        assert!(st.session_set_queue_paused(&sid, true).unwrap());
+        assert!(!st.session_set_queue_paused(&sid, true).unwrap(), "no change");
+        assert!(st.session_get(&sid).unwrap().unwrap().queue_paused);
     }
 }

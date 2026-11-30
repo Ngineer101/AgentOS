@@ -2240,6 +2240,14 @@ impl Renderer {
                 println!("\x1b[2m(btw) {}\x1b[0m", p["text"].as_str().unwrap_or(""));
             }
             EventType::SideEnd => {}
+            EventType::PromptDropped => {
+                let why = match p["reason"].as_str().unwrap_or("") {
+                    "stopped" => "the turn was stopped",
+                    "removed" => "it was taken back",
+                    _ => "the session ended",
+                };
+                println!("[a waiting message was not sent: {why}]");
+            }
             EventType::AgentFile => {
                 if let Ok(f) = serde_json::from_value::<AgentFile>(p.clone()) {
                     let what = if f.kind == AgentFileKind::Recording { "a recording" } else { "a file" };
