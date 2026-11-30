@@ -1081,6 +1081,12 @@ impl Actor {
         }
     }
 
+    /// Whether this session's login can be signed in from the app, so a
+    /// failure for want of a login can offer it (`sign_in` in its detail).
+    fn can_sign_in(&self) -> bool {
+        agents::status_for(self.session.agent, self.spec.profile.as_ref(), &self.ctx.cfg).sign_in
+    }
+
     async fn run(mut self, resume: bool) {
         let exit = match self.start(resume).await {
             Ok(()) => self.main_loop().await,
@@ -1092,7 +1098,7 @@ impl Actor {
                     let reason = format!("{e:#}");
                     // The agent turned the session down for want of a login.
                     let detail = if is_login_error(&reason) {
-                        json!({"fix": self.spec.login_fix})
+                        json!({"fix": self.spec.login_fix, "sign_in": self.can_sign_in()})
                     } else {
                         Value::Null
                     };
@@ -1161,7 +1167,7 @@ impl Actor {
         if !status.logged_in {
             return Err(StartFailure::new(
                 "not logged in",
-                json!({"fix": status.fix}),
+                json!({"fix": status.fix, "sign_in": status.sign_in}),
             ));
         }
 
@@ -1537,7 +1543,7 @@ impl Actor {
                         if acp::is_auth_error(&e) {
                             StartFailure::new(
                                 "not logged in",
-                                json!({"fix": self.spec.login_fix, "agent_error": e.message}),
+                                json!({"fix": self.spec.login_fix, "sign_in": self.can_sign_in(), "agent_error": e.message}),
                             )
                         } else {
                             let tail = self

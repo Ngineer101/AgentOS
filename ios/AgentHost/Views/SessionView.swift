@@ -30,6 +30,8 @@ private struct SessionScreen: View {
     @State private var promptFocused = false
     /// The side questions sheet (`/btw`) and the conversation it shows.
     @State private var showSides = false
+    /// The login being signed in from here, after the session failed for want of it.
+    @State private var signInTarget: AgentLoginTarget?
     @State private var sideSelection: String?
     /// Something is being dragged over the session (images, files).
     @State private var dropTargeted = false
@@ -235,6 +237,10 @@ private struct SessionScreen: View {
         }
         .sheet(item: $subagentShown) { ref in
             SubagentSheet(sessionId: sessionId, callId: ref.id)
+                .environmentObject(model)
+        }
+        .sheet(item: $signInTarget) { t in
+            AgentSignInView(target: t)
                 .environmentObject(model)
         }
         .onAppear {
@@ -598,7 +604,8 @@ private struct SessionScreen: View {
                 switch item {
                 case let .row(row):
                     TranscriptRowView(sessionId: sessionId, row: row, onApproval: { a in approvalShown = a },
-                                      onSubagent: { id in subagentShown = SubagentRef(id: id) })
+                                      onSubagent: { id in subagentShown = SubagentRef(id: id) },
+                                      onSignIn: { t in signInTarget = t })
                 case let .activity(_, group):
                     ActivityGroupRow(rows: group)
                 }
@@ -784,6 +791,8 @@ struct TranscriptRowView: View {
     let row: TranscriptRow
     var onApproval: (PendingApprovalModel) -> Void
     var onSubagent: (String) -> Void = { _ in }
+    /// "Sign In to …" under a session that failed for want of a login.
+    var onSignIn: (AgentLoginTarget) -> Void = { _ in }
 
     var body: some View {
         switch row {
@@ -858,13 +867,19 @@ struct TranscriptRowView: View {
             }
             .transcriptCard()
 
-        case let .state(_, state, reason, fix):
+        case let .state(_, state, reason, fix, signIn):
             if state == SessionStateName.failed {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Session failed\(reason.map { ": \($0)" } ?? "")", systemImage: "exclamationmark.octagon")
                         .font(.caption.bold())
                         .foregroundStyle(.red)
-                    if let fix {
+                    // Its login ran out (or was never made): sign in from here.
+                    if signIn, let target = model.signInTarget(for: model.session(sessionId)) {
+                        Button("Sign In to \(target.label)") { onSignIn(target) }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .padding(.top, 2)
+                    } else if let fix {
                         Text("Fix on the host: \(fix)")
                             .font(.caption.monospaced())
                             .textSelection(.enabled)

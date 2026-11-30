@@ -111,6 +111,10 @@ pub struct AgentStatus {
     /// The command that fixes `problem`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// This login can be signed in from the app (`agent.login_start`),
+    /// whether or not it looks logged in: a login that expired still does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in: bool,
     /// Which account of this agent the entry is about: the agent's name
     /// (`"claude"`) for its default login, or an [`AgentProfile`] id. Hosts
     /// before profiles leave it out (one entry per agent).

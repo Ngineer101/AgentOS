@@ -76,7 +76,8 @@ enum TranscriptRow: Identifiable {
     case approvalRequested(seq: Int64, approval: PendingApprovalModel?, connector: String, tool: String)
     case approvalResolved(seq: Int64, decision: String, device: String, timedOut: Bool)
     case netDenied(seq: Int64, host: String, port: Int64?, reason: String)
-    case state(seq: Int64, state: String, reason: String?, fix: String?)
+    /// `signIn`: it failed for want of a login that can be signed in from the app.
+    case state(seq: Int64, state: String, reason: String?, fix: String?, signIn: Bool)
     case turnEnd(seq: Int64, stopReason: String, detail: String?)
 
     var id: String {
@@ -90,7 +91,7 @@ enum TranscriptRow: Identifiable {
         case let .approvalRequested(seq, _, _, _): return "e\(seq)"
         case let .approvalResolved(seq, _, _, _): return "e\(seq)"
         case let .netDenied(seq, _, _, _): return "e\(seq)"
-        case let .state(seq, _, _, _): return "e\(seq)"
+        case let .state(seq, _, _, _, _): return "e\(seq)"
         case let .turnEnd(seq, _, _): return "e\(seq)"
         }
     }
@@ -355,7 +356,8 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
                 seq: e.seq,
                 state: p["state"].string ?? "",
                 reason: p["reason"].string,
-                fix: p["fix"].string
+                fix: p["fix"].string,
+                signIn: p["sign_in"].bool ?? false
             ))
         case EventKind.turnEnd:
             // A subagent the turn waited on can't outlive it (one in the

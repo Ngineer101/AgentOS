@@ -150,6 +150,35 @@ impl Agent {
     }
 }
 
+/// `agenthost-fake-agent login`: a login command shaped like a real agent's.
+/// It prints a page to sign in on (as a terminal link, in colour), asks for
+/// the page's code, and takes only `good-code`. What it was started with is
+/// written to `login.json` in the agent's home, so tests can look.
+fn login(home: &std::path::Path) -> ! {
+    use std::io::{BufRead, Write};
+    let _ = std::fs::create_dir_all(home);
+    let _ = std::fs::write(
+        home.join("login.json"),
+        json!({"browser": std::env::var("BROWSER").ok(), "home": home}).to_string(),
+    );
+    if std::env::var("FAKE_AGENT_LOGIN_BROKEN").as_deref() == Ok("1") {
+        println!("Could not reach the sign-in service");
+        std::process::exit(1);
+    }
+    let url = "https://fake-agent.example/oauth/authorize?state=fake";
+    print!("\x1b[1mOpening browser to sign in\x1b[0m\r\nIf the browser didn't open, visit: \x1b]8;;{url}\x07{url}\x1b]8;;\x07\r\nPaste code here if prompted > ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    if line.trim() == "good-code" {
+        let _ = std::fs::write(home.join("auth.json"), "{}");
+        println!("Login successful.");
+        std::process::exit(0);
+    }
+    println!("Login failed: That code wasn't accepted.");
+    std::process::exit(1);
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let home = std::env::var_os("FAKE_AGENT_HOME")
@@ -158,6 +187,9 @@ async fn main() -> Result<()> {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into()))
                 .join(".fake-agent")
         });
+    if std::env::args().nth(1).as_deref() == Some("login") {
+        login(&home);
+    }
     let agent = Arc::new(Agent {
         out: Mutex::new(tokio::io::stdout()),
         next_id: AtomicI64::new(1),

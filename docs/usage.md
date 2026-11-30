@@ -65,6 +65,27 @@ agenthost run ~/code/myproject claude:work "Summarise this repo"
 A profile's folder is writable only to sessions that use it and hidden from
 every other session, like the other agents' logins.
 
+## Signing an agent in from your phone
+
+An agent's login runs out now and then, and its own login command wants a
+browser on the computer. For Claude Code you can do it from wherever you are:
+
+- **iPhone:** Settings → Agents, tap the login (the ones with an arrow), or
+  tap **Sign In to Claude Code** under a session that failed for want of a
+  login. Open the sign-in page (it opens in Safari), sign in with the account
+  the host should use, copy the code the page ends with, come back and paste
+  it.
+- **Desktop app:** Settings → Agents → **Sign In** (or **Sign In Again**).
+  At the computer the page opens in its browser and finishes by itself; the
+  panel takes a code too, for when the page shows one.
+
+The host runs `claude auth login` (the Claude Code it installed, in the
+login's own config folder for a profile) and types the code into it. It waits
+ten minutes, keeps neither the page's address nor the code, and one sign-in
+per login runs at a time. A session that failed stays failed: start a new one
+after signing in. Other agents still need their login command run on the
+computer (`agenthost status` shows it).
+
 ## Remote access
 
 Deploy `relay/` to your own Cloudflare account (see

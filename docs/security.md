@@ -70,6 +70,25 @@ outside the sandbox.
   under Settings → Connectors); shells, interpreters and build tools always
   ask.
 
+## Signing an agent in from a phone
+
+A paired phone may start an agent's sign-in (`agent.login_start`), hand over
+the code its page ends with (`agent.login_code`) and cancel it. That is all
+it can do with it:
+
+- The host runs one fixed command, the agent's own login (`claude auth
+  login`), as you, outside the sandbox. Nothing a client sends becomes part
+  of the command; the only input ever written to it is the code, one line,
+  with no blanks or control characters.
+- The account is whichever one is signed in to on the sign-in page, in the
+  browser of whoever holds the phone. So a paired phone can change which
+  account an agent on the host uses. It cannot read the login: the page's
+  code is useless without the secret the login command holds on the host.
+- The page's address goes to every connected client (so the desktop can show
+  a sign-in a phone started); neither it nor the code is written to a log.
+  The audit log records who started a sign-in and how it ended.
+- A sign-in nobody finishes is stopped after ten minutes.
+
 ## Your own terminal
 
 The desktop app's terminal is the one deliberate hole in all of the above,

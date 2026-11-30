@@ -629,6 +629,9 @@ fn agents(s: &App, t: &Theme) -> El {
     if !s.admin {
         c = c.child(local_only(t, "Logins"));
     }
+    if let Some(p) = sign_in_panel(s, info, t) {
+        c = c.child(p);
+    }
     if s.adding_profile {
         c = c.child(profile_form(s, info, t));
     } else if let Some(a) = sel {
@@ -671,6 +674,10 @@ fn agent_detail(s: &App, a: &AgentStatus, t: &Theme) -> El {
         }),
         _ => el(),
     };
+    let login_btn = match sign_in_button(s, a, t) {
+        Some(b) => row().gap(8.0).center_y().child(login_btn).child(b),
+        None => login_btn,
+    };
     rows.push(form_row(t, "Login", Some(login_state), login_btn));
     rows.push(form_row(t, "Sessions", None, t.small(format!("{live} live · {total} total")).font(TextStyle::new(t.fs, 400.0))));
     let note = if a.profile_name.is_some() {
@@ -679,6 +686,86 @@ fn agent_detail(s: &App, a: &AgentStatus, t: &Theme) -> El {
         "The agent's own login. Add a profile with + to use a second subscription (work and personal, say)."
     };
     col().w_full().gap(6.0).child(t.section_title(&a.label())).child(t.group(rows, 12.0)).child(footnote(t, note))
+}
+
+/// "Sign In" for a login the host can sign in from the app. Shown for a
+/// login that reads as logged in too ("Sign In Again"): one that ran out
+/// still does, until a session finds out.
+fn sign_in_button(s: &App, a: &AgentStatus, t: &Theme) -> Option<El> {
+    if !a.sign_in {
+        return None;
+    }
+    let (agent, id) = (a.agent, login_key(a));
+    let busy = s.agent_login.as_ref().is_some_and(|l| l.agent == agent && l.profile_id == id);
+    let title = if a.logged_in { "Sign In Again" } else { "Sign In" };
+    let b = t.small_button(title, move |s| s.start_agent_login(agent, id.clone())).key(format!("sign-in-{}", login_key(a)));
+    Some(if busy { b.disabled(true).opacity(0.55) } else { b })
+}
+
+/// The sign-in that is waiting: where to finish it, and a place for the
+/// code its page may end with.
+fn sign_in_panel(s: &App, info: &HostInfo, t: &Theme) -> Option<El> {
+    let l = s.agent_login.as_ref()?;
+    let name = info
+        .agents
+        .iter()
+        .find(|a| a.agent == l.agent && login_key(a) == l.profile_id)
+        .map(|a| a.label())
+        .unwrap_or_else(|| l.agent.display_name().to_string());
+    let checking = l.state == AgentLoginState::Checking;
+    // At the computer the host's login command opened the page itself; over
+    // a paired connection it could not, so the link is the way in.
+    let how = if s.admin {
+        "The sign-in page opened in this computer's browser. Sign in there. If the page ends with a code instead of finishing by itself, paste the code here."
+    } else {
+        "Open the sign-in page, sign in, then paste the code the page ends with."
+    };
+    let mut links = row().gap(8.0).center_y();
+    if let Some(url) = l.url.clone() {
+        let u = url.clone();
+        links = links
+            .child(t.small_button_tx("Open Page", move |s, tx| {
+                if tx.open_url(&u).is_err() {
+                    s.error = Some("Could not open the browser. Copy the link instead.".into());
+                }
+            }))
+            .child(t.small_button_tx("Copy Link", move |s, tx| {
+                tx.copy(url.clone());
+                s.notice = Some("Copied the sign-in link.".into());
+            }));
+    }
+    let mut rows = vec![form_row(t, "Sign-in page", Some(how.into()), links)];
+    if l.wants_code {
+        let field_w = if t.mac() { 300.0 } else { 340.0 };
+        let trailing = if checking {
+            row().child(t.small("Checking the code…"))
+        } else {
+            row()
+                .w(field_w)
+                .gap(6.0)
+                .center_y()
+                .child(row().grow(1.0).min_w(0.0).child(t.field_submit(&s.login_code, "Code from the page", |s| &mut s.login_code, |s: &mut App, _: &mut Tx| s.send_login_code()).key("login-code")))
+                .child(t.small_button("Submit", |s| s.send_login_code()).key("login-code-submit"))
+        };
+        rows.push(form_row(t, "Code", None, trailing));
+    }
+    Some(
+        col()
+            .key("sign-in-panel")
+            .w_full()
+            .gap(6.0)
+            .child(t.section_title(format!("Signing in to {name}")))
+            .child(t.group(rows, 12.0))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .pt(6.0)
+                    .child(footnote(t, "The host runs the agent's own login command and waits up to ten minutes. The code is handed to it and not kept.").shrink())
+                    .child(el().grow(1.0))
+                    .child(t.button("Cancel", Btn::Default, None, |s| s.cancel_agent_login()).key("sign-in-cancel")),
+            ),
+    )
 }
 
 /// "Add a login": another login of an agent, kept in its own config folder.
@@ -749,6 +836,11 @@ fn gnome_agents(s: &App, info: &HostInfo, t: &Theme) -> El {
             .child(col().grow(1.0).min_w(0.0).child(t.label(a.label())).child(t.small(if a.available { login_detail(a) } else { capitalize(a.problem.as_deref().unwrap_or("not logged in")) })));
         if a.available {
             r = r.child(text("Ready").font(TextStyle::new(13.0, 400.0)).color(t.ok));
+            if let Some(b) = sign_in_button(s, a, t) {
+                r = r.child(b);
+            }
+        } else if let Some(b) = sign_in_button(s, a, t) {
+            r = r.child(b);
         } else if let Some(f) = a.fix.clone() {
             r = r.child(t.button_tx("How to Log In", Btn::Default, None, move |s, tx| {
                 tx.copy(f.clone());
@@ -846,6 +938,9 @@ fn gnome_agents(s: &App, info: &HostInfo, t: &Theme) -> El {
         .child(col().grow(1.0).gap(2.0).child(t.section_title("Agent Logins")).child(t.small("Each login can be picked when you start a session").font(TextStyle::new(14.0, 400.0))))
         .child(add);
     let mut c = col().key("agents").w_full().gap(24.0).child(col().w_full().gap(12.0).child(head).child(t.group(rows, 0.0)));
+    if let Some(p) = sign_in_panel(s, info, t) {
+        c = c.child(p);
+    }
     if !s.admin {
         c = c.child(local_only(t, "Logins"));
     }

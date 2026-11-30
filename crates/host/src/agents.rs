@@ -725,7 +725,12 @@ pub fn status_for(kind: AgentKind, profile: Option<&AgentProfile>, cfg: &HostCon
         problem = Some("not logged in".into());
         fix = Some(s.login_fix.clone());
     }
+    // A missing config folder can't hold a login; anything else can be signed in to.
+    let sign_in = installed
+        && s.profile.as_ref().is_none_or(|p| Path::new(&p.config_dir).is_dir())
+        && crate::login::recipe(&s, cfg).is_some();
     AgentStatus {
+        sign_in,
         agent: kind,
         display_name: kind.display_name().into(),
         installed,

@@ -8,6 +8,7 @@ pub mod automation;
 pub mod browser;
 pub mod hookseal;
 pub mod jsonrpc;
+pub mod login;
 pub mod methods;
 pub mod note;
 pub mod screen;
@@ -19,6 +20,7 @@ pub mod types;
 pub use jsonrpc::{Message, Notification, Request, Response, RpcError};
 pub use automation::*;
 pub use browser::*;
+pub use login::*;
 pub use note::*;
 pub use files::*;
 pub use terminal::*;
@@ -44,7 +46,9 @@ pub use types::*;
 /// `attachment.read`), such as recordings of the browser.
 /// 14: a desktop app says when you are at it (`client.presence`); phones are
 /// not notified meanwhile.
-pub const PROTOCOL_VERSION: u32 = 14;
+/// 15: sign an agent in from any device (`agent.login_*`,
+/// `AgentStatus.sign_in`).
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
