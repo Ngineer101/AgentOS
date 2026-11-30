@@ -1,0 +1,79 @@
+crates/fake-agent/src/main.rs
+  s_f94354a4d1a83d::t_579f443bf9174b 153-181,190-192
+crates/host/src/agents.rs
+  s_f94354a4d1a83d::t_4cb8ce354a74ef 728-731,733
+crates/host/src/api.rs
+  s_f94354a4d1a83d::t_4cb340ba9b492a 207-209,333-343
+crates/host/src/bus.rs
+  s_f94354a4d1a83d::t_94bfb8b358d1e2 7,36-37
+crates/host/src/host.rs
+  s_f94354a4d1a83d::t_0634674436d842 45,122,135
+crates/host/src/lib.rs
+  s_f94354a4d1a83d::t_24b6d4a09abf4c 21
+crates/host/src/login.rs
+  s_f94354a4d1a83d::t_2ba2315cc3a1da 1-561
+crates/host/src/main.rs
+  s_f94354a4d1a83d::t_d24eaf448c7536 133
+crates/host/src/session.rs
+  s_f94354a4d1a83d::t_f0cf7d308f2e5a 1084-1089,1101,1170,1546
+crates/host/src/terminal.rs
+  s_f94354a4d1a83d::t_7e7a18bb2bb8a3 286
+crates/host/tests/login_core.rs
+  s_f94354a4d1a83d::t_d941363d7b7ea2 1-269
+crates/proto/src/lib.rs
+  s_f94354a4d1a83d::t_a800c3df67ef54 11,23,49-51
+crates/proto/src/login.rs
+  s_f94354a4d1a83d::t_516b6621fd391d 1-83
+crates/proto/src/methods.rs
+  s_f94354a4d1a83d::t_0da3152f663312 75-81,213-216,316-319,434-436
+crates/proto/src/types.rs
+  s_f94354a4d1a83d::t_b0fc2ee287a507 114-117
+desktop/src/bridge.rs
+  s_f94354a4d1a83d::t_1f9727001bf65f 21-24
+desktop/src/demo.rs
+  s_f94354a4d1a83d::t_05467464fc76c0 229,477
+desktop/src/model.rs
+  s_f94354a4d1a83d::t_4e25d682e41002 619-622,863-864,1646-1703,2688-2701,3399-3403
+desktop/src/settings.rs
+  s_f94354a4d1a83d::t_829f78be7e2e82 632-634,677-680,691-770,839-843,941-943
+desktop/src/tests.rs
+  s_f94354a4d1a83d::t_06d2ef438972f9 4639-4721
+docs/security.md
+  s_f94354a4d1a83d::t_958e790ebdcdf2 73-91
+docs/status.md
+  s_f94354a4d1a83d::t_aaf8d5874cbd9d 39
+docs/usage.md
+  s_f94354a4d1a83d::t_906c65015c860a 68-88
+ios/AgentHost/App/AppModel+AgentLogin.swift
+  s_f94354a4d1a83d::t_5312575ad30752 1-79
+ios/AgentHost/App/AppModel.swift
+  s_f94354a4d1a83d::t_d2912aac1755a1 151-153,1205-1206
+ios/AgentHost/Core/AgentLoginModels.swift
+  s_f94354a4d1a83d::t_2923c1272c2393 1-72
+ios/AgentHost/Core/ProtocolModels.swift
+  s_f94354a4d1a83d::t_4d6ba729097197 394-396,417
+ios/AgentHost/Core/Transcript.swift
+  s_f94354a4d1a83d::t_23b33d0f7afcaf 79-80,94,359-360
+ios/AgentHost/Views/AgentSignInView.swift
+  s_f94354a4d1a83d::t_a59522593ea862 1-209
+ios/AgentHost/Views/SessionView.swift
+  s_f94354a4d1a83d::t_e3b70fbbf48435 33-34,242-245,607-608,794-795,870,876-882
+ios/AgentHost/Views/SettingsView.swift
+  s_f94354a4d1a83d::t_507ebefecd15a6 11-12,61-64,227-235,238,240-244,253-273,275-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bd5838c640dd08ce192359bdacc54dbc7c54e440",
+  "prompts": {},
+  "sessions": {
+    "s_f94354a4d1a83d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_f94354a4d1a83d",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
