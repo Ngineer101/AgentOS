@@ -1,0 +1,77 @@
+README.md
+  s_726eed4e9b288e::t_c72aa4ec8f93ea 54-56
+crates/cli/src/main.rs
+  s_726eed4e9b288e::t_086697debc1b27 87-89,773-775,859-897,1295,1316-1321,1327,1331-1333,1751,1765-1910
+crates/host/src/agents.rs
+  s_726eed4e9b288e::t_748847bde6cfe8 274-276,296-303,307-309,311,313,317-319,329-336,348,359,829-857
+crates/host/src/api.rs
+  s_726eed4e9b288e::t_195c4cd566b013 330-345,1021,1070,1098-1104
+crates/host/src/host.rs
+  s_726eed4e9b288e::t_7ac24bae38e9d6 73
+crates/host/src/lib.rs
+  s_726eed4e9b288e::t_5dfee3686f7448 36
+crates/host/src/session.rs
+  s_726eed4e9b288e::t_d65f1750168cd2 1347-1412,1416,1424
+crates/host/src/skills.rs
+  s_726eed4e9b288e::t_d32910eae9b8f1 1-882
+crates/host/src/store.rs
+  s_726eed4e9b288e::t_4c63054b3671da 156-161,378-379,382-394,409-412,415,598,608-609,619,629-630,664,669-670,1352-1401,1916
+crates/host/tests/attachments_core.rs
+  s_726eed4e9b288e::t_1fba01870b2e31 31
+crates/host/tests/automations_core.rs
+  s_726eed4e9b288e::t_2f61f153acf070 34
+crates/host/tests/browser_core.rs
+  s_726eed4e9b288e::t_8db0ab3ff76c77 46
+crates/host/tests/browser_window.rs
+  s_726eed4e9b288e::t_20dbae31706b9e 49
+crates/host/tests/notes_core.rs
+  s_726eed4e9b288e::t_158151a47df173 27
+crates/host/tests/queue_core.rs
+  s_726eed4e9b288e::t_3a4f8a3824e3a3 32
+crates/host/tests/session_start_core.rs
+  s_726eed4e9b288e::t_486bd08d9069dd 61
+crates/host/tests/skills_core.rs
+  s_726eed4e9b288e::t_ccef76a8e68abe 1-478
+crates/proto/src/lib.rs
+  s_726eed4e9b288e::t_4c7f1b4e07a33d 13,24,52-53
+crates/proto/src/methods.rs
+  s_726eed4e9b288e::t_17f4055f677c1f 71-82,309,336-337,371-373
+crates/proto/src/skill.rs
+  s_726eed4e9b288e::t_9ba915d6527efd 1-162
+crates/proto/src/types.rs
+  s_726eed4e9b288e::t_4d2e3677959b39 306-308,956-961,973
+desktop/src/bridge.rs
+  s_726eed4e9b288e::t_0e1e8a10290033 24-29,126
+desktop/src/demo.rs
+  s_726eed4e9b288e::t_1598ff14d2969b 23-74,88,100,112,124,1308-1335
+desktop/src/icons.rs
+  s_726eed4e9b288e::t_6e53b997be7957 54-55
+desktop/src/model.rs
+  s_726eed4e9b288e::t_3b165d1e0c8376 28,34,41,646,657-662,902-905,1224-1229,1231,1747-1753,1764-1800,2495-2520
+desktop/src/settings.rs
+  s_726eed4e9b288e::t_4f4f1230117f68 2,28,103-104,125-126,132,901-904,1114-1185,1254-1448
+desktop/src/tests.rs
+  s_726eed4e9b288e::t_022f38840865ae 4985-5089
+docs/security.md
+  s_726eed4e9b288e::t_f486febe746983 32-77
+docs/status.md
+  s_726eed4e9b288e::t_a71dd9f96d3f96 185,333-355
+docs/usage.md
+  s_726eed4e9b288e::t_0616aa672f3eae 32-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "583360ccd26e07e85f3bac584ae61a5dbffe7389",
+  "prompts": {},
+  "sessions": {
+    "s_726eed4e9b288e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_726eed4e9b288e",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
