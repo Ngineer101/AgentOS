@@ -91,6 +91,13 @@ pub const PROJECT_SET_ROOTS: &str = "project.set_roots";
 pub const AGENT_PROFILE_LIST: &str = "agent.profile_list";
 pub const AGENT_PROFILE_ADD: &str = "agent.profile_add";
 pub const AGENT_PROFILE_REMOVE: &str = "agent.profile_remove";
+/// Sign an agent in from this device (protocol 17; see [`crate::login`]):
+/// `AgentLoginStartParams`, returns the `AgentLogin` with the page to open.
+pub const AGENT_LOGIN_START: &str = "agent.login_start";
+/// The code the sign-in page showed: `AgentLoginCodeParams`.
+pub const AGENT_LOGIN_CODE: &str = "agent.login_code";
+/// Give a sign-in up: an `AgentLoginRef`.
+pub const AGENT_LOGIN_CANCEL: &str = "agent.login_cancel";
 
 pub const DEVICE_LIST: &str = "device.list";
 pub const DEVICE_PAIR_START: &str = "device.pair_start";
@@ -225,6 +232,10 @@ pub const BROWSER_CLEAR: &str = "browser.clear";
 pub const BROWSER_WINDOW: &str = "browser.window";
 
 // ---- Notifications (host -> client) ----
+/// A sign-in moved on (its page is known, it finished or failed). Params are
+/// an [`crate::AgentLogin`]. Sent to every connection; after `done`, read
+/// `host.info` again.
+pub const N_AGENT_LOGIN_CHANGED: &str = "agent.login_changed";
 /// A persisted event; params are an [`crate::Event`].
 pub const N_EVENT: &str = "event";
 /// An ephemeral streaming chunk that will be coalesced into a later event.
@@ -324,7 +335,10 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         // A deferred session.create + session.prompt. Webhook triggers and
         // pre-approved tools widen policy: the host requires admin for those.
         | AUTOMATION_CREATE | AUTOMATION_UPDATE | AUTOMATION_DELETE | AUTOMATION_RUN_NOW
-        | NOTE_CREATE | NOTE_UPDATE | NOTE_DELETE => Sessions,
+        | NOTE_CREATE | NOTE_UPDATE | NOTE_DELETE
+        // Runs only the agent's own login command; the account is the one
+        // you sign in to in your own browser.
+        | AGENT_LOGIN_START | AGENT_LOGIN_CODE | AGENT_LOGIN_CANCEL => Sessions,
         APPROVAL_RESPOND => Approvals,
         HOST_CHECK | WORKSPACE_ADD | WORKSPACE_UPDATE | WORKSPACE_REMOVE | CONNECTOR_ADD
         | CONNECTOR_UPDATE | CONNECTOR_REMOVE | CONNECTOR_SIGN_IN | CONNECTOR_REFRESH
@@ -445,6 +459,9 @@ mod tests {
             NOTE_CREATE,
             NOTE_UPDATE,
             NOTE_DELETE,
+            AGENT_LOGIN_START,
+            AGENT_LOGIN_CODE,
+            AGENT_LOGIN_CANCEL,
         ] {
             assert!(phone.contains(&required_capability(m).unwrap()), "{m}");
         }

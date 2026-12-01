@@ -204,6 +204,9 @@ pub async fn serve_connection(
                     Ok(BusMsg::AutomationChanged(a)) if conn.greeted => {
                         conn.notify(m::N_AUTOMATION_CHANGED, serde_json::to_value(a).unwrap()).await;
                     }
+                    Ok(BusMsg::AgentLoginChanged(l)) if conn.greeted => {
+                        conn.notify(m::N_AGENT_LOGIN_CHANGED, serde_json::to_value(l).unwrap()).await;
+                    }
                     Ok(BusMsg::NoteChanged(n)) if conn.greeted => {
                         conn.notify(m::N_NOTE_CHANGED, serde_json::to_value(n).unwrap()).await;
                     }
@@ -325,6 +328,17 @@ impl Conn {
                 let id: IdParams = params(p)?;
                 crate::profiles::remove(&h, &id.id)?;
                 Ok(json!({"removed": true}))
+            }
+
+            m::AGENT_LOGIN_START => {
+                let here = self.principal.device_id.is_none();
+                to_value(h.logins.start(params(p)?, here, &self.principal.label).await?)
+            }
+            m::AGENT_LOGIN_CODE => to_value(h.logins.code(params(p)?)?),
+            m::AGENT_LOGIN_CANCEL => {
+                let r: AgentLoginRef = params(p)?;
+                h.logins.cancel(&r.login_id);
+                Ok(json!({"cancelled": true}))
             }
 
             m::SKILL_LIST => {

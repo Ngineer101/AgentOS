@@ -18,6 +18,7 @@ pub mod host;
 pub mod gitremote;
 pub mod hostcmd;
 pub mod installer;
+pub mod login;
 pub mod mcp;
 pub mod mp4;
 pub mod notes;

@@ -5087,3 +5087,90 @@ fn skills_settings_lay_out_and_say_what_they_do() {
     ui.frame(0.016);
     assert!(ui.find("ws_relay-project-skills").is_none() && ui.find("tab-skills").is_none());
 }
+
+// ---- signing an agent in -------------------------------------------------------------------
+
+fn agent_login(state: AgentLoginState, message: Option<&str>) -> AgentLogin {
+    AgentLogin {
+        login_id: "login_1".into(),
+        agent: AgentKind::Claude,
+        profile_id: "prof_work".into(),
+        state,
+        url: Some("https://claude.com/cai/oauth/authorize?code=true".into()),
+        wants_code: true,
+        message: message.map(String::from),
+        started_at: 1,
+    }
+}
+
+fn login_changed(l: AgentLogin) -> bridge::FromHost {
+    bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification { jsonrpc: "2.0".into(), method: agenthost_proto::methods::N_AGENT_LOGIN_CHANGED.into(), params: serde_json::to_value(l).unwrap() })
+}
+
+#[test]
+fn a_sign_in_follows_the_host_to_its_end() {
+    let mut app = demo("settings-agents");
+    // Someone else's sign-in (a phone's) is not shown here.
+    app.apply(login_changed(agent_login(AgentLoginState::Waiting, None)));
+    assert!(app.agent_login.is_none());
+
+    // Ours: the host answered with the page.
+    let started = |app: &mut model::App| app.apply(bridge::FromHost::Reply { tag: bridge::Tag::AgentLogin, result: Ok(serde_json::to_value(agent_login(AgentLoginState::Waiting, None)).unwrap()) });
+    started(&mut app);
+    assert_eq!(app.agent_login.as_ref().map(|l| l.state), Some(AgentLoginState::Waiting));
+    app.login_code.replace_text("abc#def");
+    app.apply(login_changed(agent_login(AgentLoginState::Checking, None)));
+    assert_eq!(app.agent_login.as_ref().map(|l| l.state), Some(AgentLoginState::Checking));
+
+    // Refused: said in the agent's words, and the panel goes (a new try needs a new page).
+    app.apply(login_changed(agent_login(AgentLoginState::Failed, Some("That code wasn't accepted."))));
+    assert!(app.agent_login.is_none());
+    assert_eq!(app.error.as_deref(), Some("Signing in to Claude Code · Work failed: That code wasn't accepted."));
+    assert_eq!(app.login_code.text, "", "the old page's code is of no use");
+
+    // Accepted.
+    app.error = None;
+    started(&mut app);
+    app.apply(login_changed(agent_login(AgentLoginState::Done, None)));
+    assert!(app.agent_login.is_none());
+    assert!(app.notice.as_deref().is_some_and(|n| n.starts_with("Signed in to Claude Code · Work.")), "{:?}", app.notice);
+    assert!(app.error.is_none());
+}
+
+#[test]
+fn settings_offer_to_sign_a_login_in_and_show_the_one_that_waits() {
+    use crate::look::Look;
+    // `crate::app()` connects to whatever host AGENTHOST_SOCKET names unless told not
+    // to; another test's host would replace the scene's logins with its own.
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 1800.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "settings-agents").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        // Claude Code can be signed in from the app, logged in or not; the demo's other agents can't.
+        assert!(ui.find("sign-in-prof_work").is_some(), "{look:?}: no Sign In for the selected login");
+        assert!(ui.find("sign-in-codex").is_none() && ui.find("sign-in-antigravity").is_none(), "{look:?}");
+        assert!(ui.find("sign-in-panel").is_none(), "{look:?}");
+
+        ui.update(|s, _| s.apply(bridge::FromHost::Reply { tag: bridge::Tag::AgentLogin, result: Ok(serde_json::to_value(agent_login(AgentLoginState::Waiting, None)).unwrap()) }));
+        ui.frame(0.016);
+        ui.frame(0.016);
+        for k in ["sign-in-panel", "login-code", "login-code-submit", "sign-in-cancel"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+
+        // Cancel is a real press: the panel goes.
+        let (x, y) = ui.find("sign-in-cancel").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("sign-in-panel").is_none(), "{look:?}: Cancel left the panel");
+    }
+}

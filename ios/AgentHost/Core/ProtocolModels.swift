@@ -407,6 +407,9 @@ struct AgentStatusInfo: Codable, Hashable, Identifiable {
     var available: Bool
     var problem: String?
     var fix: String?
+    /// This login can be signed in from the app (`agent.login_start`),
+    /// logged in or not: a login that ran out still reads as logged in.
+    var signIn: Bool? = nil
     /// Which login: the agent's name for its default one, or a profile id
     /// (absent on hosts before agent profiles).
     var profileId: String?
@@ -427,6 +430,7 @@ struct AgentStatusInfo: Codable, Hashable, Identifiable {
         case installed, version
         case loggedIn = "logged_in"
         case available, problem, fix
+        case signIn = "sign_in"
         case profileId = "profile_id"
         case profileName = "profile_name"
         case configDir = "config_dir"

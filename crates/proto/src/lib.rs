@@ -8,6 +8,7 @@ pub mod automation;
 pub mod browser;
 pub mod hookseal;
 pub mod jsonrpc;
+pub mod login;
 pub mod methods;
 pub mod note;
 pub mod skill;
@@ -20,6 +21,7 @@ pub mod types;
 pub use jsonrpc::{Message, Notification, Request, Response, RpcError};
 pub use automation::*;
 pub use browser::*;
+pub use login::*;
 pub use note::*;
 pub use skill::*;
 pub use files::*;
@@ -50,7 +52,9 @@ pub use types::*;
 /// what became of each (`prompt` events with `tracked`, `prompt.dropped`,
 /// `Session::queue_paused`, `session.prompt_remove`, `session.queue_resume`).
 /// 16: skills (`skill.*`, `Workspace::skills`).
-pub const PROTOCOL_VERSION: u32 = 16;
+/// 17: sign an agent in from any device (`agent.login_*`,
+/// `AgentStatus.sign_in`).
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

@@ -130,6 +130,7 @@ async fn run(cfg: HostConfig) -> Result<()> {
     host.ctx.set_stopping();
     tracing::info!("shutting down");
     host.terminals.close_all();
+    host.logins.close_all();
     // Browsers save their cookies (your sign-ins) as they quit.
     host.browsers.close_all().await;
     host.sessions

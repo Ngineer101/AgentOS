@@ -148,6 +148,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var connectors: [ConnectorInfo] = []
     /// What the host can show and whether this phone may watch (protocol 3).
     @Published var screenStatus: ScreenStatusModel?
+    /// The latest news of a sign-in of an agent (`agent.login_changed`, or
+    /// what this phone started). See `AppModel+AgentLogin`.
+    @Published var agentLogin: AgentLoginModel?
     /// The host's automations (protocol 5), loaded when Settings →
     /// Automations is shown (nil until then) and kept current by
     /// `automation.changed`. Not cached. See AppModel+Automations.swift.
@@ -1210,6 +1213,8 @@ final class AppModel: ObservableObject {
             screenStatus = try? JSONDecoder().decode(ScreenStatusModel.self, from: data)
         case RPC.nNoteChanged:
             applyNoteChanged(data)
+        case RPC.nAgentLoginChanged:
+            applyAgentLoginChanged(data)
         case RPC.nAutomationChanged:
             applyAutomationChanged(data)
         case RPC.nDeviceRevoked:

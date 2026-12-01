@@ -696,6 +696,10 @@ pub struct App {
     pub profile_agent: Option<AgentKind>,
     pub profile_name: TextEdit,
     pub profile_dir: TextEdit,
+    /// The sign-in of an agent started from this app, while it waits.
+    pub agent_login: Option<AgentLogin>,
+    /// The code its page showed, being typed or pasted.
+    pub login_code: TextEdit,
     /// Folders the phone may create projects in (`project.browse`).
     pub project_roots: Vec<String>,
     pub pairing: Option<Pairing>,
@@ -940,6 +944,8 @@ pub fn init() -> App {
         profile_agent: None,
         profile_name: TextEdit::new(""),
         profile_dir: TextEdit::new(""),
+        agent_login: None,
+        login_code: TextEdit::new(""),
         project_roots: vec![],
         pairing: None,
         pair_remote: None,
@@ -1725,6 +1731,64 @@ impl App {
         self.adding_profile = false;
         self.profile_name.clear();
         self.profile_dir.clear();
+    }
+
+    /// Sign one login of an agent in: the host runs its login command and
+    /// answers with the page to sign in on (opened here, at the computer).
+    pub fn start_agent_login(&mut self, agent: AgentKind, profile_id: String) {
+        self.login_code.clear();
+        self.call(Tag::AgentLogin, m::AGENT_LOGIN_START, json!({"agent": agent, "profile_id": profile_id}));
+    }
+
+    /// Hand the code the sign-in page showed to the host.
+    pub fn send_login_code(&mut self) {
+        let code = self.login_code.text.trim().to_string();
+        let Some(l) = self.agent_login.as_ref().filter(|l| l.state == AgentLoginState::Waiting) else { return };
+        if code.is_empty() {
+            self.error = Some("Paste the code the sign-in page showed.".into());
+            return;
+        }
+        self.call(Tag::AgentLoginCode, m::AGENT_LOGIN_CODE, json!({"login_id": l.login_id, "code": code}));
+    }
+
+    pub fn cancel_agent_login(&mut self) {
+        if let Some(l) = self.agent_login.take() {
+            self.call(Tag::Quiet, m::AGENT_LOGIN_CANCEL, json!({"login_id": l.login_id}));
+        }
+        self.login_code.clear();
+    }
+
+    /// `agent.login_changed`, or the answer to a call about a sign-in.
+    pub fn on_agent_login(&mut self, l: AgentLogin) {
+        let ours = self.agent_login.as_ref().is_some_and(|x| x.login_id == l.login_id);
+        let name = self
+            .info
+            .as_ref()
+            .and_then(|i| i.agents.iter().find(|a| a.agent == l.agent && a.profile_id.as_deref() == Some(l.profile_id.as_str())))
+            .map(|a| a.label())
+            .unwrap_or_else(|| l.agent.display_name().to_string());
+        match l.state {
+            // Whoever signed it in (a phone, say), the login's state changed.
+            AgentLoginState::Done => {
+                self.refresh(Refresh::HostInfo);
+                if ours {
+                    self.agent_login = None;
+                    self.login_code.clear();
+                    self.notice = Some(format!("Signed in to {name}. Sessions that failed for want of a login stay failed: start a new one."));
+                }
+            }
+            AgentLoginState::Failed if ours => {
+                self.agent_login = None;
+                self.login_code.clear();
+                self.error = Some(format!("Signing in to {name} failed: {}", l.message.as_deref().unwrap_or("the login command gave no reason")));
+            }
+            AgentLoginState::Cancelled if ours => {
+                self.agent_login = None;
+                self.login_code.clear();
+            }
+            _ if ours => self.agent_login = Some(l),
+            _ => {}
+        }
     }
 
     /// Replace the project folders (an empty list keeps phones from creating projects).
@@ -2826,6 +2890,20 @@ impl App {
                     }
                 }
                 (Tag::Quiet, _) => {}
+                (Tag::AgentLogin, Ok(v)) => {
+                    if let Some(l) = parse::<AgentLogin>(v) {
+                        self.agent_login = Some(l.clone());
+                        self.on_agent_login(l);
+                    }
+                }
+                (Tag::AgentLogin, Err(e)) => self.error = Some(format!("The sign-in could not start: {}", e.message)),
+                (Tag::AgentLoginCode, Ok(v)) => {
+                    // The end of it may have arrived first; then it is no longer ours.
+                    if let Some(l) = parse::<AgentLogin>(v) {
+                        self.on_agent_login(l);
+                    }
+                }
+                (Tag::AgentLoginCode, Err(e)) => self.error = Some(format!("The code could not be handed over: {}", e.message)),
                 (Tag::Action { refresh, .. }, Ok(_)) => self.refresh(refresh),
                 (Tag::Subscribed(id), Err(e)) => {
                     self.subscribed.remove(&id);
@@ -3523,6 +3601,11 @@ impl App {
                 }
             }
             m::N_CONNECTOR_CHANGED => self.refresh(Refresh::Connectors),
+            m::N_AGENT_LOGIN_CHANGED => {
+                if let Some(l) = parse::<AgentLogin>(n.params) {
+                    self.on_agent_login(l);
+                }
+            }
             m::N_NOTE_CHANGED => {
                 if let Some(ch) = parse::<NoteChanged>(n.params) {
                     self.on_note_changed(ch);

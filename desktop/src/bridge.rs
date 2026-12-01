@@ -18,6 +18,10 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tag {
     HostInfo,
+    /// `agent.login_start`: the sign-in, with its page.
+    AgentLogin,
+    /// `agent.login_code`.
+    AgentLoginCode,
     Workspaces,
     Sessions,
     Connectors,

@@ -8,6 +8,8 @@ struct SettingsView: View {
     @State private var securityError: String?
     @State private var changingLock = false
     @State private var showScreen = false
+    /// The login being signed in from this iPhone.
+    @State private var signInTarget: AgentLoginTarget?
 
     var body: some View {
         List {
@@ -55,6 +57,10 @@ struct SettingsView: View {
         }
         .fullScreenCover(isPresented: $showScreen) {
             HostScreenView().environmentObject(model)
+        }
+        .sheet(item: $signInTarget) { t in
+            AgentSignInView(target: t)
+                .environmentObject(model)
         }
         .confirmationDialog("Unpair this iPhone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { model.unpair() }
@@ -218,26 +224,25 @@ struct SettingsView: View {
         Section {
             if let agents = model.hostInfo?.agents, !agents.isEmpty {
                 ForEach(agents) { a in
-                    HStack(spacing: 12) {
-                        AgentBadge(agent: a.agent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(a.label)
-                            if !a.available, let fix = a.fix {
-                                Text(fix)
-                                    .font(.caption2.monospaced())
+                    if model.canSignIn(agent: a.agent, profileId: a.profileId) {
+                        // Ready or not: a login that ran out still reads Ready.
+                        Button {
+                            signInTarget = AgentLoginTarget(agent: a.agent, profileId: a.id, label: a.label)
+                        } label: {
+                            HStack(spacing: 12) {
+                                agentRow(a, signIn: true)
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
                                     .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
                             }
+                            .contentShape(Rectangle())
                         }
-                        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                        Spacer(minLength: 8)
-                        Text(status(a))
-                            .foregroundStyle(a.available ? Color.secondary : Palette.orange)
-                            .lineLimit(1)
-                            .fixedSize()
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Signs \(a.label) in from this iPhone")
+                    } else {
+                        HStack(spacing: 12) { agentRow(a, signIn: false) }
+                            .accessibilityElement(children: .combine)
                     }
-                    .accessibilityElement(children: .combine)
                 }
             } else {
                 Text("Agent status appears once connected.").foregroundStyle(.secondary)
@@ -245,8 +250,34 @@ struct SettingsView: View {
         } header: {
             GroupHeader("Agents on \(model.hostName)")
         } footer: {
-            Text("Add logins and workspaces on the computer.")
+            if model.hostInfo?.agents.contains(where: { model.canSignIn(agent: $0.agent, profileId: $0.profileId) }) == true {
+                Text("Tap an agent with an arrow to sign it in from this iPhone. Add other logins and workspaces on the computer.")
+            } else {
+                Text("Add logins and workspaces on the computer.")
+            }
         }
+    }
+
+    /// One login's badge, name and state. `signIn`: it can be signed in from here.
+    @ViewBuilder
+    private func agentRow(_ a: AgentStatusInfo, signIn: Bool) -> some View {
+        AgentBadge(agent: a.agent)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(a.label)
+            if !a.available, !signIn, let fix = a.fix {
+                Text(fix)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        Spacer(minLength: 8)
+        Text(signIn && !a.loggedIn && a.installed ? "Sign In" : status(a))
+            .foregroundStyle(a.available ? Color.secondary : Palette.orange)
+            .lineLimit(1)
+            .fixedSize()
     }
 
     private func status(_ a: AgentStatusInfo) -> String {

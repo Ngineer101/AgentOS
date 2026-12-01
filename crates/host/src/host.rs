@@ -42,6 +42,7 @@ pub struct Host {
     pub terminals: Arc<crate::terminal::Terminals>,
     pub browsers: Arc<crate::browser::Browsers>,
     pub pr_states: Arc<crate::prstate::PrStates>,
+    pub logins: Arc<crate::login::Logins>,
 }
 
 pub fn os_name() -> &'static str {
@@ -119,6 +120,7 @@ impl Host {
         let terminals = crate::terminal::Terminals::new(ctx.clone());
         let browsers = crate::browser::Browsers::new(ctx.clone());
         let pr_states = crate::prstate::PrStates::new(ctx.clone());
+        let logins = crate::login::Logins::new(ctx.clone());
         Ok(Arc::new(Host {
             ctx,
             sessions,
@@ -131,6 +133,7 @@ impl Host {
             terminals,
             browsers,
             pr_states,
+            logins,
         }))
     }
 
