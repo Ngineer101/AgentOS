@@ -1406,7 +1406,7 @@ pub const VOICE_STREAM_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 /// The local speech model, as clients show it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct VoiceStatus {
-    /// e.g. "NVIDIA Nemotron 3.5 ASR".
+    /// e.g. "Parakeet Ultra and NVIDIA Nemotron".
     pub model: String,
     /// Download size, for the "download?" prompt.
     pub download_bytes: u64,

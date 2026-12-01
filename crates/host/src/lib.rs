@@ -40,6 +40,7 @@ pub mod title;
 pub mod uploads;
 pub mod util;
 pub mod voice;
+mod voice_level;
 pub mod worktree;
 pub mod integrations;
 

@@ -532,10 +532,11 @@ fn voice_box(s: &App, t: &Theme) -> El {
         return t.group(vec![form_row(t, "Speech model", Some("This host has no voice input. Update agenthostd.".into()), el())], 0.0);
     };
     let detail = format!("{} · on this computer · {} MB", v.model, v.download_bytes / 1_000_000);
-    let trailing = if v.ready {
-        text("Installed").font(TextStyle::new(if t.mac() { 12.0 } else { 13.0 }, 400.0)).color(t.ok)
-    } else if let Some(p) = &v.progress {
+    // A host that had only the live model fetches the second one while voice input already works.
+    let trailing = if let Some(p) = &v.progress {
         t.small(format!("Downloading… {}%", p.received * 100 / p.total.max(1)))
+    } else if v.ready {
+        text("Installed").font(TextStyle::new(if t.mac() { 12.0 } else { 13.0 }, 400.0)).color(t.ok)
     } else {
         t.small_button("Download", |s| s.download_voice())
     };

@@ -2732,10 +2732,10 @@ async fn screen_cmd(
 }
 
 fn print_voice(st: &VoiceStatus) {
-    let state = if st.ready {
-        "installed".to_string()
-    } else if let Some(p) = &st.progress {
+    let state = if let Some(p) = &st.progress {
         format!("downloading ({} of {} MB)", p.received / 1_000_000, p.total / 1_000_000)
+    } else if st.ready {
+        "installed".to_string()
     } else {
         format!(
             "not installed ({} MB download): run `agenthost voice download`",

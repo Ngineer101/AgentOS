@@ -297,7 +297,7 @@ fn base(s: &mut App) {
         },
         relay: RelayStatus { configured: true, connected: true, url: Some("wss://relay.example.workers.dev".into()), error: None },
     });
-    s.voice = Some(VoiceStatus { model: "NVIDIA Nemotron 3.5 ASR".into(), download_bytes: 475_271_763, ready: true, streaming: true, progress: None, error: None });
+    s.voice = Some(VoiceStatus { model: "Parakeet Ultra and NVIDIA Nemotron".into(), download_bytes: 962_406_053, ready: true, streaming: true, progress: None, error: None });
     automations(s);
 }
 
@@ -1156,7 +1156,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         s.approvals.clear();
         let v = s.voice.as_mut().unwrap();
         v.ready = false;
-        v.progress = Some(VoiceProgress { received: 190_000_000, total: 475_271_763 });
+        v.progress = Some(VoiceProgress { received: 385_000_000, total: 962_406_053 });
         s.mic = crate::model::Mic::Transcribing;
     }),
     ("session-no-sidebar", |s| {
