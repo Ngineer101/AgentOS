@@ -1,0 +1,121 @@
+README.md
+  s_0b6738810eb5cd::t_93aacf7cb9a767 54-56
+crates/cli/src/main.rs
+  s_0b6738810eb5cd::t_1253c9ead2da43 87-89,773-775,859-897,1295,1316-1321,1327,1331-1333,1751,1765-1910,2444-2451,2735,2737-2738
+crates/host/src/agents.rs
+  s_0b6738810eb5cd::t_02a546f32d3518 274-276,296-303,307-309,311,313,317-319,329-336,348,359,834-862
+crates/host/src/api.rs
+  s_0b6738810eb5cd::t_25fa90acb807c1 344-359,435-444,736-741,1035,1084,1112-1118
+crates/host/src/browser/mod.rs
+  s_0b6738810eb5cd::t_df94856cbdbc10 51-52,317,407-425,431,443-454,472-514,538,564-567,580,582-585,605-608,629-647,676-678,704,798-871,1123-1126,1136-1138,1161-1163,1380-1391
+crates/host/src/ctx.rs
+  s_0b6738810eb5cd::t_cf73c8605acba1 55-84
+crates/host/src/host.rs
+  s_0b6738810eb5cd::t_3879d09ab6d1c5 74
+crates/host/src/lib.rs
+  s_0b6738810eb5cd::t_939dcd141ecb67 37,44
+crates/host/src/mcp/browser_tools.rs
+  s_0b6738810eb5cd::t_f1544dbd65128d 14-16,36
+crates/host/src/proxy.rs
+  s_0b6738810eb5cd::t_c09f66862ad2d4 29-30,38-44,378-383
+crates/host/src/proxy/files.rs
+  s_0b6738810eb5cd::t_e7560cc54ea724 1-244
+crates/host/src/push.rs
+  s_0b6738810eb5cd::t_71e80b8f0e01b5 1003,1197
+crates/host/src/session.rs
+  s_0b6738810eb5cd::t_adb80388501487 13,51-57,161-166,258,401-404,407-409,423,427,430-444,446,448,464,469-473,551-574,602,652,661,948-949,951-956,1098-1099,1159-1206,1208-1210,1239,1247,1353-1418,1422,1430,1756-1757,1759-1761,1803,1807-1834,1836,1942,1949-1951,2383-2385,2387-2389,2396-2398,2425-2426,2431-2433,2435-2437
+crates/host/src/skills.rs
+  s_0b6738810eb5cd::t_7d16293650ae41 1-882
+crates/host/src/store.rs
+  s_0b6738810eb5cd::t_aa53f5d62cd2f8 156-161,315,320,333-343,373-379,382-394,409-412,415,598,608-609,619,629-630,664,669-670,995-1002,1031-1032,1038-1039,1050-1058,1062,1066-1118,1352-1401,1916,1933,2025-2026,2073-2075,2078-2114
+crates/host/src/voice.rs
+  s_0b6738810eb5cd::t_c5fb2eddb4f926 1,3-24,27,51-57,70-92,100-104,108-111,129,131,134-137,152,154-155,160-164,167-174,176-180,191-192,204,206-207,210,217,222-231,239-240,248-249,251,254,267,270-271,274,281,285-286,288,306,310-313,345,350,352,361-369,387,409-532,562-612,616,619,703,728-776,814-816,842-852,893-927,1014-1085
+crates/host/src/voice_level.rs
+  s_0b6738810eb5cd::t_e3fe01a8efa676 1-110
+crates/host/tests/attachments_core.rs
+  s_0b6738810eb5cd::t_39977c5ebe30fe 31
+crates/host/tests/automations_core.rs
+  s_0b6738810eb5cd::t_fb60e2978b5e79 34
+crates/host/tests/browser_core.rs
+  s_0b6738810eb5cd::t_136e26933ef896 46,433-465
+crates/host/tests/browser_window.rs
+  s_0b6738810eb5cd::t_260aa05c7094d0 1-96
+crates/host/tests/login_core.rs
+  s_0b6738810eb5cd::t_d37bce839f886a 123
+crates/host/tests/notes_core.rs
+  s_0b6738810eb5cd::t_89728801b8f02c 27
+crates/host/tests/queue_core.rs
+  s_0b6738810eb5cd::t_0f86c5ad54a4f8 1-336
+crates/host/tests/session_start_core.rs
+  s_0b6738810eb5cd::t_ba3fdc8ef1a825 61,149
+crates/host/tests/skills_core.rs
+  s_0b6738810eb5cd::t_02ac4cedb8627e 1-478
+crates/proto/src/browser.rs
+  s_0b6738810eb5cd::t_da25232a67d531 60-64,114-135,302-351,354-355,365-380,416-424,435-438
+crates/proto/src/lib.rs
+  s_0b6738810eb5cd::t_164834ccf92651 14,26,51-55,57
+crates/proto/src/login.rs
+  s_0b6738810eb5cd::t_7290607af13395 1
+crates/proto/src/methods.rs
+  s_0b6738810eb5cd::t_77f4d51acf62e4 22,24-29,71-82,94,230-232,320-321,350-351,360,385-387,411
+crates/proto/src/skill.rs
+  s_0b6738810eb5cd::t_72ec45c0743244 1-162
+crates/proto/src/types.rs
+  s_0b6738810eb5cd::t_506d663a50c285 310-312,461-465,600-604,647-652,674,960-965,977,1050-1059,1413
+desktop/README.md
+  s_0b6738810eb5cd::t_22b45a9b906199 50-52
+desktop/src/bridge.rs
+  s_0b6738810eb5cd::t_97f82541f37d55 28-33,75-77,130
+desktop/src/browser.rs
+  s_0b6738810eb5cd::t_ebbef753a404a1 132-137,153-162,249-250,294-297,302-305,357-401,427-430,505-510,546,582-607,868-871,919-932,969,1006
+desktop/src/demo.rs
+  s_0b6738810eb5cd::t_572ffaa1d508a4 23-74,88,100,112,124,148,301,442,724,817-854,1011,1161,1310-1337,1581-1585
+desktop/src/icons.rs
+  s_0b6738810eb5cd::t_4551fdc6e1d7f2 54-55
+desktop/src/model.rs
+  s_0b6738810eb5cd::t_91f88cd7cb7e16 28,34,41,131-201,646,657-662,906-909,1230-1235,1237,1811-1817,1828-1864,2045-2073,2559-2584,2816-2831
+desktop/src/session.rs
+  s_0b6738810eb5cd::t_eb772e3d045933 131-133,135-146,176-193,197-198,1046-1106,1111,1146-1147
+desktop/src/settings.rs
+  s_0b6738810eb5cd::t_d733834bab813f 2,28,103-104,125-126,132,535-536,538-539,997-1000,1210-1281,1350-1544
+desktop/src/tests.rs
+  s_0b6738810eb5cd::t_b7cdc4af02d7eb 4640-5090
+docs/security.md
+  s_0b6738810eb5cd::t_c873912197d609 32-77
+docs/status.md
+  s_0b6738810eb5cd::t_1f27a38c4a65e3 39,49,51,186,334-356
+docs/usage.md
+  s_0b6738810eb5cd::t_f9c01ee1ba43c1 32-64
+ios/AgentHost/App/AppModel+AgentLogin.swift
+  s_0b6738810eb5cd::t_33d111970479a4 3
+ios/AgentHost/App/AppModel.swift
+  s_0b6738810eb5cd::t_f05730aa2a06ec 1028-1038
+ios/AgentHost/Core/AgentLoginModels.swift
+  s_0b6738810eb5cd::t_466104c7563f6f 3,18
+ios/AgentHost/Core/ProtocolModels.swift
+  s_0b6738810eb5cd::t_a9c8a2fe1da168 15-20,92-95,193-196,199,231
+ios/AgentHost/Core/Transcript.swift
+  s_0b6738810eb5cd::t_774123bb2145db 69-72,90,202-256,263-275,343-353,432-435
+ios/AgentHost/Views/AgentSignInView.swift
+  s_0b6738810eb5cd::t_7847dbbbe14c0d 3
+ios/AgentHost/Views/SessionView.swift
+  s_0b6738810eb5cd::t_8fca9300ba0443 60-62,72-73,75-78,590,623-627,632,639-685,879-902,1643-1689
+ios/README.md
+  s_0b6738810eb5cd::t_3dd544e15c0fd6 127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "46a9a62ff75d39e965d247b8222c48945ffebd21",
+  "prompts": {},
+  "sessions": {
+    "s_0b6738810eb5cd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_0b6738810eb5cd",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
