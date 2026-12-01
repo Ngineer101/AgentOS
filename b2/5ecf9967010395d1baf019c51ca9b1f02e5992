@@ -1,0 +1,37 @@
+desktop/README.md
+  s_e97f71812eaa6f::t_4ebc05f7b587da 34-36,115,161
+desktop/src/bridge.rs
+  s_e97f71812eaa6f::t_a1d1d0c0f50032 38-39
+desktop/src/commands.rs
+  s_e97f71812eaa6f::t_ab4f6b31d64f89 46-49,59,87-88,120-122,156-157,222,227,231-232,234-236,391-395,480,490-492
+desktop/src/icons.rs
+  s_e97f71812eaa6f::t_f029888dc8137b 22
+desktop/src/model.rs
+  s_e97f71812eaa6f::t_792495979d119a 636-642,905-907,1156-1157,1159,1170-1175,1888,2110-2134,2578,2940-2960,3633-3640
+desktop/src/session.rs
+  s_e97f71812eaa6f::t_25702099089107 211-217,277-278,872-905
+desktop/src/sheet.rs
+  s_e97f71812eaa6f::t_3ea423d767a6a4 398
+desktop/src/tests.rs
+  s_e97f71812eaa6f::t_0a95fc613cd8bf 560-561,563-564,566-567,581,2475-2476,5179-5329
+desktop/src/toast.rs
+  s_e97f71812eaa6f::t_2eed5dabe70032 100-113,115-118,120,122,132,142-144,147,163-165,168,180-182,184,196,198,201-218
+desktop/src/view.rs
+  s_e97f71812eaa6f::t_11fc1903cac0f4 41-43,796,1051,1089,1292,1328
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b25ecf9967010395d1baf019c51ca9b1f02e5992",
+  "prompts": {},
+  "sessions": {
+    "s_e97f71812eaa6f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_e97f71812eaa6f",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
