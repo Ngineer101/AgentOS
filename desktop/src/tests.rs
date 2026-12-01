@@ -5140,6 +5140,10 @@ fn a_sign_in_follows_the_host_to_its_end() {
 #[test]
 fn settings_offer_to_sign_a_login_in_and_show_the_one_that_waits() {
     use crate::look::Look;
+    // `crate::app()` connects to whatever host AGENTHOST_SOCKET names unless told not
+    // to; another test's host would replace the scene's logins with its own.
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
     for look in [Look::Mac, Look::Gnome] {
         let mut ui = crate::app().headless_runtime((1280.0, 1800.0), rune::Env::default());
         let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "settings-agents").unwrap().1;
