@@ -51,6 +51,9 @@ keep the project's earlier name, agenthost.
   `git push`, opening pull requests, installing tools and other commands that
   need your logins go through the host, which shows you exactly what will run
   and waits for approval (on the desktop or your phone).
+- **Skills are yours to approve.** A skill you installed (`npx skills add`)
+  reaches a session only after you have read and approved it, as the copy
+  taken then; a project's own skills come with the project.
 - **The host listens on no network port.** Local clients use a Unix socket.
   For remote access the host dials out to the relay; phones pair by QR code
   and talk to the host over end-to-end Noise tunnels the relay can't read.

@@ -307,6 +307,9 @@ pub struct Workspace {
     /// Connector ids enabled for sessions in this workspace.
     #[serde(default)]
     pub connectors: Vec<String>,
+    /// Which skills sessions here get.
+    #[serde(default)]
+    pub skills: crate::WorkspaceSkills,
     pub created_at: i64,
     /// The login new sessions here start with: set by the first session
     /// started in the workspace, changed with `workspace.set_default_agent`.
@@ -455,6 +458,11 @@ pub struct Session {
     /// pinned sessions first, in the order they were pinned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<i64>,
+    /// Messages are waiting and will not be sent by themselves: the turn
+    /// before them did not finish, or the host restarted. `session.queue_resume`
+    /// sends them; a new message is answered first and leaves them waiting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue_paused: bool,
 }
 
 /// A pull request a session opened.
@@ -589,6 +597,11 @@ pub struct SessionSideAskResult {
 pub enum EventType {
     #[serde(rename = "session.state")]
     SessionState,
+    /// `{text, prompt_id, device, attachments?, tracked?}`. With `tracked`
+    /// (protocol 15) the log says what became of the message: it waits for
+    /// the agent until a `session.state` event to `running` names it in
+    /// `prompt_seq` (its turn began) or a `prompt.dropped` event does (it
+    /// will not be sent).
     #[serde(rename = "prompt")]
     Prompt,
     #[serde(rename = "agent.message")]
@@ -631,6 +644,12 @@ pub enum EventType {
     /// Clients older than protocol 13 skip it.
     #[serde(rename = "agent.file")]
     AgentFile,
+    /// `{prompt_seq, prompt_id, reason}`: a message that was waiting for the
+    /// agent will not be sent. `reason` is `stopped` (the turn was stopped),
+    /// `removed` (its sender took it back) or `ended` (the session ended or
+    /// failed). Protocol 15; older clients skip it.
+    #[serde(rename = "prompt.dropped")]
+    PromptDropped,
 }
 
 
@@ -652,6 +671,7 @@ impl EventType {
             EventType::SideEnd => "side.end",
             EventType::SubagentMessage => "subagent.message",
             EventType::AgentFile => "agent.file",
+            EventType::PromptDropped => "prompt.dropped",
         }
     }
 
@@ -937,6 +957,12 @@ pub struct WorkspaceUpdateParams {
     /// Replace the enabled connector list.
     #[serde(default)]
     pub connectors: Option<Vec<String>>,
+    /// Replace the list of approved skills turned on here.
+    #[serde(default)]
+    pub skills: Option<Vec<String>>,
+    /// Whether sessions get the skills in the project's own folder.
+    #[serde(default)]
+    pub project_skills: Option<bool>,
     /// Convenience: add one host to the custom profile.
     #[serde(default)]
     pub add_custom_host: Option<String>,
@@ -948,6 +974,7 @@ pub struct IdParams {
         alias = "workspace_id",
         alias = "session_id",
         alias = "connector_id",
+        alias = "skill_id",
         alias = "device_id",
         alias = "profile_id"
     )]
@@ -1019,6 +1046,16 @@ pub struct SessionPromptResult {
 pub struct SessionRef {
     pub session_id: String,
 }
+
+/// A message still waiting for the agent, by its `prompt` event's seq.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionPromptRemoveParams {
+    pub session_id: String,
+    pub prompt_seq: i64,
+}
+
+/// Most messages that can wait for the agent in one session.
+pub const MAX_QUEUED_PROMPTS: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EventsSubscribeParams {
@@ -1373,7 +1410,7 @@ pub const VOICE_STREAM_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 /// The local speech model, as clients show it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct VoiceStatus {
-    /// e.g. "NVIDIA Nemotron 3.5 ASR".
+    /// e.g. "Parakeet Ultra and NVIDIA Nemotron".
     pub model: String,
     /// Download size, for the "download?" prompt.
     pub download_bytes: u64,

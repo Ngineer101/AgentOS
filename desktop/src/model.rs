@@ -25,18 +25,20 @@ pub enum Tab {
     Agents,
     Workspaces,
     Connectors,
+    Skills,
     Devices,
     Archived,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::General, Tab::Agents, Tab::Workspaces, Tab::Connectors, Tab::Devices, Tab::Archived];
+    pub const ALL: [Tab; 7] = [Tab::General, Tab::Agents, Tab::Workspaces, Tab::Connectors, Tab::Skills, Tab::Devices, Tab::Archived];
     pub fn title(self) -> &'static str {
         match self {
             Tab::General => "General",
             Tab::Agents => "Agents",
             Tab::Workspaces => "Workspaces",
             Tab::Connectors => "Connectors",
+            Tab::Skills => "Skills",
             Tab::Devices => "Devices",
             Tab::Archived => "Archived",
         }
@@ -124,6 +126,77 @@ pub struct Transcript {
 pub struct PendingPrompt {
     pub prompt_id: String,
     pub payload: Value,
+}
+
+/// What the log says became of a session's messages. A host from protocol 15 marks each
+/// `prompt` event `tracked`: such a message waits for the agent until its turn begins (the
+/// `running` state event that names it) or it is dropped (`prompt.dropped`). Messages from
+/// older hosts aren't tracked, and show where they were recorded.
+#[derive(Default)]
+pub struct PromptFates<'a> {
+    tracked: HashMap<i64, &'a Event>,
+    started: HashSet<i64>,
+    dropped: HashSet<i64>,
+    /// The seq of the last event that began a turn.
+    last_start: i64,
+}
+
+impl<'a> PromptFates<'a> {
+    pub fn of(events: &'a [Event]) -> Self {
+        let mut f = PromptFates::default();
+        for e in events {
+            match e.kind {
+                EventType::Prompt if e.payload["tracked"] == true => {
+                    f.tracked.insert(e.seq, e);
+                }
+                EventType::SessionState if e.payload["state"] == "running" => {
+                    if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                        f.started.insert(p);
+                        f.last_start = e.seq;
+                    }
+                }
+                EventType::PromptDropped => {
+                    if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                        f.dropped.insert(p);
+                    }
+                }
+                _ => {}
+            }
+        }
+        f
+    }
+
+    /// Whether `e` is a message whose place in the transcript is where its turn began or
+    /// where it was dropped, not where it was recorded.
+    pub fn tracked(&self, e: &Event) -> bool {
+        e.kind == EventType::Prompt && self.tracked.contains_key(&e.seq)
+    }
+
+    /// The message whose turn the state event `e` began.
+    pub fn begun_by(&self, e: &Event) -> Option<&'a Event> {
+        if e.kind != EventType::SessionState || e.payload["state"] != "running" {
+            return None;
+        }
+        self.tracked.get(&e.payload["prompt_seq"].as_i64()?).copied()
+    }
+
+    /// The message the `prompt.dropped` event `e` says was not sent, unless its sender took
+    /// it back (then there is nothing to show), and whether sending it again is still on
+    /// offer: until the conversation has moved on.
+    pub fn not_sent_by(&self, e: &Event) -> Option<(&'a Event, bool)> {
+        if e.kind != EventType::PromptDropped || e.payload["reason"] == "removed" {
+            return None;
+        }
+        let p = self.tracked.get(&e.payload["prompt_seq"].as_i64()?).copied()?;
+        Some((p, self.last_start < e.seq))
+    }
+
+    /// The messages still waiting for the agent, oldest first.
+    pub fn waiting(&self) -> Vec<&'a Event> {
+        let mut w: Vec<&Event> = self.tracked.values().filter(|e| !self.started.contains(&e.seq) && !self.dropped.contains(&e.seq)).copied().collect();
+        w.sort_by_key(|e| e.seq);
+        w
+    }
 }
 
 /// One side conversation (`/btw`), as the session's events tell it.
@@ -570,6 +643,7 @@ pub struct App {
     pub sel_agent: Option<String>,
     pub sel_ws: Option<String>,
     pub sel_conn: Option<String>,
+    pub sel_skill: Option<String>,
     pub sel_root: Option<String>,
     pub adding_profile: bool,
     pub adding_connector: bool,
@@ -580,6 +654,12 @@ pub struct App {
     pub workspaces: Vec<Workspace>,
     pub sessions: Vec<Session>,
     pub connectors: Vec<Connector>,
+    /// The skills installed on the host's computer; empty for a host without `skill.list`.
+    pub skills: Vec<Skill>,
+    /// The selected skill as it is installed now: what approving it would hand to agents.
+    pub skill_contents: Option<SkillContents>,
+    /// Each workspace's own skills, by workspace id (asked for when Workspaces opens).
+    pub project_skills: HashMap<String, Vec<ProjectSkill>>,
     /// The host's own tools (opening pull requests, pushing, installing) and their policies;
     /// empty for a host without `builtin.list`.
     pub builtins: Vec<BuiltinTool>,
@@ -823,6 +903,10 @@ pub fn init() -> App {
         sel_agent: None,
         sel_ws: None,
         sel_conn: None,
+        sel_skill: None,
+        skills: vec![],
+        skill_contents: None,
+        project_skills: HashMap::new(),
         sel_root: None,
         adding_profile: false,
         adding_connector: false,
@@ -1143,8 +1227,14 @@ impl App {
         self.settings = Some(tab);
         match tab {
             Tab::General | Tab::Agents => self.refresh(Refresh::HostInfo),
-            Tab::Workspaces => self.refresh(Refresh::Workspaces),
+            Tab::Workspaces => {
+                self.refresh(Refresh::Skills);
+                for w in self.workspaces.iter().filter(|w| w.kind != WorkspaceKind::Scratch) {
+                    self.load_project_skills(&w.workspace_id);
+                }
+            }
             Tab::Connectors => self.refresh(Refresh::Connectors),
+            Tab::Skills => self.refresh(Refresh::Skills),
             Tab::Devices => self.refresh(Refresh::Devices),
             Tab::Archived => self.refresh(Refresh::Archived),
         }
@@ -1718,6 +1808,13 @@ impl App {
                 self.call(Tag::Connectors, m::CONNECTOR_LIST, json!({}));
                 self.call(Tag::Builtins, m::BUILTIN_LIST, json!({}));
             }
+            // With the workspaces: which have each skill on is theirs to say.
+            Refresh::Skills => {
+                self.call(Tag::Workspaces, m::WORKSPACE_LIST, json!({}));
+                if self.host_has_skills() {
+                    self.call(Tag::Skills, m::SKILL_LIST, json!({}));
+                }
+            }
             Refresh::Devices => self.call(Tag::Devices, m::DEVICE_LIST, json!({})),
             Refresh::Approvals => self.call(Tag::Approvals, m::APPROVAL_LIST, json!({})),
             Refresh::HostInfo => self.call(Tag::HostInfo, m::HOST_INFO, json!({})),
@@ -1725,6 +1822,43 @@ impl App {
             Refresh::Archived => self.call(Tag::Archived, m::SESSION_LIST, json!({"archived": true})),
             Refresh::Automations => self.call(Tag::Automations, m::AUTOMATION_LIST, json!({})),
             Refresh::Notes => self.call(Tag::Notes, m::NOTE_LIST, json!({})),
+        }
+    }
+
+    /// Whether the host keeps a list of skills (protocol 16).
+    pub fn host_has_skills(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 16)
+    }
+
+    /// The skill Settings shows: the one picked, else the first.
+    pub fn shown_skill(&self) -> Option<&Skill> {
+        self.sel_skill.as_ref().and_then(|id| self.skills.iter().find(|k| &k.skill_id == id)).or(self.skills.first())
+    }
+
+    /// Ask what the shown skill holds now. Not for one that is no longer installed.
+    fn load_skill_contents(&self) {
+        if let Some(k) = self.shown_skill().filter(|k| k.state != SkillState::Missing && k.problem.is_none() && self.admin) {
+            self.call(Tag::SkillContents(k.skill_id.clone()), m::SKILL_READ, json!({"skill_id": k.skill_id}));
+        }
+    }
+
+    pub fn select_skill(&mut self, id: &str) {
+        if self.shown_skill().map(|k| k.skill_id.as_str()) != Some(id) {
+            self.skill_contents = None;
+        }
+        self.sel_skill = Some(id.to_string());
+        self.load_skill_contents();
+    }
+
+    /// Approve the shown skill as it was shown: the host refuses if it changed since.
+    pub fn approve_skill(&mut self) {
+        let Some(c) = self.skill_contents.as_ref().filter(|c| self.shown_skill().is_some_and(|k| k.skill_id == c.skill_id)) else { return };
+        self.act("Approve skill", m::SKILL_APPROVE, json!({"skill_id": c.skill_id, "hash": c.hash}), Refresh::Skills);
+    }
+
+    pub fn load_project_skills(&self, workspace_id: &str) {
+        if self.host_has_skills() {
+            self.call(Tag::ProjectSkills(workspace_id.to_string()), m::SKILL_LIST, json!({"workspace_id": workspace_id}));
         }
     }
 
@@ -1906,6 +2040,35 @@ impl App {
         self.call(Tag::Prompt { session: id.clone(), prompt_id }, m::SESSION_PROMPT, params);
         self.prompt.clear();
         self.files.remove(&id);
+    }
+
+    /// Take back a message that is waiting for the agent. `edit`: to change it, so its
+    /// words go back in the composer once the host has taken it out of the queue.
+    pub fn remove_waiting(&mut self, session: &str, prompt_seq: i64, edit: bool) {
+        let text = edit
+            .then(|| self.transcripts.get(session).and_then(|t| t.events.iter().find(|e| e.seq == prompt_seq && e.kind == EventType::Prompt)).and_then(|e| e.payload["text"].as_str()).map(String::from))
+            .flatten();
+        self.call(Tag::PromptRemoved { session: session.to_string(), edit: text }, m::SESSION_PROMPT_REMOVE, json!({"session_id": session, "prompt_seq": prompt_seq}));
+    }
+
+    /// Send a message that was not sent (the turn before it was stopped) again, as a new
+    /// one, with the files it had.
+    pub fn send_again(&mut self, session: &str, prompt_seq: i64) {
+        let Some(old) = self.transcripts.get(session).and_then(|t| t.events.iter().find(|e| e.seq == prompt_seq && e.kind == EventType::Prompt)).map(|e| e.payload.clone()) else { return };
+        let text = old["text"].as_str().unwrap_or("").to_string();
+        let ids: Vec<String> = old["attachments"].as_array().map(|a| a.iter().filter_map(|x| x["attachment_id"].as_str().map(String::from)).collect()).unwrap_or_default();
+        if text.is_empty() && ids.is_empty() {
+            return;
+        }
+        let prompt_id = uuid::Uuid::new_v4().to_string();
+        let mut params = json!({"session_id": session, "prompt_id": prompt_id, "text": text});
+        let mut payload = json!({"text": text, "prompt_id": prompt_id});
+        if !ids.is_empty() {
+            params["attachments"] = json!(ids);
+            payload["attachments"] = old["attachments"].clone();
+        }
+        self.transcripts.entry(session.to_string()).or_default().pending.push(PendingPrompt { prompt_id: prompt_id.clone(), payload });
+        self.call(Tag::Prompt { session: session.to_string(), prompt_id }, m::SESSION_PROMPT, params);
     }
 
     /// The transcript's text selection changed: the Reply button shows over it once released.
@@ -2393,6 +2556,32 @@ impl App {
                     self.connectors = parse(v).unwrap_or_default();
                     self.settle_sign_ins();
                 }
+                (Tag::Skills, Ok(v)) => {
+                    self.skills = parse::<SkillList>(v).map(|l| l.skills).unwrap_or_default();
+                    // What it holds may have changed with it: ask again.
+                    if !self.skill_contents.as_ref().is_some_and(|c| self.shown_skill().is_some_and(|k| k.skill_id == c.skill_id)) {
+                        self.skill_contents = None;
+                    }
+                    if self.settings == Some(Tab::Skills) {
+                        self.load_skill_contents();
+                    }
+                }
+                (Tag::SkillContents(id), Ok(v)) => {
+                    if self.shown_skill().is_some_and(|k| k.skill_id == id) {
+                        self.skill_contents = parse(v);
+                    }
+                }
+                (Tag::SkillContents(_), Err(e)) => {
+                    self.skill_contents = None;
+                    self.error = Some(format!("Could not read the skill: {}", e.message));
+                }
+                (Tag::ProjectSkills(ws), Ok(v)) => {
+                    self.project_skills.insert(ws, parse::<SkillList>(v).map(|l| l.project).unwrap_or_default());
+                }
+                // A workspace that went away meanwhile: nothing to show for it.
+                (Tag::ProjectSkills(ws), Err(_)) => {
+                    self.project_skills.remove(&ws);
+                }
                 (Tag::ConnectorAdded, Ok(v)) => {
                     if let Some(c) = parse::<Connector>(v) {
                         let (id, name, url) = (c.connector_id.clone(), c.name.clone(), c.url.clone());
@@ -2624,6 +2813,22 @@ impl App {
                     }
                     self.error = Some(format!("Send prompt failed: {}", e.message));
                 }
+                // Out of the queue: to edit it, its words go where they can be changed (after
+                // what is being written, if anything is).
+                (Tag::PromptRemoved { session, edit }, Ok(_)) => {
+                    if let Some(text) = edit.filter(|_| self.screen == Screen::Session(session.clone())) {
+                        if self.prompt.text.trim().is_empty() {
+                            self.prompt.replace_text(&text);
+                        } else {
+                            let keep = self.prompt.text.trim_end().len();
+                            self.prompt.set_selection(keep, self.prompt.text.len());
+                            self.prompt.insert(&format!("\n\n{text}"));
+                        }
+                        self.prompt.focused = true;
+                    }
+                }
+                // The agent got it first.
+                (Tag::PromptRemoved { .. }, Err(e)) => self.notice = Some(format!("Too late to change it: {}.", e.message)),
                 (Tag::Automations, Ok(v)) => {
                     self.automations = parse(v).unwrap_or_default();
                     // On screen without its runs (the first list, a reconnect): fetch them.

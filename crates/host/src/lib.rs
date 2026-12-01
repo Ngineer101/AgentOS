@@ -34,12 +34,14 @@ pub mod sandbox;
 pub mod screen;
 pub mod secrets;
 pub mod session;
+pub mod skills;
 pub mod store;
 pub mod terminal;
 pub mod title;
 pub mod uploads;
 pub mod util;
 pub mod voice;
+mod voice_level;
 pub mod worktree;
 pub mod integrations;
 

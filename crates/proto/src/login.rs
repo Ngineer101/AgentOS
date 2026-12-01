@@ -1,4 +1,4 @@
-//! Signing an agent in from any device (protocol 15).
+//! Signing an agent in from any device (protocol 17).
 //!
 //! An agent's own login command wants a browser. The host runs that command
 //! and hands its sign-in page to the client: you sign in there, in your own

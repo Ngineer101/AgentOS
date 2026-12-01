@@ -29,6 +29,39 @@ folder (`~/.gemini/antigravity-cli`). Sessions see that folder and its
 conversations, not your plugins, MCP servers, hooks or skills in
 `~/.gemini/config`.
 
+## Skills
+
+Skills are folders of instructions agents load when a task calls for them.
+Install them as you would anywhere, in your own terminal:
+
+```sh
+npx skills add vercel-labs/agent-skills      # into ~/.agents/skills
+```
+
+No session gets a skill you installed until you approve it, in Settings →
+Skills or here:
+
+```sh
+agenthost skill list                          # what is installed, and each one's state
+agenthost skill show agents:seo-audit         # its warnings, files and SKILL.md
+agenthost skill approve agents:seo-audit      # shows it, then asks
+agenthost skill on agents:seo-audit myproject # in one workspace
+agenthost skill on agents:seo-audit --everywhere
+agenthost skill revoke agents:seo-audit
+```
+
+Sessions get the copy the host took when you approved. After
+`npx skills update` the skill shows as changed: Claude Code sessions keep the
+approved copy, Codex sessions get none, until you approve the change.
+Changes apply to sessions started (or restarted) afterwards.
+
+A project's own skills (`.claude/skills`, `.agents/skills` in its folder)
+need no approval; turn them off for a workspace with
+`agenthost workspace set myproject --project-skills off`. In Claude Code your
+skills are named `skills:<name>` and the project's `project:<name>`. Codex
+loads `.agents/skills` only. OpenCode, Cursor and Antigravity get no skills
+yet. See [security.md](security.md#skills) for why it works this way.
+
 ## Quick tasks
 
 No project needed? Use the built-in **Quick tasks** workspace: each session

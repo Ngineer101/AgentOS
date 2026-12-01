@@ -43,6 +43,7 @@ fn open(root: &std::path::Path) -> (Arc<Host>, String) {
         kind: WorkspaceKind::Folder,
         network: NetworkProfile { presets: vec![NetworkPreset::Web], custom_hosts: vec![] },
         connectors: vec![],
+        skills: Default::default(),
         created_at: 0,
         default_agent: None,
         default_profile_id: None,
@@ -428,4 +429,37 @@ fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
         i += 2 + len;
     }
     None
+}
+
+/// A local page in the workspace's folder opens by its path, with its own stylesheet and
+/// script; a file outside the workspace does not, by path or pulled in by the page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_local_page_in_the_workspace_opens_and_nothing_outside_it() {
+    if !wanted() {
+        return;
+    }
+    let dir = tempdir();
+    let (host, ws) = open(dir.path());
+    let site = dir.path().join("work/my site");
+    std::fs::create_dir_all(&site).unwrap();
+    let secret = dir.path().join("secret.js");
+    std::fs::write(&secret, "window.leaked = 'the key';").unwrap();
+    std::fs::write(site.join("style.css"), "h1 { color: rgb(1, 2, 3); }").unwrap();
+    std::fs::write(site.join("app.js"), "document.title = 'Scripted';").unwrap();
+    std::fs::write(
+        site.join("index.html"),
+        format!("<!doctype html><link rel=stylesheet href=style.css><h1>Local page</h1><script src=app.js></script><script src=\"{}\"></script>", agenthost_proto::browser_file_url(secret.to_str().unwrap())),
+    )
+    .unwrap();
+    let b = &host.browsers;
+    let out = b.agent_navigate("ses_f", &ws, Some(site.join("index.html").to_str().unwrap()), None).await.expect("the local page");
+    assert!(out.text.contains("Local page"), "{}", out.text);
+    let seen = b.agent_evaluate("ses_f", &ws, "JSON.stringify([document.title, getComputedStyle(document.querySelector('h1')).color, String(window.leaked), location.href, isSecureContext])").await.unwrap().text;
+    eprintln!("the page says: {seen}");
+    assert!(seen.contains("Scripted") && seen.contains("rgb(1, 2, 3)"), "its own script and stylesheet loaded: {seen}");
+    assert!(seen.contains("undefined") && !seen.contains("the key"), "a file outside the workspace did not: {seen}");
+    // Outside the workspace, by its path: the proxy's refusal, not the file.
+    let out = b.agent_navigate("ses_f", &ws, Some(secret.to_str().unwrap()), None).await.map(|o| o.text).unwrap_or_else(|e| format!("{e:#}"));
+    assert!(!out.contains("the key"), "{out}");
+    host.browsers.close_all().await;
 }

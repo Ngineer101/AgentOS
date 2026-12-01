@@ -128,8 +128,22 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
         run.clear();
         rows.into_iter().fold(lines, |l, r| l.child(r))
     };
+    // A message shows where its turn began, or where it was dropped; while it waits, under
+    // what the agent is doing now (see `PromptFates`).
+    let fates = crate::model::PromptFates::of(events);
     for (i, e) in events.iter().enumerate() {
-        if crate::model::is_child_event(e) {
+        if crate::model::is_child_event(e) || fates.tracked(e) {
+            continue;
+        }
+        let moved = match (fates.begun_by(e), fates.not_sent_by(e)) {
+            (Some(p), _) => Some(prompt_row(s, p, None, t).key(format!("ev-{}", p.seq))),
+            (_, Some((p, again))) => Some(prompt_row(s, p, Some(not_sent_line(id, p.seq, again, t)), t).key(format!("ev-{}", p.seq))),
+            _ => None,
+        };
+        if let Some(r) = moved {
+            lines = flush(lines, &mut agents, &agents_key);
+            lines = fold(lines, &mut run);
+            lines = lines.child(r);
             continue;
         }
         if e.kind == EventType::ToolCall && crate::model::is_subagent_call(&e.payload) {
@@ -159,13 +173,29 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
         lines = lines.child(reply(live, true, text_width("transcript-rows"), t, k).key("live"));
     }
     let pending = tr.map(|t| t.pending.as_slice()).unwrap_or(&[]);
+    let waiting = fates.waiting();
+    let working = matches!(sess.state, SessionState::Running | SessionState::WaitingApproval);
+    // Held back, nothing is on its way to the agent unless something was just sent.
+    let quiet = if sess.queue_paused && sess.state == SessionState::Idle && pending.is_empty() { None } else { crate::model::quiet_work(sess.state, events, !pending.is_empty()) };
+    // The turn's "Working…" stays with the turn: above what waits behind it.
+    if let (true, None, Some(label)) = (working, live, quiet) {
+        lines = lines.child(working_row(label, t).key("working"));
+    }
+    if sess.queue_paused && !waiting.is_empty() {
+        lines = lines.child(held_line(id, waiting.len(), t).key("queue-held"));
+    }
+    // Queued behind a turn or held back, a message can still be changed or taken back.
+    // Otherwise the agent is about to get it, and it looks sent.
+    let queued = working || sess.queue_paused;
+    for p in &waiting {
+        let under = queued.then(|| queued_line(id, p.seq, s.can_prompt(), t));
+        lines = lines.child(prompt_row(s, p, under, t).key(format!("ev-{}", p.seq)));
+    }
     for p in pending {
         lines = lines.child(row().w_full().key(format!("pending-{}", p.prompt_id)).child(el().grow(1.0)).child(prompt_column(s, &p.payload, t)));
     }
-    if live.is_none() {
-        if let Some(label) = crate::model::quiet_work(sess.state, events, !pending.is_empty()) {
-            lines = lines.child(working_row(label, t).key("working"));
-        }
+    if let (false, None, Some(label)) = (working, live, quiet) {
+        lines = lines.child(working_row(label, t).key("working"));
     }
     if events.is_empty() && pending.is_empty() {
         lines = lines.child(t.small("No messages yet.").pt(20.0));
@@ -1013,18 +1043,72 @@ pub(crate) fn pre(t: &Theme, body: String) -> El {
     text(body).font(TextStyle::new(t.fs_mono_small, 400.0).mono().lh((t.fs_mono_small * 1.55).round())).color(t.text2).wrap_anywhere().selectable(true)
 }
 
+/// A message of yours, at the right. `under`: a line below it saying it is queued or was
+/// not sent, with what can be done about that; the message is then dimmed, as not (yet)
+/// with the agent.
+fn prompt_row(s: &App, e: &Event, under: Option<El>, t: &Theme) -> El {
+    let p = &e.payload;
+    let device = agenthost_proto::device_display_name(&str_of(&p["device"])).to_string();
+    let mut bubble = prompt_column(s, p, t);
+    if under.is_some() {
+        bubble = bubble.opacity(0.55);
+    }
+    let mut c = col().items_end().gap(4.0).max_w(520.0).child(bubble);
+    if !device.is_empty() && device != "local" {
+        c = c.child(text(format!("From {device} · {}", crate::view::short_age(e.ts, s.look))).font(TextStyle::new(t.fs_small, 400.0)).color(t.text3));
+    }
+    if let Some(u) = under {
+        c = c.child(u);
+    }
+    row().w_full().child(el().grow(1.0)).child(c)
+}
+
+fn fate_label(label: &str, t: &Theme) -> El {
+    text(label.to_string()).font(TextStyle::new(t.fs_small, 400.0)).color(t.text3)
+}
+
+/// Under a message waiting for the agent: "Queued", and Edit and Remove while the session
+/// takes messages.
+fn queued_line(session: &str, seq: i64, can_change: bool, t: &Theme) -> El {
+    let mut r = row().gap(8.0).center_y().child(fate_label("Queued", t));
+    if can_change {
+        let (a, b) = (session.to_string(), session.to_string());
+        r = r
+            .child(t.small_button("Edit", move |s: &mut App| s.remove_waiting(&a, seq, true)).key(format!("queued-edit-{seq}")))
+            .child(t.small_button("Remove", move |s: &mut App| s.remove_waiting(&b, seq, false)).key(format!("queued-remove-{seq}")));
+    }
+    r
+}
+
+/// Under a message that was dropped: "Not sent", and Send Again until the conversation
+/// has moved on.
+fn not_sent_line(session: &str, seq: i64, again: bool, t: &Theme) -> El {
+    let mut r = row().gap(8.0).center_y().child(fate_label("Not sent", t));
+    if again {
+        let a = session.to_string();
+        r = r.child(t.small_button("Send Again", move |s: &mut App| s.send_again(&a, seq)).key(format!("send-again-{seq}")));
+    }
+    r
+}
+
+/// Over the messages held back after a turn that did not finish: why, and Send Now.
+fn held_line(session: &str, n: usize, t: &Theme) -> El {
+    let what = if n == 1 { "This message is waiting: the turn before it didn't finish.".to_string() } else { format!("These {n} messages are waiting: the turn before them didn't finish.") };
+    let a = session.to_string();
+    row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(el().grow(1.0))
+        .child(fate_label(&what, t))
+        .child(t.small_button("Send Now", move |s: &mut App| s.act("Send the waiting messages", m::SESSION_QUEUE_RESUME, json!({"session_id": a}), Refresh::None)).key("queue-resume"))
+}
+
 fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: &HashMap<&str, &Event>, t: &Theme, k: &Kit) -> Option<El> {
     let mac = t.mac();
     let p = &e.payload;
     Some(match e.kind {
-        EventType::Prompt => {
-            let device = agenthost_proto::device_display_name(&str_of(&p["device"])).to_string();
-            let mut c = col().items_end().gap(4.0).max_w(520.0).child(prompt_column(s, p, t));
-            if !device.is_empty() && device != "local" {
-                c = c.child(text(format!("From {device} · {}", crate::view::short_age(e.ts, s.look))).font(TextStyle::new(t.fs_small, 400.0)).color(t.text3));
-            }
-            row().w_full().child(el().grow(1.0)).child(c)
-        }
+        EventType::Prompt => prompt_row(s, e, None, t),
         EventType::AgentMessage => reply(p["text"].as_str().unwrap_or(""), false, text_width("transcript-rows"), t, k),
         EventType::AgentThought => {
             let key = format!("th-{}", e.seq);
@@ -1059,7 +1143,8 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
         // Side questions live in their own pane.
         EventType::SideQuestion | EventType::SideMessage | EventType::SideEnd => return None,
         // A subagent's words are in its panel, never in the main reply.
-        EventType::SubagentMessage => return None,
+        // Drawn by `screen`, with the message it is about.
+        EventType::SubagentMessage | EventType::PromptDropped => return None,
         // Its own item, wrapped so it keeps its key under the row's.
         EventType::AgentFile => col().w_full().child(crate::agentfile::item(s, &sess.session_id, &crate::agentfile::parse(e)?, t, k)),
         EventType::NetDenied => {

@@ -341,6 +341,22 @@ impl Conn {
                 Ok(json!({"cancelled": true}))
             }
 
+            m::SKILL_LIST => {
+                let lp: SkillListParams = params(p)?;
+                to_value(crate::skills::list_for(&h.ctx, lp.workspace_id.as_deref())?)
+            }
+            m::SKILL_READ => {
+                let rp: SkillReadParams = params(p)?;
+                to_value(crate::skills::read(&h.ctx, &rp.skill_id)?)
+            }
+            m::SKILL_APPROVE => to_value(crate::skills::approve(&h.ctx, params(p)?)?),
+            m::SKILL_UPDATE => to_value(crate::skills::update(&h.ctx, params(p)?)?),
+            m::SKILL_REVOKE => {
+                let id: IdParams = params(p)?;
+                crate::skills::revoke(&h.ctx, &id.id)?;
+                Ok(json!({"revoked": true}))
+            }
+
             m::WORKSPACE_LIST => to_value(h.ctx.store.workspace_list().map_err(internal)?),
             m::WORKSPACE_ADD => to_value(workspace_add(&h, params(p)?)?),
             m::WORKSPACE_UPDATE => to_value(workspace_update(&h, params(p)?)?),
@@ -414,6 +430,16 @@ impl Conn {
             m::SESSION_CANCEL => {
                 let r: SessionRef = params(p)?;
                 h.sessions.cancel(&r.session_id)?;
+                Ok(json!({"ok": true}))
+            }
+            m::SESSION_PROMPT_REMOVE => {
+                let r: SessionPromptRemoveParams = params(p)?;
+                h.sessions.remove_prompt(r).await?;
+                Ok(json!({"ok": true}))
+            }
+            m::SESSION_QUEUE_RESUME => {
+                let r: SessionRef = params(p)?;
+                h.sessions.resume_queue(&r.session_id)?;
                 Ok(json!({"ok": true}))
             }
             m::SESSION_END => {
@@ -706,6 +732,12 @@ impl Conn {
                 let r: BrowserWorkspaceRef = params(p)?;
                 h.browsers.clear(&r.workspace_id).await?;
                 Ok(json!({"ok": true}))
+            }
+            m::BROWSER_WINDOW => {
+                let wp: BrowserWindowParams = params(p)?;
+                // Its tabs go with the browser that showed them.
+                self.browser_tabs.retain(|_, a| a.workspace_id != wp.workspace_id);
+                to_value(h.browsers.open_window(wp).await?)
             }
 
             m::DEVICE_LIST
@@ -1000,6 +1032,7 @@ pub fn workspace_add(h: &Host, p: WorkspaceAddParams) -> Result<Workspace, RpcEr
             .into_iter()
             .map(|c| c.connector_id)
             .collect(),
+        skills: Default::default(),
         created_at: now_ms(),
         default_agent: None,
         default_profile_id: None,
@@ -1048,7 +1081,7 @@ fn workspace_set_default_agent(
         .ok_or_else(|| RpcError::not_found("no such workspace"))
 }
 
-fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace, RpcError> {
+pub fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace, RpcError> {
     let mut w = h
         .ctx
         .store
@@ -1075,6 +1108,13 @@ fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace, Rpc
             }
         }
         w.connectors = c;
+    }
+    if let Some(ids) = p.skills {
+        crate::skills::check_enabled(&h.ctx, &ids)?;
+        w.skills.enabled = ids;
+    }
+    if let Some(on) = p.project_skills {
+        w.skills.project = on;
     }
     h.ctx.store.workspace_update(&w).map_err(internal)?;
     Ok(w)

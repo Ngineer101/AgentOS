@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Sign an agent in on the host from this iPhone (protocol 15).
+/// Sign an agent in on the host from this iPhone (protocol 17).
 ///
 /// The host runs the agent's own login command and hands over its sign-in
 /// page. You sign in there, in Safari, with the account the host should use;

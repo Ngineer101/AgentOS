@@ -1025,6 +1025,17 @@ final class AppModel: ObservableObject {
         try await send(RPC.sessionCancel, ["session_id": sessionId])
     }
 
+    /// Take back a message that is still waiting for the agent. Throws when
+    /// the agent already has it.
+    func removeQueuedPrompt(sessionId: String, seq: Int64) async throws {
+        try await send(RPC.sessionPromptRemove, ["session_id": sessionId, "prompt_seq": seq])
+    }
+
+    /// Send the waiting messages of a session whose queue is held back.
+    func resumeQueue(_ sessionId: String) async throws {
+        try await send(RPC.sessionQueueResume, ["session_id": sessionId])
+    }
+
     /// Change one of the agent's settings (model, effort). Shown at once;
     /// put back if the host refuses.
     func setConfig(sessionId: String, configId: String, value: String) async throws {

@@ -129,6 +129,12 @@ pub struct Browse {
     pub sent: Vec<BrowserCmd>,
     /// What you said about sites a browser was refused, by workspace.
     pub answers: HashMap<String, HashMap<String, SiteAnswer>>,
+    /// The page that was showing when a workspace's browser went to a window of its own:
+    /// opened here again once that window closes.
+    pub reopen: HashMap<String, String>,
+    /// Allow All: by workspace, the tab and the site it was showing when you said so. While
+    /// that tab stays on that site, whatever it is refused is allowed without asking.
+    pub allow_all: HashMap<String, (String, String)>,
     /// Refused sites already told of in a toast, by workspace and site.
     toasted: std::collections::HashSet<(String, String)>,
     /// The calls asking about sites made, kept while there is no bridge (tests).
@@ -142,6 +148,16 @@ pub enum SiteAnswer {
     Allowing,
     /// Don't Allow: not asked about again until you say so.
     Declined,
+}
+
+/// The site an address is on ("https://vercel.com/login" is on vercel.com); none for a
+/// blank or internal page.
+pub fn page_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?;
+    let host = if host.starts_with('[') { host.split(']').next().map(|h| &h[1..])? } else { host.split(':').next()? };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 /// A refused site as the host lists it (`name`, or `name:port` off the web's own ports) as
@@ -230,7 +246,8 @@ impl App {
         if !self.web.url.focused {
             let now = self.browser_tab().map(|t| (t.tab_id.clone(), t.url.clone()));
             if now != self.web.url_of {
-                let shown_url = now.as_ref().map(|(_, u)| if u == "about:blank" { String::new() } else { u.clone() }).unwrap_or_default();
+                // A local file shows as its path, which is what you typed to open it.
+                let shown_url = now.as_ref().map(|(_, u)| if u == "about:blank" { String::new() } else { browser_file_path(u).unwrap_or_else(|| u.clone()) }).unwrap_or_default();
                 self.web.url = TextEdit::new(&shown_url);
                 self.web.url_of = now;
             }
@@ -274,11 +291,18 @@ impl App {
         if let Some(new) = b.tabs.iter().rev().find(|t| !known.contains(&t.tab_id) && t.session_id.is_some() && t.session_id == session) {
             self.web.chosen.insert(ws.clone(), new.tab_id.clone());
         }
-        if b.error.is_none() && !b.running && b.tabs.is_empty() && b.blocked.is_empty() {
+        // Its window on the computer closed: the page that was here comes back, signed in.
+        let was_window = self.web.browsers.get(&ws).is_some_and(|o| o.window);
+        let back = if was_window && !b.window { self.web.reopen.remove(&ws) } else { None };
+        if b.error.is_none() && !b.running && !b.window && b.tabs.is_empty() && b.blocked.is_empty() {
             self.web.browsers.remove(&ws);
         } else {
             self.web.browsers.insert(ws.clone(), b);
         }
+        if let Some(url) = back.filter(|_| ws == self.browser_ws() && self.conn == Conn::Connected) {
+            self.browser_new_tab(Some(url));
+        }
+        self.browser_allow_more(&ws);
         self.toast_browser_asks(&ws);
     }
 
@@ -330,6 +354,51 @@ impl App {
         self.site_call(Tag::BrowserSiteAllowed { workspace_id: ws.clone(), host: host.to_string() }, m::WORKSPACE_UPDATE, json!({"workspace_id": ws, "add_custom_host": host}));
     }
 
+    /// Allow All: every site waiting, and from now on whatever this tab is refused while it
+    /// stays on the site it shows (a page asks for its fonts, scripts and sign-in hosts a few
+    /// at a time, each only after the last was allowed). Ends when the tab moves to another
+    /// site or closes, or you press Stop.
+    pub fn browser_allow_all(&mut self) {
+        let ws = self.browser_ws();
+        if let Some((tab, site)) = self.browser_tab().and_then(|t| Some((t.tab_id.clone(), page_host(&t.url)?))) {
+            self.web.allow_all.insert(ws.clone(), (tab, site));
+        }
+        for h in self.browser_asks(&ws) {
+            self.browser_allow(&h);
+        }
+    }
+
+    pub fn browser_allow_all_stop(&mut self) {
+        let ws = self.browser_ws();
+        self.web.allow_all.remove(&ws);
+    }
+
+    /// The site whose asks are being allowed without asking in `ws`, while that still holds.
+    pub fn browser_allowing_all(&self, ws: &str) -> Option<&str> {
+        let (tab, site) = self.web.allow_all.get(ws)?;
+        let t = self.web.browsers.get(ws)?.tabs.iter().find(|t| &t.tab_id == tab)?;
+        // A page that is loading or failed may have no address yet: that is not leaving.
+        page_host(&t.url).is_none_or(|h| &h == site).then_some(site.as_str())
+    }
+
+    /// After Allow All: allow what its tab has been refused since, or forget it once the tab
+    /// has left the site.
+    fn browser_allow_more(&mut self, ws: &str) {
+        if !self.web.allow_all.contains_key(ws) {
+            return;
+        }
+        if self.browser_allowing_all(ws).is_none() {
+            self.web.allow_all.remove(ws);
+            return;
+        }
+        if ws != self.browser_ws() {
+            return;
+        }
+        for h in self.browser_asks(ws) {
+            self.browser_allow(&h);
+        }
+    }
+
     /// Don't Allow: the site stays refused, and isn't asked about again until Ask Again.
     pub fn browser_decline(&mut self, host: &str) {
         let ws = self.browser_ws();
@@ -355,8 +424,10 @@ impl App {
                     Some(x) => *x = w,
                     None => self.refresh(crate::bridge::Refresh::Workspaces),
                 }
-                // The page that was refused it gets another go.
-                if let Some(tab) = self.web.chosen.get(ws).cloned() {
+                // The page that was refused it gets another go: once, after the last of
+                // several allowed together.
+                let waiting = self.web.answers.get(ws).is_some_and(|a| a.values().any(|v| *v == SiteAnswer::Allowing));
+                if let Some(tab) = self.web.chosen.get(ws).cloned().filter(|_| !waiting) {
                     self.site_call(Tag::Action { what: "Reload the page".into(), refresh: crate::bridge::Refresh::None }, m::BROWSER_NAVIGATE, json!({"tab_id": tab, "action": BrowserAction::Reload}));
                 }
             }
@@ -431,6 +502,12 @@ impl App {
         if typed.is_empty() {
             return;
         }
+        // A local file by its path: "~" is this computer's home folder, the host's too
+        // (the browser is only here on the host's own computer).
+        let typed = match (typed.strip_prefix("~/"), std::env::var("HOME")) {
+            (Some(rest), Ok(home)) if !home.is_empty() => format!("{}/{rest}", home.trim_end_matches('/')),
+            _ => typed,
+        };
         let url = match browser_url(&typed) {
             Ok(u) => u,
             Err(e) => {
@@ -466,7 +543,7 @@ impl App {
         match r {
             Ok(t) => {
                 let ws = self.browser_ws();
-                let b = self.web.browsers.entry(ws.clone()).or_insert_with(|| BrowserInfo { workspace_id: ws.clone(), running: true, tabs: vec![], blocked: vec![], error: None });
+                let b = self.web.browsers.entry(ws.clone()).or_insert_with(|| BrowserInfo { workspace_id: ws.clone(), running: true, tabs: vec![], blocked: vec![], window: false, error: None });
                 if !b.tabs.iter().any(|x| x.tab_id == t.tab_id) {
                     b.tabs.push(t.clone());
                 }
@@ -500,6 +577,32 @@ impl App {
         let ws = self.browser_ws();
         self.web.chosen.remove(&ws);
         self.act("Sign out of the browser", m::BROWSER_CLEAR, json!({"workspace_id": ws}), crate::bridge::Refresh::None);
+    }
+
+    /// Open the workspace's browser as a window on this computer, on the page showing: the
+    /// browser's own prompts (a passkey, a security key, a phone's QR code) can't show in a
+    /// tab's picture. The host is told where this app's windows show, which a service may
+    /// not know.
+    pub fn browser_open_window(&mut self) {
+        let ws = self.browser_ws();
+        let url = self.browser_tab().map(|t| t.url.clone()).filter(|u| page_host(u).is_some());
+        match &url {
+            Some(u) => self.web.reopen.insert(ws.clone(), u.clone()),
+            None => self.web.reopen.remove(&ws),
+        };
+        let env: serde_json::Map<String, serde_json::Value> = BROWSER_WINDOW_ENV.iter().filter_map(|k| Some((k.to_string(), json!(std::env::var(k).ok()?)))).collect();
+        let mut p = json!({"workspace_id": ws, "env": env});
+        if let Some(u) = url {
+            p["url"] = json!(u);
+        }
+        self.web.chosen.remove(&ws);
+        self.site_call(Tag::Action { what: "Open the browser's window".into(), refresh: crate::bridge::Refresh::None }, m::BROWSER_WINDOW, p);
+    }
+
+    /// Close that window from here (closing it there does the same).
+    pub fn browser_close_window(&mut self) {
+        let ws = self.browser_ws();
+        self.site_call(Tag::Action { what: "Close the browser's window".into(), refresh: crate::bridge::Refresh::None }, m::BROWSER_STOP, json!({"workspace_id": ws}));
     }
 
     fn browser_send(&mut self, cmd: BrowserCmd) {
@@ -762,6 +865,10 @@ pub fn body(s: &App, t: &Theme) -> El {
         .child(row().grow(1.0).min_w(0.0).pl(4.0).child(field));
 
     let page = match tab {
+        None if info.is_some_and(|b| b.window) => note(&format!(
+            "{ws_name}'s browser is open in a window of its own, for sign-ins the browser itself asks about: a passkey, a security key, a phone. Sign in there, then close that window. The page comes back here signed in, and agents can use the browser again."
+        ))
+        .child(t.small_button("Close the Window", |s| s.browser_close_window()).key("browser-window-close")),
         None => {
             let msg = if s.web.opening {
                 "Opening…".to_string()
@@ -809,6 +916,20 @@ pub fn body(s: &App, t: &Theme) -> El {
     if let Some(host) = asks.first() {
         body = body.child(ask_bar(t, host, &ws_name, asks.len() - 1));
     }
+    if let Some(site) = s.browser_allowing_all(&ws) {
+        body = body.child(
+            row()
+                .key("browser-allowing-all")
+                .w_full()
+                .px(12.0)
+                .py(6.0)
+                .gap(8.0)
+                .center_y()
+                .border_sides([0.0, 0.0, 0.5, 0.0], t.sep)
+                .child(text(format!("Allowing every site {} asks for, in {ws_name}.", clip(site, 40))).font(t.font_small()).color(t.text2).truncate().grow(1.0).min_w(0.0))
+                .child(t.small_button("Stop", |s| s.browser_allow_all_stop()).key("browser-allow-all-stop")),
+        );
+    }
     body = body.child(page);
     // What the workspace's network settings refused, and why the browser isn't running.
     let foot = |key: &str, child: El| row().key(key.to_string()).w_full().px(12.0).py(6.0).gap(8.0).center_y().border_sides([0.5, 0.0, 0.0, 0.0], t.sep).child(child);
@@ -845,6 +966,7 @@ pub fn body(s: &App, t: &Theme) -> El {
             .gap(6.0)
             .center_y()
             .child(text(format!("Sign-ins are kept for {ws_name}.")).font(t.font_small()).color(t.text3).truncate().grow(1.0).min_w(0.0))
+            .child(t.small_button("Open in a Window", |s| s.browser_open_window()).key("browser-window").disabled(info.is_some_and(|b| b.window)))
             .child(t.small_button("Sign Out Everywhere…", |s| s.web.confirm_clear = true).key("browser-clear"))
     };
     body.child(foot("browser-foot", clear.w_full()))
@@ -881,6 +1003,7 @@ fn ask_bar(t: &Theme, host: &str, ws_name: &str, more: usize) -> El {
                 .child(t.small(why).wrap_anywhere()),
         )
         .child(t.small_button("Don't Allow", move |s| s.browser_decline(&deny)).key("browser-deny"))
+        .child(t.small_button("Allow All", |s| s.browser_allow_all()).key("browser-allow-all"))
         .child(t.small_button("Allow", move |s| s.browser_allow(&allow)).key("browser-allow"));
     if mac {
         bar = bar.border_sides([0.0, 0.0, 0.5, 0.0], t.warn_border);

@@ -47,8 +47,9 @@ installed family (the look's own font fills in what it lacks).
   recording in its video player); the next click opens the saved copy. A
   file that could run a program (a script, an app) is only shown in its
   folder. Dictation (⇧⌘D / Ctrl+Shift+D,
-  or the microphone) writes the words into the composer as you talk; ↩ stops
-  and sends, Esc throws the dictation away.
+  or the microphone) writes the words into the composer as you talk; when you stop, the host
+  hears the whole recording again with a more accurate model and its text
+  replaces them. ↩ stops and sends that text, Esc throws the dictation away.
 - **Right panel** (`panel.rs`): one trailing pane with a tab per thing it
   shows; today the terminal, the browser, the open session's changes and
   files, and its side questions (`/btw`). A

@@ -4637,6 +4637,457 @@ fn the_host_hears_while_you_are_at_the_app() {
     assert!(!front(&mut ui));
 }
 
+/// Messages sent while the agent works. Behind a running turn they show under its work,
+/// marked Queued, and can be edited or removed; held back after a turn that failed, Send Now
+/// sends them; after Stop they read Not sent and can be sent again.
+#[test]
+fn queued_messages_can_be_changed_held_ones_sent_and_dropped_ones_sent_again() {
+    use crate::look::Look;
+    use agenthost_proto::methods as m;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let calls = |to_host: &mut tokio::sync::mpsc::UnboundedReceiver<bridge::ToHost>| {
+        let mut out = vec![];
+        while let Ok(cmd) = to_host.try_recv() {
+            if let bridge::ToHost::Call { tag, method, params } = cmd {
+                out.push((tag, method, params));
+            }
+        }
+        out
+    };
+    let start = |scene: &str, look: Look| {
+        let mut ui = crate::app().headless_runtime((1280.0, 1800.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        let (fake, from_host, to_host) = bridge::Bridge::fake();
+        let seq = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seq2 = seq.clone();
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            s.bridge = Some(fake);
+            seq2.set(s.transcripts["ses_1"].last_seq);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        (ui, from_host, to_host, seq.get())
+    };
+    let y = |ui: &mut rune::Runtime<model::App>, key: &str| ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen")).1;
+    for look in [Look::Mac, Look::Gnome] {
+        // Queued: the scene's last five events are the answered message, its turn, the
+        // reply, and the two that wait.
+        let (mut ui, from_host, mut to_host, last) = start("session-queue", look);
+        let (first, b, c) = (last - 4, last - 1, last);
+        for k in [format!("ev-{first}"), format!("ev-{b}"), format!("ev-{c}"), format!("queued-edit-{b}"), format!("queued-remove-{b}"), format!("queued-edit-{c}"), format!("queued-remove-{c}")] {
+            assert!(ui.find(&k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("queue-resume").is_none(), "{look:?}: nothing is held back");
+        // In order, under the turn they wait behind.
+        let reply = y(&mut ui, &format!("ev-{}", first + 2));
+        assert!(y(&mut ui, &format!("ev-{first}")) < reply && reply < y(&mut ui, &format!("ev-{b}")) && y(&mut ui, &format!("ev-{b}")) < y(&mut ui, &format!("ev-{c}")), "{look:?}");
+
+        click(&mut ui, &format!("queued-remove-{b}"));
+        let sent = calls(&mut to_host);
+        assert_eq!(sent.len(), 1, "{look:?}: {sent:?}");
+        assert_eq!((sent[0].1, &sent[0].2), (m::SESSION_PROMPT_REMOVE, &serde_json::json!({"session_id": "ses_1", "prompt_seq": b})), "{look:?}");
+        // The host says it is out of the queue: it goes from the transcript.
+        let note = |params: serde_json::Value| bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification { jsonrpc: "2.0".into(), method: m::N_EVENT.into(), params });
+        from_host.send(note(serde_json::json!({"session_id": "ses_1", "seq": last + 1, "type": "prompt.dropped", "payload": {"prompt_seq": b, "prompt_id": "x", "reason": "removed"}, "ts": 0}))).unwrap();
+        for _ in 0..3 {
+            ui.frame(0.016);
+        }
+        assert!(ui.find(&format!("ev-{b}")).is_none() && ui.find(&format!("ev-{c}")).is_some(), "{look:?}: the removed message still shows");
+
+        // Edit takes it out of the queue too, and then its words are in the composer.
+        click(&mut ui, &format!("queued-edit-{c}"));
+        let mut sent = calls(&mut to_host);
+        assert_eq!(sent.len(), 1, "{look:?}: {sent:?}");
+        let (tag, method, params) = sent.remove(0);
+        assert_eq!((method, params), (m::SESSION_PROMPT_REMOVE, serde_json::json!({"session_id": "ses_1", "prompt_seq": c})), "{look:?}");
+        from_host.send(bridge::FromHost::Reply { tag, result: Ok(serde_json::json!({"ok": true})) }).unwrap();
+        from_host.send(note(serde_json::json!({"session_id": "ses_1", "seq": last + 2, "type": "prompt.dropped", "payload": {"prompt_seq": c, "prompt_id": "y", "reason": "removed"}, "ts": 0}))).unwrap();
+        for _ in 0..3 {
+            ui.frame(0.016);
+        }
+        let text = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let t2 = text.clone();
+        ui.update_if(move |s, _| {
+            *t2.borrow_mut() = s.prompt.text.clone();
+            false
+        });
+        assert_eq!(*text.borrow(), "And tell me how long CI took.", "{look:?}");
+        assert!(ui.find(&format!("ev-{c}")).is_none(), "{look:?}");
+
+        // Held back: Send Now, and no "Working…" while nothing is with the agent.
+        let (mut ui, _from_host, mut to_host, last) = start("session-queue-held", look);
+        let (b, c) = (last - 2, last - 1);
+        for k in ["queue-held".to_string(), "queue-resume".to_string(), format!("queued-edit-{b}"), format!("queued-remove-{c}")] {
+            assert!(ui.find(&k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("working").is_none(), "{look:?}: it says Working… while held back");
+        click(&mut ui, "queue-resume");
+        let sent = calls(&mut to_host);
+        assert_eq!(sent.len(), 1, "{look:?}: {sent:?}");
+        assert_eq!((sent[0].1, &sent[0].2), (m::SESSION_QUEUE_RESUME, &serde_json::json!({"session_id": "ses_1"})), "{look:?}");
+
+        // Stopped: not sent, where the turn was stopped; Send Again sends its words anew.
+        let (mut ui, _from_host, mut to_host, last) = start("session-queue-stopped", look);
+        let (end, b, c) = (last - 2, last - 4, last - 3);
+        for k in [format!("ev-{b}"), format!("ev-{c}"), format!("send-again-{b}"), format!("send-again-{c}")] {
+            assert!(ui.find(&k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find(&format!("queued-edit-{b}")).is_none() && ui.find("queue-resume").is_none() && ui.find("working").is_none(), "{look:?}");
+        assert!(y(&mut ui, &format!("ev-{end}")) < y(&mut ui, &format!("ev-{b}")), "{look:?}: a dropped message shows after the turn that was stopped");
+        click(&mut ui, &format!("send-again-{c}"));
+        let sent = calls(&mut to_host);
+        assert_eq!(sent.len(), 1, "{look:?}: {sent:?}");
+        assert_eq!(sent[0].1, m::SESSION_PROMPT, "{look:?}");
+        assert_eq!((&sent[0].2["session_id"], &sent[0].2["text"]), (&serde_json::json!("ses_1"), &serde_json::json!("And tell me how long CI took.")), "{look:?}");
+        assert!(ui.find("working").is_some(), "{look:?}: the message sent again is on its way");
+    }
+}
+
+/// What the log says of each message: only those a new host tracks move from where they
+/// were recorded.
+#[test]
+fn prompt_fates_follow_the_log() {
+    use model::PromptFates;
+    let ev = |seq: i64, kind: EventType, payload: serde_json::Value| Event { session_id: "s".into(), seq, kind, payload, ts: 0 };
+    let said = |seq: i64, tracked: bool| ev(seq, EventType::Prompt, if tracked { serde_json::json!({"text": "t", "tracked": true}) } else { serde_json::json!({"text": "t"}) });
+    let began = |seq: i64, p: i64| ev(seq, EventType::SessionState, serde_json::json!({"state": "running", "prompt_seq": p}));
+    let dropped = |seq: i64, p: i64, why: &str| ev(seq, EventType::PromptDropped, serde_json::json!({"prompt_seq": p, "reason": why}));
+    let events = vec![
+        said(1, false),
+        began(2, 1),
+        said(3, true),
+        began(4, 3),
+        said(5, true),
+        said(6, true),
+        said(7, true),
+        dropped(8, 5, "stopped"),
+        dropped(9, 6, "removed"),
+        ev(10, EventType::SessionState, serde_json::json!({"state": "running"})),
+    ];
+    let f = PromptFates::of(&events);
+    assert!(!f.tracked(&events[0]) && f.tracked(&events[2]) && !f.tracked(&events[1]));
+    assert!(f.begun_by(&events[1]).is_none(), "an untracked message stays where it was recorded");
+    assert_eq!(f.begun_by(&events[3]).map(|e| e.seq), Some(3));
+    assert!(f.begun_by(&events[9]).is_none(), "back to running after an approval names no message");
+    assert_eq!(f.not_sent_by(&events[7]).map(|(e, again)| (e.seq, again)), Some((5, true)));
+    assert!(f.not_sent_by(&events[8]).is_none(), "a message taken back is gone");
+    assert_eq!(f.waiting().iter().map(|e| e.seq).collect::<Vec<_>>(), vec![7]);
+    // Once another turn has begun, sending the dropped one again is no longer on offer.
+    let mut later = events.clone();
+    later.push(began(11, 7));
+    let f = PromptFates::of(&later);
+    assert_eq!(f.not_sent_by(&later[7]).map(|(e, again)| (e.seq, again)), Some((5, false)));
+    assert!(f.waiting().is_empty());
+}
+
+/// Allow All in the Browser tab's bar: every site waiting joins the workspace's rules with one
+/// reload after the last, and what the page is refused next is allowed without asking, until
+/// the tab leaves that site or you press Stop.
+#[test]
+fn allow_all_allows_what_a_page_asks_for_until_it_leaves_the_site() {
+    use crate::browser::{page_host, SiteAnswer};
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    assert_eq!(page_host("https://Vercel.com/login?next=/a").as_deref(), Some("vercel.com"));
+    assert_eq!(page_host("http://user@host.example:8080/x").as_deref(), Some("host.example"));
+    assert_eq!((page_host("about:blank"), page_host("https://")), (None, None));
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let changed = |ui: &mut rune::Runtime<model::App>, blocked: &[&str], url: Option<&str>| {
+        let (hosts, url): (Vec<String>, Option<String>) = (blocked.iter().map(|h| h.to_string()).collect(), url.map(str::to_string));
+        ui.update(move |s, _| {
+            let mut b = s.web.browsers["ws_relay"].clone();
+            b.blocked = hosts.clone();
+            if let Some(u) = &url {
+                b.tabs.iter_mut().find(|t| t.tab_id == "tab_agent").unwrap().url = u.clone();
+            }
+            s.browser_changed(b);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    // The host's answer to an Allow: the workspace with the new rule.
+    let answer = |ui: &mut rune::Runtime<model::App>, host: &str| {
+        let host = host.to_string();
+        ui.update(move |s, _| {
+            let mut w = s.workspace("ws_relay").unwrap().clone();
+            w.network.custom_hosts.push(host.clone());
+            s.apply(bridge::FromHost::Reply { tag: bridge::Tag::BrowserSiteAllowed { workspace_id: "ws_relay".into(), host: host.clone() }, result: Ok(serde_json::to_value(&w).unwrap()) });
+        });
+        ui.frame(0.016);
+    };
+    let allows = |s: &model::App| s.web.calls.iter().filter(|(m, _)| *m == m::WORKSPACE_UPDATE).map(|(_, p)| p["add_custom_host"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let reloads = |s: &model::App| s.web.calls.iter().filter(|(m, _)| *m == m::BROWSER_NAVIGATE).count();
+
+    let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "browser").unwrap().1;
+    ui.update(move |s, _| f(s));
+    ui.frame(0.016);
+    ui.frame(0.016);
+    changed(&mut ui, &["cdn.example.com", "fonts.gstatic.com"], None);
+    // The bar's three buttons all fit in it.
+    let els = ui.elements();
+    let of = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not on screen")).rect;
+    let ask = of("browser-ask");
+    for k in ["browser-deny", "browser-allow-all", "browser-allow"] {
+        let b = of(k);
+        assert!(b[0] >= ask[0] && b[0] + b[2] <= ask[0] + ask[2] + 0.5, "{k} {b:?} is outside the bar {ask:?}");
+    }
+    assert!(ui.find("browser-allowing-all").is_none());
+
+    // Allow All: both at once, nothing left to ask, and the panel says what is going on.
+    click(&mut ui, "browser-allow-all");
+    ui.update(|s, _| {
+        assert_eq!(allows(s), ["cdn.example.com", "fonts.gstatic.com"]);
+        assert!(s.web.answers["ws_relay"].values().all(|v| *v == SiteAnswer::Allowing));
+        assert_eq!(s.browser_allowing_all("ws_relay"), Some("staging.relay.example.com"));
+    });
+    assert!(ui.find("browser-ask").is_none() && ui.find("browser-allowing-all").is_some());
+    // One reload, after the last of them is allowed.
+    answer(&mut ui, "cdn.example.com");
+    ui.update(|s, _| assert_eq!(reloads(s), 0));
+    answer(&mut ui, "fonts.gstatic.com");
+    ui.update(|s, _| assert_eq!(reloads(s), 1));
+
+    // The reloaded page gets further and is refused something new: allowed without asking.
+    changed(&mut ui, &["accounts.example.org"], None);
+    ui.update(|s, _| assert_eq!(allows(s).last().map(String::as_str), Some("accounts.example.org")));
+    assert!(ui.find("browser-ask").is_none());
+    answer(&mut ui, "accounts.example.org");
+    ui.update(|s, _| assert_eq!(reloads(s), 2));
+
+    // Another page of the same site: still allowing. Another site: it asks again.
+    changed(&mut ui, &[], Some("https://staging.relay.example.com/login"));
+    assert!(ui.find("browser-allowing-all").is_some());
+    changed(&mut ui, &["tracker.example.net"], Some("https://elsewhere.example.net/"));
+    ui.update(|s, _| {
+        assert_eq!(allows(s).len(), 3, "nothing allowed for another site");
+        assert!(s.web.allow_all.is_empty());
+    });
+    assert!(ui.find("browser-allowing-all").is_none() && ui.find("browser-ask").is_some());
+
+    // Stop ends it too.
+    click(&mut ui, "browser-allow-all");
+    assert!(ui.find("browser-allowing-all").is_some());
+    click(&mut ui, "browser-allow-all-stop");
+    assert!(ui.find("browser-allowing-all").is_none());
+    changed(&mut ui, &["late.example.net"], None);
+    ui.update(|s, _| assert_eq!(allows(s).len(), 4, "only the one that was waiting when Allow All was pressed"));
+    assert!(ui.find("browser-ask").is_some());
+}
+
+/// Open in a Window: the workspace's browser goes to a window on the computer (for a passkey
+/// prompt, which no tab's picture can show), the panel says so and can close it, and the page
+/// that was showing opens here again once that window is closed.
+#[test]
+fn the_browser_goes_to_a_window_and_the_page_comes_back() {
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "browser").unwrap().1;
+    ui.update(move |s, _| f(s));
+    ui.frame(0.016);
+    ui.frame(0.016);
+    // The button sits in the panel's footer, inside it.
+    let els = ui.elements();
+    let of = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not on screen")).rect;
+    let (foot, b) = (of("browser-foot"), of("browser-window"));
+    assert!(b[0] >= foot[0] && b[0] + b[2] <= foot[0] + foot[2] + 0.5 && b[2] > 20.0, "{b:?} in {foot:?}");
+
+    std::env::set_var("WAYLAND_DISPLAY", "wayland-test");
+    click(&mut ui, "browser-window");
+    ui.update(|s, _| {
+        let (method, p) = s.web.calls.last().unwrap().clone();
+        assert_eq!(method, m::BROWSER_WINDOW);
+        assert_eq!((p["workspace_id"].as_str(), p["url"].as_str()), (Some("ws_relay"), Some("https://staging.relay.example.com/settings")));
+        // Where this app's windows show, and nothing else of its environment.
+        assert_eq!(p["env"]["WAYLAND_DISPLAY"], "wayland-test");
+        assert!(p["env"].as_object().unwrap().keys().all(|k| agenthost_proto::BROWSER_WINDOW_ENV.contains(&k.as_str())), "{p}");
+        // The host's word: the browser is a window now, with no tabs here.
+        let mut b = s.web.browsers["ws_relay"].clone();
+        (b.window, b.running, b.tabs, b.blocked) = (true, false, vec![], vec![]);
+        s.browser_changed(b);
+    });
+    ui.frame(0.016);
+    ui.frame(0.016);
+    let said = ui.elements().iter().filter_map(|e| e.text.clone()).collect::<Vec<_>>().join(" ");
+    assert!(said.contains("open in a window of its own") && said.contains("passkey"), "{said}");
+    assert!(ui.find("browser-view").is_none());
+
+    // Close it from here: the host is asked to; when it says the window is gone, the page
+    // that was showing is opened again.
+    click(&mut ui, "browser-window-close");
+    ui.update(|s, _| {
+        assert_eq!(s.web.calls.last().unwrap(), &(m::BROWSER_STOP, json!({"workspace_id": "ws_relay"})));
+        assert!(!s.web.opening);
+        let mut b = s.web.browsers["ws_relay"].clone();
+        b.window = false;
+        s.browser_changed(b);
+        assert!(s.web.opening && s.web.reopen.is_empty(), "the page is on its way back");
+    });
+    ui.frame(0.016);
+    ui.frame(0.016);
+    assert!(ui.find("browser-window-close").is_none());
+}
+
+/// A local page opens by its path: the address field takes a path (or "~/…", or a file:
+/// address), asks the host for the files address, and shows the path again once it is open.
+#[test]
+fn a_local_file_opens_by_its_path() {
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "browser").unwrap().1;
+    ui.update(move |s, _| f(s));
+    ui.frame(0.016);
+    ui.update(|s, _| {
+        assert_eq!(agenthost_proto::browser_url("/home/lin/site/index.html").unwrap(), "http://files.localhost/home/lin/site/index.html");
+        s.error = None;
+        s.notice = None;
+        s.web.url = rune::TextEdit::new("file:///home/lin/My%20Site/index.html");
+        s.browser_go();
+        assert!(s.notice.is_none() && s.error.is_none(), "{:?} {:?}", s.notice, s.error);
+        // The host's word that the tab is there now: the field shows the path.
+        let mut b = s.web.browsers["ws_relay"].clone();
+        b.tabs.iter_mut().find(|t| t.tab_id == "tab_agent").unwrap().url = "http://files.localhost/home/lin/My%20Site/index.html".into();
+        s.browser_changed(b);
+        s.web.url.focused = false;
+        s.browser_tick();
+        assert_eq!(s.web.url.text, "/home/lin/My Site/index.html");
+        // Still no other scheme.
+        s.web.url = rune::TextEdit::new("chrome://settings");
+        s.browser_go();
+        assert!(s.notice.take().is_some_and(|n| n.contains("only web addresses")));
+    });
+}
+
+/// Settings › Skills, and a workspace's skills: the pages lay out in both looks, and each
+/// control sends the host what it says. Nothing is approved before it has been shown.
+#[test]
+fn skills_settings_lay_out_and_say_what_they_do() {
+    use crate::bridge::{self, Tag, ToHost};
+    use crate::look::Look;
+    use agenthost_proto::methods as m;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let open = |scene: &'static str, look: Look| {
+        let mut ui = crate::app().headless_runtime((1280.0, 2000.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        let (fake, _from_host, to_host) = bridge::Bridge::fake();
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            s.admin = true;
+            s.bridge = Some(fake);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        (ui, to_host)
+    };
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    // What the app has asked the host for since this was last read.
+    let sent = |to_host: &mut tokio::sync::mpsc::UnboundedReceiver<ToHost>| {
+        let mut out = vec![];
+        while let Ok(cmd) = to_host.try_recv() {
+            if let ToHost::Call { tag, method, params } = cmd {
+                out.push((tag, method, params));
+            }
+        }
+        out
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        // Not approved: its warnings, files and SKILL.md are there to read, and Approve
+        // sends the hash of exactly that.
+        let (mut ui, mut host) = open("settings-skills", look);
+        for k in ["tab-skills", "skill-row-agents:pdf", "skill-row-agents:seo-audit", "skill-agents:pdf", "skill-approve"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("skill-revoke").is_none(), "{look:?}: nothing to revoke before approval");
+        sent(&mut host);
+        click(&mut ui, "skill-approve");
+        let calls = sent(&mut host);
+        assert_eq!(calls.len(), 1, "{look:?}: {calls:?}");
+        assert_eq!((calls[0].1, &calls[0].2), (m::SKILL_APPROVE, &serde_json::json!({"skill_id": "agents:pdf", "hash": "9f2c"})));
+
+        // Picking another skill asks the host what it holds, and Approve waits for that.
+        click(&mut ui, "skill-row-agents:react-best-practices");
+        let calls = sent(&mut host);
+        assert!(calls.iter().any(|c| c.0 == Tag::SkillContents("agents:react-best-practices".into()) && c.1 == m::SKILL_READ), "{look:?}: {calls:?}");
+        assert!(ui.find("skill-approve").is_none(), "{look:?}: Approve Change is dimmed until the skill has been read");
+        assert!(ui.find("skill-revoke").is_some(), "{look:?}");
+
+        // Approved: where it is on, and the way back.
+        let (mut ui, mut host) = open("settings-skills-approved", look);
+        for k in ["skill-agents:seo-audit", "agents:seo-audit-everywhere", "agents:seo-audit-in-ws_relay", "agents:seo-audit-in-ws_notes", "skill-revoke"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        sent(&mut host);
+        click(&mut ui, "agents:seo-audit-in-ws_notes");
+        let calls = sent(&mut host);
+        assert_eq!((calls[0].1, &calls[0].2), (m::WORKSPACE_UPDATE, &serde_json::json!({"workspace_id": "ws_notes", "skills": ["agents:seo-audit"]})), "{look:?}");
+        click(&mut ui, "agents:seo-audit-in-ws_relay");
+        let calls = sent(&mut host);
+        assert_eq!(calls[0].2, serde_json::json!({"workspace_id": "ws_relay", "skills": ["agents:react-best-practices"]}), "{look:?}: turning it off keeps the others");
+        click(&mut ui, "agents:seo-audit-everywhere");
+        let calls = sent(&mut host);
+        assert_eq!((calls[0].1, &calls[0].2), (m::SKILL_UPDATE, &serde_json::json!({"skill_id": "agents:seo-audit", "everywhere": true})), "{look:?}");
+        click(&mut ui, "skill-revoke");
+        let calls = sent(&mut host);
+        assert_eq!((calls[0].1, &calls[0].2), (m::SKILL_REVOKE, &serde_json::json!({"skill_id": "agents:seo-audit"})), "{look:?}");
+
+        // A workspace: its project's own skills, and the approved ones (not the unapproved).
+        let (mut ui, mut host) = open("settings-workspace-skills", look);
+        for k in ["ws_relay-project-skills", "ws_relay-agents:seo-audit", "ws_relay-agents:copywriting", "ws_relay-agents:react-best-practices"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("ws_relay-agents:pdf").is_none(), "{look:?}: a skill that isn't approved can't be turned on");
+        sent(&mut host);
+        click(&mut ui, "ws_relay-project-skills");
+        let calls = sent(&mut host);
+        assert_eq!((calls[0].1, &calls[0].2), (m::WORKSPACE_UPDATE, &serde_json::json!({"workspace_id": "ws_relay", "project_skills": false})), "{look:?}");
+        click(&mut ui, "ws_relay-agents:seo-audit");
+        let calls = sent(&mut host);
+        assert_eq!(calls[0].2, serde_json::json!({"workspace_id": "ws_relay", "skills": ["agents:react-best-practices"]}), "{look:?}");
+    }
+
+    // A host from before skills: no page for them, and nothing in a workspace's settings.
+    let (ui, _host) = open("settings-connectors", Look::Mac);
+    assert!(ui.find("tab-connectors").is_some() && ui.find("tab-skills").is_none());
+    let (mut ui, _host) = open("settings-workspace-skills", Look::Mac);
+    ui.update(|s, _| s.info.as_mut().unwrap().protocol_version = 15);
+    ui.frame(0.016);
+    ui.frame(0.016);
+    assert!(ui.find("ws_relay-project-skills").is_none() && ui.find("tab-skills").is_none());
+}
+
 // ---- signing an agent in -------------------------------------------------------------------
 
 fn agent_login(state: AgentLoginState, message: Option<&str>) -> AgentLogin {

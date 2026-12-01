@@ -1,6 +1,6 @@
 import Foundation
 
-/// Signing an agent in from the phone (protocol 15): see `AgentLoginModels`.
+/// Signing an agent in from the phone (protocol 17): see `AgentLoginModels`.
 extension AppModel {
     var hostSupportsAgentLogin: Bool {
         (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.agentLoginProtocolVersion

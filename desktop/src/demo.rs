@@ -20,6 +20,58 @@ fn ev(sid: &str, seq: i64, at: i64, kind: EventType, payload: Value) -> Event {
     Event { session_id: sid.into(), seq, kind, payload, ts: now() - 120_000 + at }
 }
 
+fn skill_warnings() -> Vec<String> {
+    vec![
+        "Includes a script the agent can run, inside the sandbox: scripts/fill_form.py".into(),
+        "Lets the agent use these tools without asking while it is in use: Bash(python:*), Read".into(),
+        "Tells the agent to download or install software: pip install".into(),
+    ]
+}
+
+/// Settings › Skills on a host that has them: one approved and on in a workspace, one on
+/// everywhere, one changed since approval, one not approved (with scripts), one uninstalled.
+fn skills(s: &mut App) {
+    base(s);
+    if let Some(i) = &mut s.info {
+        i.protocol_version = 16;
+    }
+    s.settings = Some(Tab::Skills);
+    let t = now();
+    let skill = |id: &str, description: &str, source: Option<&str>, state: SkillState, everywhere: bool, files: u32| Skill {
+        skill_id: format!("agents:{id}"),
+        name: id.to_string(),
+        description: description.to_string(),
+        path: format!("~/.agents/skills/{id}"),
+        source: source.map(str::to_string),
+        state,
+        everywhere,
+        files,
+        bytes: files as u64 * 3_100,
+        warnings: vec![],
+        approved_at: (state != SkillState::New).then_some(t - 86_400_000 * 3),
+        problem: None,
+    };
+    s.skills = vec![
+        skill("copywriting", "When the user wants to write, rewrite or improve marketing copy.", Some("coreyhaines31/marketingskills"), SkillState::Approved, true, 3),
+        Skill { warnings: skill_warnings(), ..skill("pdf", "Fill in, split and merge PDF files.", Some("anthropics/skills"), SkillState::New, false, 3) },
+        skill("react-best-practices", "React and Next.js performance guidelines from Vercel Engineering.", Some("vercel-labs/agent-skills"), SkillState::Changed, false, 60),
+        skill("seo-audit", "When the user wants to audit, review or diagnose SEO issues on their site.", Some("coreyhaines31/marketingskills"), SkillState::Approved, false, 3),
+        skill("old-notes", "", None, SkillState::Missing, false, 1),
+    ];
+    for w in &mut s.workspaces {
+        if w.workspace_id == "ws_relay" {
+            w.skills.enabled = vec!["agents:seo-audit".into(), "agents:react-best-practices".into()];
+        }
+    }
+    s.project_skills.insert(
+        "ws_relay".into(),
+        vec![
+            ProjectSkill { name: "release".into(), description: "Cut a release.".into(), path: ".claude/skills/release".into(), warnings: vec![] },
+            ProjectSkill { name: "review".into(), description: "Review the diff.".into(), path: ".claude/skills/review".into(), warnings: vec![] },
+        ],
+    );
+}
+
 fn base(s: &mut App) {
     s.conn = Conn::Connected;
     s.hostname = "workstation".into();
@@ -33,6 +85,7 @@ fn base(s: &mut App) {
             kind: WorkspaceKind::Scratch,
             network: NetworkProfile { presets: vec![NetworkPreset::Web], custom_hosts: vec![] },
             connectors: vec!["con_gh".into()],
+            skills: Default::default(),
             created_at: 0,
             default_agent: None,
             default_profile_id: None,
@@ -44,6 +97,7 @@ fn base(s: &mut App) {
             kind: WorkspaceKind::Repo,
             network: NetworkProfile { presets: vec![NetworkPreset::Packages], custom_hosts: vec!["docs.rs".into()] },
             connectors: vec!["con_gh".into()],
+            skills: Default::default(),
             created_at: t,
             default_agent: Some(AgentKind::Claude),
             default_profile_id: Some("prof_work".into()),
@@ -55,6 +109,7 @@ fn base(s: &mut App) {
             kind: WorkspaceKind::Folder,
             network: NetworkProfile::default(),
             connectors: vec![],
+            skills: Default::default(),
             created_at: t,
             default_agent: None,
             default_profile_id: None,
@@ -66,6 +121,7 @@ fn base(s: &mut App) {
             kind: WorkspaceKind::Folder,
             network: NetworkProfile::default(),
             connectors: vec![],
+            skills: Default::default(),
             created_at: t,
             default_agent: None,
             default_profile_id: None,
@@ -89,6 +145,7 @@ fn base(s: &mut App) {
         side_questions: false,
         pull_request: None,
         pinned_at: None,
+        queue_paused: false,
         automation_id: None,
     };
     s.sessions = vec![
@@ -241,7 +298,7 @@ fn base(s: &mut App) {
         },
         relay: RelayStatus { configured: true, connected: true, url: Some("wss://relay.example.workers.dev".into()), error: None },
     });
-    s.voice = Some(VoiceStatus { model: "NVIDIA Nemotron 3.5 ASR".into(), download_bytes: 475_271_763, ready: true, streaming: true, progress: None, error: None });
+    s.voice = Some(VoiceStatus { model: "Parakeet Ultra and NVIDIA Nemotron".into(), download_bytes: 962_406_053, ready: true, streaming: true, progress: None, error: None });
     automations(s);
 }
 
@@ -382,6 +439,7 @@ fn automations_screen(s: &mut App, id: &str) {
         automation_id: Some(auto.into()),
         pull_request: None,
         pinned_at: None,
+        queue_paused: false,
     };
     s.sessions.push(run_session("ses_r3", "auto_deps", "Upgrade dependencies", 21 * H));
     s.sessions.push(run_session("ses_r4", "auto_sentry", "Investigate Sentry alerts", 2 * H));
@@ -663,6 +721,7 @@ fn browser(s: &mut App) {
                 tab("tab_agent", "https://staging.relay.example.com/settings", "Settings – Relay (staging)", Some("ses_1"), 1280, 800),
             ],
             blocked: vec!["fonts.gstatic.com".into()],
+            window: false,
             error: None,
         }],
     }));
@@ -752,6 +811,44 @@ fn sent_images(s: &mut App) {
     for id in ["att_s1", "att_s2"] {
         let shown = s.image_cache.as_ref().map(|c| crate::model::SentImage::Ready(c.load(crate::brand::APP_ICON_PNG)));
         s.images.insert(id.into(), shown.unwrap_or(crate::model::SentImage::Loading));
+    }
+}
+
+/// ses_1 with messages sent while the agent works. `fate`: `queued` (two wait behind the
+/// running turn), `held` (the turn failed, so they wait for Send Now) or `stopped` (the
+/// turn was stopped, so they were not sent).
+fn queue(s: &mut App, fate: &str) {
+    session(s);
+    s.approvals.clear();
+    if let Some(i) = s.info.as_mut() {
+        i.protocol_version = 15;
+    }
+    let tr = s.transcripts.entry("ses_1".into()).or_default();
+    let seq = tr.last_seq.max(tr.events.last().map(|e| e.seq).unwrap_or(0));
+    let said = |text: &str| json!({"text": text, "prompt_id": format!("p-{text}"), "device": "local", "tracked": true});
+    let mut rows = vec![
+        (EventType::Prompt, said("Run the whole suite twice to be sure.")),
+        (EventType::SessionState, json!({"state": "running", "prompt_seq": seq + 1})),
+        (EventType::AgentMessage, json!({"text": "Running it twice now."})),
+        (EventType::Prompt, said("Then open a pull request.")),
+        (EventType::Prompt, said("And tell me how long CI took.")),
+    ];
+    match fate {
+        "held" => rows.push((EventType::TurnEnd, json!({"stop_reason": "error", "error": "the agent's connection dropped", "prompt_seq": seq + 1}))),
+        "stopped" => {
+            rows.push((EventType::TurnEnd, json!({"stop_reason": "cancelled", "prompt_seq": seq + 1})));
+            rows.push((EventType::PromptDropped, json!({"prompt_seq": seq + 4, "prompt_id": "p4", "reason": "stopped"})));
+            rows.push((EventType::PromptDropped, json!({"prompt_seq": seq + 5, "prompt_id": "p5", "reason": "stopped"})));
+        }
+        _ => {}
+    }
+    for (i, (kind, p)) in rows.into_iter().enumerate() {
+        tr.events.push(ev("ses_1", seq + 1 + i as i64, 60_000 + i as i64 * 1_000, kind, p));
+    }
+    tr.last_seq = tr.events.last().unwrap().seq;
+    if let Some(x) = s.sessions.iter_mut().find(|x| x.session_id == "ses_1") {
+        x.state = if fate == "queued" { SessionState::Running } else { SessionState::Idle };
+        x.queue_paused = fate == "held";
     }
 }
 
@@ -911,6 +1008,7 @@ fn subagents(s: &mut App) {
             side_questions: true,
             pull_request: None,
             pinned_at: None,
+            queue_paused: false,
             automation_id: None,
         },
     );
@@ -1060,7 +1158,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         s.approvals.clear();
         let v = s.voice.as_mut().unwrap();
         v.ready = false;
-        v.progress = Some(VoiceProgress { received: 190_000_000, total: 475_271_763 });
+        v.progress = Some(VoiceProgress { received: 385_000_000, total: 962_406_053 });
         s.mic = crate::model::Mic::Transcribing;
     }),
     ("session-no-sidebar", |s| {
@@ -1208,6 +1306,34 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         base(s);
         s.settings = Some(Tab::Connectors);
         s.sel_conn = Some("con_gh".into());
+    }),
+    ("settings-skills", |s| {
+        skills(s);
+        s.sel_skill = Some("agents:pdf".into());
+        s.skill_contents = Some(SkillContents {
+            skill_id: "agents:pdf".into(),
+            hash: "9f2c".into(),
+            text: "---\nname: pdf\ndescription: Fill in, split and merge PDF files.\nallowed-tools: Bash(python:*), Read\n---\n\n# PDF\n\nUse `scripts/fill_form.py` to fill in a form. Install the reader first:\n\n    pip install pypdf\n".into(),
+            files: vec![
+                SkillFile { path: "SKILL.md".into(), bytes: 2_140, script: false },
+                SkillFile { path: "reference/forms.md".into(), bytes: 9_812, script: false },
+                SkillFile { path: "scripts/fill_form.py".into(), bytes: 4_406, script: true },
+            ],
+            warnings: skill_warnings(),
+        });
+    }),
+    ("settings-skills-approved", |s| {
+        skills(s);
+        s.sel_skill = Some("agents:seo-audit".into());
+    }),
+    ("settings-skills-changed", |s| {
+        skills(s);
+        s.sel_skill = Some("agents:react-best-practices".into());
+    }),
+    ("settings-workspace-skills", |s| {
+        skills(s);
+        s.settings = Some(Tab::Workspaces);
+        s.sel_ws = Some("ws_relay".into());
     }),
     ("settings-connectors-tools", |s| {
         base(s);
@@ -1452,6 +1578,11 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     }),
     // A message with only a screenshot (another image and a file with a question), shown
     // as pictures; `sent-image-viewer` opens the first.
+    // Messages sent while the agent works: queued behind the turn, held back after a turn
+    // that failed, and not sent after Stop.
+    ("session-queue", |s| queue(s, "queued")),
+    ("session-queue-held", |s| queue(s, "held")),
+    ("session-queue-stopped", |s| queue(s, "stopped")),
     ("sent-images", sent_images),
     ("sent-image-viewer", |s| {
         sent_images(s);

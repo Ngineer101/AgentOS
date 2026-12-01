@@ -12,6 +12,12 @@ enum RPC {
     static let sessionCreate = "session.create"
     static let sessionPrompt = "session.prompt"
     static let sessionCancel = "session.cancel"
+    /// Take back a message that is still waiting for the agent (protocol 15):
+    /// `{session_id, prompt_seq}`. Refused once the agent has it.
+    static let sessionPromptRemove = "session.prompt_remove"
+    /// Send the waiting messages of a session whose queue is held back
+    /// (`SessionInfo.queuePaused`, protocol 15).
+    static let sessionQueueResume = "session.queue_resume"
     static let sessionEnd = "session.end"
     /// Hide a session from the list (ending it first if live), and back.
     static let sessionArchive = "session.archive"
@@ -83,6 +89,10 @@ enum EventKind {
     /// A file the agent sent the user (`AgentFileInfo`): a screenshot, a
     /// report, a recording of its browser tab. Protocol 13 and newer.
     static let agentFile = "agent.file"
+    /// `{prompt_seq, prompt_id, reason}`: a message that was waiting for the
+    /// agent will not be sent. `reason`: `stopped` (the turn was stopped),
+    /// `removed` (its sender took it back) or `ended`. Protocol 15.
+    static let promptDropped = "prompt.dropped"
 }
 
 /// `SessionState` values.
@@ -180,8 +190,13 @@ struct SessionInfo: Codable, Identifiable, Hashable {
     var pullRequest: SessionPullRequest? = nil
     /// The automation this session is a run of (protocol 5).
     var automationId: String? = nil
+    /// Messages are waiting and will not be sent by themselves: the turn
+    /// before them did not finish, or the host restarted (protocol 15).
+    /// `session.queue_resume` sends them.
+    var queuePaused: Bool? = nil
 
     var id: String { sessionId }
+    var isQueueHeld: Bool { queuePaused ?? false }
     var isArchived: Bool { archivedAt != nil }
     var branch: String? { worktree.flatMap { $0.branch.isEmpty ? nil : $0.branch } }
     /// The branch without the host's "agenthost/" prefix ("fix-flaky-resume").
@@ -213,6 +228,7 @@ struct SessionInfo: Codable, Identifiable, Hashable {
         case sideQuestions = "side_questions"
         case pullRequest = "pull_request"
         case automationId = "automation_id"
+        case queuePaused = "queue_paused"
     }
 }
 

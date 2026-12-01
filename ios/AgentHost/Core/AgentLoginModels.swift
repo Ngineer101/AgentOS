@@ -1,6 +1,6 @@
 import Foundation
 
-// Signing an agent in from the phone (`agent.login_*`, protocol 15). The host
+// Signing an agent in from the phone (`agent.login_*`, protocol 17). The host
 // runs the agent's own login command and hands over its sign-in page; the
 // code the page ends with goes back to the host, which types it into the
 // waiting command. Mirrors `crates/proto/src/login.rs`.
@@ -15,7 +15,7 @@ extension RPC {
     /// A sign-in moved on: an `AgentLoginModel`.
     static let nAgentLoginChanged = "agent.login_changed"
     /// Hosts on this protocol version or newer can sign agents in.
-    static let agentLoginProtocolVersion: UInt32 = 15
+    static let agentLoginProtocolVersion: UInt32 = 17
     /// `MAX_LOGIN_CODE`: the longest code, in bytes.
     static let maxLoginCode = 4096
 }

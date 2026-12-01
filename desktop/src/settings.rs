@@ -1,5 +1,5 @@
 //! Settings (⌘,) on macOS, Preferences (Ctrl+,) on GNOME: General (host status), Agents,
-//! Workspaces, Connectors, Devices and Archived.
+//! Workspaces, Connectors, Skills, Devices and Archived.
 //!
 //! They fill the main window while open: a sidebar of the pages in the session sidebar's
 //! place, and the page in the rest (nano page "Desktop settings (full window)"). Not a
@@ -25,6 +25,7 @@ fn tab_icon(tab: Tab) -> &'static Icon {
         Tab::Agents => &ic::TAB_AGENTS,
         Tab::Workspaces => &ic::TAB_WORKSPACES,
         Tab::Connectors => &ic::TAB_CONNECTORS,
+        Tab::Skills => &ic::TAB_SKILLS,
         Tab::Devices => &ic::TAB_DEVICES,
         Tab::Archived => &ic::TAB_ARCHIVED,
     }
@@ -99,7 +100,8 @@ pub fn sidebar(s: &App, tab: Tab, t: &Theme) -> El {
             .child(row().grow(1.0).min_w(0.0).justify_center().child(text("Preferences").font(TextStyle::new(t.fs, MEDIUM)).color(t.text).truncate()))
             .child(el().w(34.0));
     }
-    for tb in Tab::ALL {
+    // A host from before skills has no list of them to show.
+    for tb in Tab::ALL.into_iter().filter(|tb| *tb != Tab::Skills || s.host_has_skills() || tab == Tab::Skills) {
         pages = pages.child(page_row(t, tb, tb == tab));
     }
     let mut sb = col()
@@ -120,13 +122,14 @@ pub fn sidebar(s: &App, tab: Tab, t: &Theme) -> El {
 /// a centred column. `stacked` is a pane too narrow for a list beside its detail.
 pub fn pane(s: &App, tab: Tab, t: &Theme, stacked: bool) -> El {
     let mac = t.mac();
-    // Workspaces and Connectors hold a list beside a detail, and take the width for it.
-    let wide = matches!(tab, Tab::Workspaces | Tab::Connectors);
+    // Workspaces, Connectors and Skills hold a list beside a detail, and take the width for it.
+    let wide = matches!(tab, Tab::Workspaces | Tab::Connectors | Tab::Skills);
     let body = match tab {
         Tab::General => general(s, t),
         Tab::Agents => agents(s, t),
         Tab::Workspaces => workspaces(s, t, stacked),
         Tab::Connectors => connectors(s, t, stacked),
+        Tab::Skills => skills(s, t, stacked),
         Tab::Devices => devices(s, t),
         Tab::Archived => archived(s, t),
     };
@@ -529,10 +532,11 @@ fn voice_box(s: &App, t: &Theme) -> El {
         return t.group(vec![form_row(t, "Speech model", Some("This host has no voice input. Update agenthostd.".into()), el())], 0.0);
     };
     let detail = format!("{} · on this computer · {} MB", v.model, v.download_bytes / 1_000_000);
-    let trailing = if v.ready {
-        text("Installed").font(TextStyle::new(if t.mac() { 12.0 } else { 13.0 }, 400.0)).color(t.ok)
-    } else if let Some(p) = &v.progress {
+    // A host that had only the live model fetches the second one while voice input already works.
+    let trailing = if let Some(p) = &v.progress {
         t.small(format!("Downloading… {}%", p.received * 100 / p.total.max(1)))
+    } else if v.ready {
+        text("Installed").font(TextStyle::new(if t.mac() { 12.0 } else { 13.0 }, 400.0)).color(t.ok)
     } else {
         t.small_button("Download", |s| s.download_voice())
     };
@@ -990,7 +994,10 @@ fn workspaces(s: &App, t: &Theme, stacked: bool) -> El {
         };
         let id = w.workspace_id.clone();
         let detail = text(kind.to_string()).font(t.font_small()).color(if on && mac { Color::WHITE.alpha(0.8) } else { t.text2 });
-        list = list.child(source_row(t, format!("ws-{}", w.workspace_id), on, stacked, glyph, if quick { "Quick tasks" } else { &w.name }, detail, move |s| s.sel_ws = Some(id.clone())));
+        list = list.child(source_row(t, format!("ws-{}", w.workspace_id), on, stacked, glyph, if quick { "Quick tasks" } else { &w.name }, detail, move |s| {
+            s.sel_ws = Some(id.clone());
+            s.load_project_skills(&id);
+        }));
     }
     let sel = selected.as_ref().and_then(|id| s.workspace(id));
     let remove: Option<Box<dyn Fn(&mut App)>> = if s.admin {
@@ -1200,6 +1207,78 @@ fn workspace_detail(s: &App, w: &Workspace, t: &Theme) -> El {
         .child(el().h(6.0))
         .child(t.group_title("Connectors"))
         .child(t.group(conns, if mac { 12.0 } else { 0.0 }))
+        .children(workspace_skills(s, w, t))
+}
+
+/// A workspace's skills: its project's own, and which of the approved ones are on here.
+/// Nothing for a host from before skills.
+fn workspace_skills(s: &App, w: &Workspace, t: &Theme) -> Vec<El> {
+    if !s.host_has_skills() {
+        return vec![];
+    }
+    let mac = t.mac();
+    let id = w.workspace_id.clone();
+    let mut rows = vec![];
+    if w.kind != WorkspaceKind::Scratch {
+        let found = match s.project_skills.get(&w.workspace_id) {
+            Some(list) if !list.is_empty() => list.iter().map(|k| k.name.clone()).collect::<Vec<_>>().join(", "),
+            Some(_) => "None in .claude/skills or .agents/skills".to_string(),
+            None => "The skills in its .claude/skills and .agents/skills".to_string(),
+        };
+        let on = w.skills.project;
+        let idp = id.clone();
+        let sw = if s.admin {
+            t.switch(on, "On", move |s: &mut App| s.act("Change skills", m::WORKSPACE_UPDATE, json!({"workspace_id": idp, "project_skills": !on}), Refresh::Workspaces))
+        } else {
+            t.switch_dimmed(on, "On")
+        };
+        rows.push(form_row(t, "The project's own", Some(found), sw.key(format!("{}-project-skills", w.workspace_id))));
+    }
+    for k in s.skills.iter().filter(|k| k.state != SkillState::New) {
+        let on = k.everywhere || w.skills.enabled.contains(&k.skill_id);
+        let (idw, kid) = (id.clone(), k.skill_id.clone());
+        let current = w.skills.enabled.clone();
+        // On everywhere is changed in Skills, not one workspace at a time.
+        let box_el = if s.admin && !k.everywhere {
+            t.checkbox(on, &k.name, move |s: &mut App| {
+                let mut list = current.clone();
+                list.retain(|x| *x != kid);
+                if !on {
+                    list.push(kid.clone());
+                }
+                s.act("Change skills", m::WORKSPACE_UPDATE, json!({"workspace_id": idw, "skills": list}), Refresh::Workspaces);
+            })
+        } else {
+            t.checkbox_dimmed(on, &k.name)
+        };
+        let note = match k.state {
+            _ if k.everywhere => "Everywhere",
+            SkillState::Changed => "Changed since approval",
+            SkillState::Missing => "Uninstalled",
+            _ => "",
+        };
+        rows.push(
+            row()
+                .w_full()
+                .gap(10.0)
+                .px(if mac { 12.0 } else { 14.0 })
+                .py(if mac { 8.0 } else { 12.0 })
+                .center_y()
+                .child(box_el.key(format!("{}-{}", w.workspace_id, k.skill_id)))
+                .child(t.label(k.name.clone()))
+                .child(el().grow(1.0))
+                .child(t.small(note)),
+        );
+    }
+    if !s.skills.iter().any(|k| k.state != SkillState::New) {
+        rows.push(form_row(t, "No approved skills", Some("Approve the ones you installed in the Skills tab.".into()), el()));
+    }
+    vec![
+        el().h(6.0),
+        t.group_title("Skills"),
+        t.group(rows, if mac { 12.0 } else { 0.0 }),
+        footnote(t, "Claude Code and Codex sessions started from now get these. A project's own skills come with it: open only projects you trust."),
+    ]
 }
 
 /// Where paired phones may pick or create project folders.
@@ -1266,6 +1345,201 @@ fn project_roots(s: &App, t: &Theme) -> El {
         b = b.child(bar);
     }
     section(t, if mac { "Project folders" } else { "Project Folders" }, Some("Where your iPhone may create projects".into()), b).key("project-roots")
+}
+
+// ---------------------------------------------------------------------------
+// Skills
+// ---------------------------------------------------------------------------
+
+/// A skill's line in the list, and whether it wants attention.
+fn skill_status(s: &App, k: &Skill) -> (String, bool) {
+    match k.state {
+        _ if k.problem.is_some() => ("Can't be used".into(), true),
+        SkillState::New => ("Not approved".into(), false),
+        SkillState::Changed => ("Changed since approval".into(), true),
+        SkillState::Missing => ("Uninstalled".into(), true),
+        SkillState::Approved if k.everywhere => ("On everywhere".into(), false),
+        SkillState::Approved => match s.workspaces.iter().filter(|w| w.skills.enabled.contains(&k.skill_id)).count() {
+            0 => ("Approved, off".into(), false),
+            1 => ("On in 1 workspace".into(), false),
+            n => (format!("On in {n} workspaces"), false),
+        },
+    }
+}
+
+fn skills(s: &App, t: &Theme, stacked: bool) -> El {
+    let mac = t.mac();
+    let selected = s.shown_skill().map(|k| k.skill_id.clone());
+    let mut list = col().w_full().padding(4.0).gap(2.0).role("list");
+    if !stacked {
+        list = list.grow(1.0);
+    }
+    for k in &s.skills {
+        let on = selected.as_deref() == Some(k.skill_id.as_str());
+        let (st, warn) = skill_status(s, k);
+        let approved = matches!(k.state, SkillState::Approved | SkillState::Changed | SkillState::Missing);
+        let glyph = if approved && !warn {
+            icon(&ic::CHECK, 13.0).color(if on && mac { Color::WHITE } else { t.ok })
+        } else {
+            el().size(7.0, 7.0).radius(3.5).fill(if warn { t.warn } else if on && mac { Color::WHITE.alpha(0.7) } else { t.text3 })
+        };
+        let detail = text(st).font(t.font_small()).color(if warn { t.warn } else if on && mac { Color::WHITE.alpha(0.8) } else { t.text2 }).truncate();
+        let id = k.skill_id.clone();
+        list = list.child(source_row(t, format!("skill-row-{}", k.skill_id), on, stacked, glyph, &k.name, detail, move |s| s.select_skill(&id)));
+    }
+    if s.skills.is_empty() {
+        list = list.child(t.small("No skills installed.").padding(8.0));
+    }
+    let detail = match s.shown_skill() {
+        Some(k) => skill_detail(s, k, t),
+        None => col().w_full().gap(8.0).child(text("No Skills Installed").font(TextStyle::new(15.0, MEDIUM)).color(t.text)).child(
+            t.small("Skills are folders of instructions agents load when a task calls for them. Install them in a terminal with npx skills add <repository> (they go in ~/.agents/skills), then approve them here.")
+                .wrap_anywhere(),
+        ),
+    };
+    let mut c = col().key("skills").w_full().gap(18.0).child(split(t, col().w_full().child(list), detail, stacked));
+    if !s.admin {
+        c = c.child(local_only(t, "Skills"));
+    }
+    c.child(footnote(
+        t,
+        "Skills in ~/.agents/skills (where npx skills add puts them), ~/.claude/skills and ~/.codex/skills are listed. None reaches a session until you approve it, and then as the copy taken when you did. Claude Code and Codex sessions get them; each workspace also has its project's own.",
+    ))
+}
+
+fn skill_detail(s: &App, k: &Skill, t: &Theme) -> El {
+    let mac = t.mac();
+    let pad = if mac { 12.0 } else { 14.0 };
+    let id = k.skill_id.clone();
+    let contents = s.skill_contents.as_ref().filter(|c| c.skill_id == k.skill_id);
+    let approved = k.state != SkillState::New;
+    let mut d = col().key(format!("skill-{}", k.skill_id)).w_full().gap(if mac { 6.0 } else { 10.0 }).child(text(k.name.clone()).font(TextStyle::new(15.0, MEDIUM)).color(t.text));
+    if !k.description.is_empty() {
+        d = d.child(t.small(k.description.clone()).wrap_anywhere());
+    }
+    d = d.child(t.mono(k.path.clone()).color(t.text2).wrap_anywhere());
+    if let Some(src) = &k.source {
+        d = d.child(t.faint(format!("Installed from {src}")));
+    }
+    d = d.child(el().h(8.0));
+
+    // Approving takes what is shown below: only once it is here to read.
+    let approve = |label: &str| {
+        if s.admin && contents.is_some() {
+            t.button(label, Btn::Primary, None, |s| s.approve_skill()).key("skill-approve")
+        } else {
+            t.button_dimmed(label, Btn::Primary, None)
+        }
+    };
+    let mut rows = vec![];
+    if let Some(p) = &k.problem {
+        rows.push(form_row(t, "Can't be used", Some(p.clone()), el()));
+    } else {
+        rows.push(match k.state {
+            SkillState::New => form_row(t, "Not approved", Some("No session is given it, or can read it where it is installed.".into()), approve("Approve")),
+            SkillState::Approved => form_row(t, "Approved", k.approved_at.map(|at| format!("{} ago. Sessions get the copy taken then.", short_age(at, t.look))), el()),
+            SkillState::Changed => form_row(
+                t,
+                "Changed since you approved it",
+                Some("Claude Code sessions keep the copy you approved, and Codex sessions get none, until you approve what it is now.".into()),
+                approve("Approve Change"),
+            ),
+            SkillState::Missing => form_row(t, "No longer installed", Some("Sessions keep the copy you approved.".into()), el()),
+        });
+    }
+    if approved {
+        let (everywhere, ide) = (k.everywhere, id.clone());
+        let sw = if s.admin {
+            t.switch(everywhere, "On", move |s: &mut App| s.act("Change skill", m::SKILL_UPDATE, json!({"skill_id": ide, "everywhere": !everywhere}), Refresh::Skills))
+        } else {
+            t.switch_dimmed(everywhere, "On")
+        };
+        rows.push(form_row(t, "In every workspace", Some("Off: only in the workspaces ticked below.".into()), sw.key(format!("{}-everywhere", k.skill_id))));
+    }
+    d = d.child(t.group(rows, if mac { 12.0 } else { 0.0 }));
+
+    let warnings = contents.map(|c| &c.warnings).unwrap_or(&k.warnings);
+    if !warnings.is_empty() {
+        let lines = warnings.iter().map(|w| row().w_full().px(pad).py(if mac { 7.0 } else { 10.0 }).child(t.small(w.clone()).color(t.warn).wrap_anywhere())).collect();
+        d = d.child(el().h(6.0)).child(t.group_title(if mac { "Worth knowing" } else { "Worth Knowing" })).child(t.group(lines, pad));
+    }
+
+    if approved {
+        let mut places = vec![];
+        for w in &s.workspaces {
+            let on = k.everywhere || w.skills.enabled.contains(&k.skill_id);
+            let (idw, kid) = (w.workspace_id.clone(), k.skill_id.clone());
+            let current = w.skills.enabled.clone();
+            let name = if w.kind == WorkspaceKind::Scratch { "Quick tasks".to_string() } else { w.name.clone() };
+            let box_el = if s.admin && !k.everywhere {
+                t.checkbox(on, &name, move |s: &mut App| {
+                    let mut list = current.clone();
+                    list.retain(|x| *x != kid);
+                    if !on {
+                        list.push(kid.clone());
+                    }
+                    s.act("Change skills", m::WORKSPACE_UPDATE, json!({"workspace_id": idw, "skills": list}), Refresh::Skills);
+                })
+            } else {
+                t.checkbox_dimmed(on, &name)
+            };
+            places.push(row().w_full().gap(10.0).px(pad).py(if mac { 8.0 } else { 12.0 }).center_y().child(box_el.key(format!("{}-in-{}", k.skill_id, w.workspace_id))).child(t.label(name)));
+        }
+        if !places.is_empty() {
+            d = d.child(el().h(6.0)).child(t.group_title("Workspaces")).child(t.group(places, pad));
+        }
+    }
+
+    if let Some(c) = contents {
+        const SHOWN_FILES: usize = 12;
+        const SHOWN_TEXT: usize = 12_000;
+        let mut files: Vec<El> = c
+            .files
+            .iter()
+            .take(SHOWN_FILES)
+            .map(|f| {
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .px(pad)
+                    .py(if mac { 6.0 } else { 9.0 })
+                    .center_y()
+                    .child(t.mono_small(f.path.clone()).truncate().grow(1.0).min_w(0.0))
+                    .child(if f.script { t.small("Script").color(t.warn) } else { el() })
+                    .child(t.faint(crate::view::human_size(f.bytes)))
+            })
+            .collect();
+        if c.files.len() > SHOWN_FILES {
+            files.push(row().w_full().px(pad).py(if mac { 6.0 } else { 9.0 }).child(t.faint(format!("and {} more", c.files.len() - SHOWN_FILES))));
+        }
+        let mut body: String = c.text.chars().take(SHOWN_TEXT).collect();
+        if body.len() < c.text.len() {
+            body.push_str("\n…");
+        }
+        d = d
+            .child(el().h(6.0))
+            .child(t.group_title(if approved { "As it is installed now" } else { "What agents would get" }))
+            .child(t.group(files, pad))
+            .child(el().h(6.0))
+            .child(t.group_title("SKILL.md"))
+            .child(t.group(vec![row().w_full().px(pad).py(10.0).child(pre(t, body))], 0.0))
+            .child(footnote(t, "Approving keeps a copy of exactly these files; links inside a skill are never followed. Anything a skill has the agent run, runs in the session's sandbox like the rest of its work."));
+    } else if k.state != SkillState::Missing && k.problem.is_none() && s.admin {
+        d = d.child(t.faint("Reading the skill…"));
+    }
+
+    if approved && s.admin {
+        let idr = id.clone();
+        d = d.child(el().h(6.0)).child(
+            row().w_full().child(el().grow(1.0)).child(
+                t.button("Revoke Approval", Btn::Destructive, None, move |s| {
+                    s.act("Revoke skill", m::SKILL_REVOKE, json!({"skill_id": idr}), Refresh::Skills);
+                })
+                .key("skill-revoke"),
+            ),
+        );
+    }
+    d
 }
 
 // ---------------------------------------------------------------------------

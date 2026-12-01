@@ -57,6 +57,9 @@ private struct SessionScreen: View {
     private var session: SessionInfo? { model.session(sessionId) }
     private var rows: [TranscriptRow] { buildRows(model.transcripts[sessionId]?.events ?? []) }
     private var pending: [OutgoingPrompt] { model.outbox.filter { $0.sessionId == sessionId } }
+    /// Messages the host has that still wait for the agent.
+    private var queued: [QueuedPrompt] { queuedPrompts(model.transcripts[sessionId]?.events ?? []) }
+    private var isQueueHeld: Bool { session?.isQueueHeld ?? false }
     private var isArchived: Bool { session?.isArchived ?? false }
     private var isTerminal: Bool { SessionStateName.isTerminal(session?.state ?? "") }
     private var isBusy: Bool { SessionStateName.isBusy(session?.state ?? "") }
@@ -66,9 +69,13 @@ private struct SessionScreen: View {
     /// "Working…" under the transcript while the agent is quiet (nil while
     /// text streams in, or before there's anything to show it under).
     private func workingLabel(_ rows: [TranscriptRow]) -> String? {
-        guard model.streaming[sessionId] == nil, !(rows.isEmpty && pending.isEmpty) else { return nil }
+        let queued = queued
+        guard model.streaming[sessionId] == nil, !(rows.isEmpty && pending.isEmpty && queued.isEmpty) else { return nil }
         let sending = model.link.isOnline && pending.contains { $0.failure == nil }
-        return quietWork(state: session?.state ?? "", rows: rows, pending: sending)
+        // A message the host has and is about to start counts as on its way;
+        // one that is held back does not.
+        let starting = !queued.isEmpty && !isQueueHeld
+        return quietWork(state: session?.state ?? "", rows: rows, pending: sending || starting)
     }
 
     /// The question when the draft is a side question (`/btw …`) and the
@@ -580,7 +587,7 @@ private struct SessionScreen: View {
                 }
                 .statusCard()
             }
-            if rows.isEmpty && pending.isEmpty {
+            if rows.isEmpty && pending.isEmpty && queued.isEmpty {
                 Group {
                     if model.link.isOnline {
                         if isTerminal || model.isDemo {
@@ -613,14 +620,66 @@ private struct SessionScreen: View {
             if let s = model.streaming[sessionId] {
                 StreamingRow(streaming: s)
             }
+            // The turn's "Working…" stays with the turn: above what waits behind it.
+            if isBusy, let working {
+                WorkingRow(label: working)
+            }
+            queuedRows
             ForEach(pending) { p in
                 PendingPromptRow(prompt: p)
                     .transition(.promptSent)
             }
-            if let working {
+            if !isBusy, let working {
                 WorkingRow(label: working)
             }
             Color.clear.frame(height: 1).id("bottom")
+        }
+    }
+
+    /// Messages waiting for the agent. Queued behind a turn or held back, each
+    /// can still be edited or removed; otherwise the agent is about to get it,
+    /// and it looks sent.
+    @ViewBuilder
+    private var queuedRows: some View {
+        let queued = queued
+        let held = isQueueHeld
+        if held && !queued.isEmpty {
+            HStack(spacing: 10) {
+                Text(queued.count == 1
+                    ? "This message is waiting: the turn before it didn’t finish."
+                    : "These \(queued.count) messages are waiting: the turn before them didn’t finish.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                Button("Send Now") {
+                    Task { await run { try await model.resumeQueue(sessionId) } }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!model.link.isOnline)
+            }
+        }
+        ForEach(queued) { q in
+            QueuedPromptRow(
+                sessionId: sessionId,
+                prompt: q,
+                marked: isBusy || held,
+                canChange: canPrompt,
+                onEdit: {
+                    Task {
+                        await run {
+                            try await model.removeQueuedPrompt(sessionId: sessionId, seq: q.seq)
+                            // Out of the queue: its words go where they can be changed.
+                            draft = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? q.text : draft + "\n\n" + q.text
+                            promptFocused = true
+                        }
+                    }
+                },
+                onRemove: {
+                    Task { await run { try await model.removeQueuedPrompt(sessionId: sessionId, seq: q.seq) } }
+                }
+            )
         }
     }
 
@@ -812,6 +871,30 @@ struct TranscriptRowView: View {
                 }
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
+                .padding(.trailing, 4)
+            }
+            .padding(.leading, 72)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+
+        case let .promptNotSent(_, text, attachments, again):
+            VStack(alignment: .trailing, spacing: 4) {
+                if !text.isEmpty {
+                    PromptBubble(text: text, pending: true)
+                }
+                if !attachments.isEmpty {
+                    PromptAttachmentsView(sessionId: sessionId, attachments: attachments)
+                        .opacity(0.7)
+                }
+                HStack(spacing: 8) {
+                    Text("Not Sent").foregroundStyle(.secondary)
+                    if again {
+                        Button("Send Again") {
+                            model.sendPrompt(sessionId: sessionId, text: text, attachments: attachments)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .font(.caption2)
                 .padding(.trailing, 4)
             }
             .padding(.leading, 72)
@@ -1554,6 +1637,53 @@ struct WorkingRow: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
+    }
+}
+
+/// A message the host has that still waits for the agent. `marked`: it is
+/// queued behind a turn or held back, so it is dimmed and says "Queued", with
+/// a menu to edit or remove it while the session takes messages.
+struct QueuedPromptRow: View {
+    let sessionId: String
+    let prompt: QueuedPrompt
+    let marked: Bool
+    let canChange: Bool
+    var onEdit: () -> Void
+    var onRemove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            if !prompt.text.isEmpty {
+                PromptBubble(text: prompt.text, pending: marked)
+            }
+            if !prompt.attachments.isEmpty {
+                PromptAttachmentsView(sessionId: sessionId, attachments: prompt.attachments)
+                    .opacity(marked ? 0.7 : 1)
+            }
+            if marked {
+                if canChange {
+                    Menu {
+                        Button("Edit", systemImage: "pencil", action: onEdit)
+                        Button("Remove", systemImage: "trash", role: .destructive, action: onRemove)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Queued")
+                            Image(systemName: "ellipsis.circle")
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 4)
+                } else {
+                    Text("Queued")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 4)
+                }
+            }
+        }
+        .padding(.leading, 56)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
