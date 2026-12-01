@@ -69,11 +69,7 @@ extension AppModel {
         guard let l = try? JSONDecoder().decode(AgentLoginModel.self, from: data) else { return }
         agentLogin = l
         if l.state == AgentLoginStateName.done {
-            Task {
-                if let info: HostInfoModel = try? await call(RPC.hostInfo, [:]) {
-                    hostInfo = info
-                }
-            }
+            Task { await refreshHostInfo() }
         }
     }
 }

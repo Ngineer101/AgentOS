@@ -793,11 +793,17 @@ final class AppModel: ObservableObject {
         return w
     }
 
-    func refreshAll() async {
-        guard link.isOnline else { return }
+    /// `host.info` again. Here, not in an extension: only this file may set
+    /// `hostInfo`.
+    func refreshHostInfo() async {
         if let info: HostInfoModel = try? await call(RPC.hostInfo, [:]) {
             hostInfo = info
         }
+    }
+
+    func refreshAll() async {
+        guard link.isOnline else { return }
+        await refreshHostInfo()
         if let ws: [WorkspaceInfo] = try? await call(RPC.workspaceList, [:]) {
             workspaces = ws
         }
