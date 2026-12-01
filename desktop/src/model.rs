@@ -633,8 +633,13 @@ pub struct App {
     /// Archived sessions (Settings › Archived), once asked for.
     pub archived: Vec<Session>,
     pub archive_search: TextEdit,
-    /// A live session waiting for "Archive ends the session" to be confirmed.
-    pub confirm_archive: Option<String>,
+    /// Sessions archived here that the host hasn't answered for yet: what it says about them
+    /// meanwhile (a live one ending first) doesn't bring them back to the list.
+    pub archiving: HashSet<String>,
+    /// The transcript's viewport, `[x, y, w, h]` in window points.
+    pub transcript_rect: [f32; 4],
+    /// The transcript is scrolled more than a screen down from its start: the Top button shows.
+    pub far_from_top: bool,
     /// The New session sheet's "Make … the default for …" box.
     pub make_default: bool,
     /// This computer's name, for the sidebar's host line.
@@ -897,7 +902,9 @@ pub fn init() -> App {
         search: TextEdit::new(""),
         archived: vec![],
         archive_search: TextEdit::new(""),
-        confirm_archive: None,
+        archiving: HashSet::new(),
+        transcript_rect: [0.0; 4],
+        far_from_top: false,
         make_default: false,
         hostname: String::new(),
         sel_agent: None,
@@ -1146,14 +1153,10 @@ impl App {
         self.act("Change the default login", m::WORKSPACE_SET_DEFAULT_AGENT, params, Refresh::Workspaces);
     }
 
-    /// Archive a session: a live one asks first (the host ends it), an ended one goes at once.
+    /// Archive a session at once, live or ended (the host ends a live one first), as the phone
+    /// does: it leaves the list before the host answers, and comes back if archiving fails.
     pub fn archive(&mut self, id: &str) {
-        let Some(sess) = self.sessions.iter().find(|x| x.session_id == id) else { return };
-        if !sess.state.is_terminal() && self.confirm_archive.as_deref() != Some(id) {
-            self.confirm_archive = Some(id.to_string());
-            return;
-        }
-        self.confirm_archive = None;
+        let Some(i) = self.sessions.iter().position(|x| x.session_id == id) else { return };
         // Select the next session (or the empty state) before it leaves the list.
         if self.screen == Screen::Session(id.to_string()) {
             let order = self.sidebar_order();
@@ -1164,7 +1167,12 @@ impl App {
                 None => self.screen = Screen::Home,
             }
         }
-        self.act("Archive session", m::SESSION_ARCHIVE, json!({"session_id": id}), Refresh::Archived);
+        let mut sess = self.sessions.remove(i);
+        sess.archived_at = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0));
+        self.archived.retain(|x| x.session_id != id);
+        self.archived.insert(0, sess);
+        self.archiving.insert(id.to_string());
+        self.call(Tag::Archive(id.to_string()), m::SESSION_ARCHIVE, json!({"session_id": id}));
     }
 
     /// Archive every ended session in a workspace.
@@ -1246,7 +1254,6 @@ impl App {
         self.settings = None;
         self.shortcuts_open = false;
         self.menu = None;
-        self.confirm_archive = None;
         self.auto_open = false;
         self.confirm_delete_auto = None;
         self.confirm_rotate = None;
@@ -1698,7 +1705,6 @@ impl App {
         self.session_rename = None;
         self.agent_open = None;
         self.hover_row = None;
-        self.confirm_archive = None;
         self.confirm_delete_auto = None;
         self.confirm_rotate = None;
         self.confirm_delete_note = None;
@@ -1879,6 +1885,7 @@ impl App {
         self.menu = None;
         self.viewing = None;
         self.chat_selection = None;
+        self.far_from_top = false;
         if self.session_rename.as_deref() != Some(id) {
             self.session_rename = None;
         }
@@ -2100,6 +2107,31 @@ impl App {
         self.prompt.focused = true;
         tx.clear_text_selection();
         tx.focus("prompt", false);
+        // The caret is under the new quote at the end: show it there, not wherever the box was
+        // scrolled to, so what's typed next is in view.
+        tx.scroll_to_bottom_instant("prompt");
+    }
+
+    /// Scroll the open session's transcript to its first message (`top`) or its latest.
+    pub fn scroll_transcript(&mut self, top: bool, tx: &mut rune::Tx) {
+        if top {
+            self.far_from_top = false;
+            tx.scroll_to("transcript", 0.0, 0.0);
+        } else {
+            tx.scroll_to_bottom("transcript");
+        }
+    }
+
+    /// Where the transcript's start is drawn (the marker at its top), as it scrolls: past a
+    /// screen down, the Top button shows.
+    pub fn transcript_start_moved(&mut self, y: f32, tx: &mut rune::Tx) {
+        let [_, top, _, h] = self.transcript_rect;
+        let far = h > 0.0 && y < top - h;
+        if far == self.far_from_top {
+            tx.live_only();
+        } else {
+            self.far_from_top = far;
+        }
     }
 
     /// Put the open session's last prompt back in the empty composer. True if there was one.
@@ -2543,7 +2575,7 @@ impl App {
                 }
                 (Tag::Sessions, Ok(v)) => {
                     let all: Vec<Session> = parse(v).unwrap_or_default();
-                    self.sessions = all.into_iter().filter(|s| s.archived_at.is_none()).collect();
+                    self.sessions = all.into_iter().filter(|s| s.archived_at.is_none() && !self.archiving.contains(&s.session_id)).collect();
                     self.mark_seen(true);
                 }
                 (Tag::Archived, Ok(v)) => {
@@ -2905,6 +2937,27 @@ impl App {
                 }
                 (Tag::AgentLoginCode, Err(e)) => self.error = Some(format!("The code could not be handed over: {}", e.message)),
                 (Tag::Action { refresh, .. }, Ok(_)) => self.refresh(refresh),
+                (Tag::Archive(id), Ok(v)) => {
+                    self.archiving.remove(&id);
+                    if let Some(s) = parse::<Session>(v).filter(|s| s.archived_at.is_some()) {
+                        match self.archived.iter_mut().find(|x| x.session_id == id) {
+                            Some(x) => *x = s,
+                            None => self.archived.insert(0, s),
+                        }
+                    }
+                }
+                (Tag::Archive(id), Err(e)) => {
+                    self.archiving.remove(&id);
+                    self.error = Some(format!("Archive session failed: {}", e.message));
+                    // Back in the list as it was; the host's lists then say how it is now.
+                    if let Some(i) = self.archived.iter().position(|x| x.session_id == id) {
+                        let mut s = self.archived.remove(i);
+                        s.archived_at = None;
+                        self.upsert_session(s);
+                    }
+                    self.call(Tag::Sessions, m::SESSION_LIST, json!({}));
+                    self.refresh(Refresh::Archived);
+                }
                 (Tag::Subscribed(id), Err(e)) => {
                     self.subscribed.remove(&id);
                     self.error = Some(format!("Could not open the session: {}", e.message));
@@ -3577,8 +3630,14 @@ impl App {
                     }
                     let waiting = s.state == SessionState::WaitingApproval;
                     let was = self.session(&s.session_id).map(|x| x.state == SessionState::WaitingApproval).unwrap_or(false);
-                    // Archived sessions leave the list (and come back when unarchived).
-                    if s.archived_at.is_some() {
+                    // Archived sessions leave the list (and come back when unarchived). One
+                    // being archived here stays archived while the host ends it.
+                    let archiving = self.archiving.contains(&s.session_id);
+                    if s.archived_at.is_some() || archiving {
+                        let mut s = s;
+                        if archiving {
+                            s.archived_at = s.archived_at.or_else(|| self.archived.iter().find(|x| x.session_id == s.session_id).and_then(|x| x.archived_at));
+                        }
                         self.sessions.retain(|x| x.session_id != s.session_id);
                         match self.archived.iter_mut().find(|x| x.session_id == s.session_id) {
                             Some(x) => *x = s,

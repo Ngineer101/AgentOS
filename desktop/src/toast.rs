@@ -97,15 +97,29 @@ fn act(sh: &Shown) -> impl Fn(&mut App, &mut Tx) + 'static {
     }
 }
 
-fn mac_toast(t: &Theme, sh: &Shown) -> El {
-    let (glyph, color) = match sh.kind {
-        ToastKind::Info => (&ic::INFO, t.accent),
-        ToastKind::Error => (&ic::ERROR, t.danger),
-        ToastKind::Approval => (&ic::WARN, t.warn),
+/// A toast's fill: solid and in its kind's colour (blue, amber for a request, red for an error),
+/// so it stands out from the dark window rather than sitting grey on grey, where it was easy
+/// to miss. White text reads on all three.
+fn fill(t: &Theme, kind: ToastKind) -> Color {
+    let hex = match (kind, t.mac()) {
+        (ToastKind::Info, true) => "#0a64d6",
+        (ToastKind::Info, false) => "#1c71d8",
+        (ToastKind::Approval, _) => "#b35c00",
+        (ToastKind::Error, true) => "#c4302b",
+        (ToastKind::Error, false) => "#c01c28",
     };
-    let mut body = col().grow(1.0).min_w(0.0).gap(8.0).child(text(sh.text.clone()).font(TextStyle::new(12.0, 400.0).lh(16.0)).color(t.text).wrap_anywhere().selectable(true));
+    rune::color::hex(hex).unwrap_or(t.accent)
+}
+
+fn mac_toast(t: &Theme, sh: &Shown) -> El {
+    let glyph = match sh.kind {
+        ToastKind::Info => &ic::INFO,
+        ToastKind::Error => &ic::ERROR,
+        ToastKind::Approval => &ic::WARN,
+    };
+    let mut body = col().grow(1.0).min_w(0.0).gap(8.0).child(text(sh.text.clone()).font(TextStyle::new(12.0, 400.0).lh(16.0)).color(Color::WHITE).wrap_anywhere().selectable(true));
     if let Some(a) = sh.action {
-        body = body.child(row().gap(6.0).child(t.small_button_tx(a, act(sh)).key(format!("{}-action", sh.key))));
+        body = body.child(row().gap(6.0).child(action_button(t, sh, a)));
     }
     let close = row()
         .key(format!("{}-close", sh.key))
@@ -115,7 +129,7 @@ fn mac_toast(t: &Theme, sh: &Shown) -> El {
         .label("Dismiss")
         .help("Dismiss")
         .on_press(dismiss(sh))
-        .child(icon(&ic::XMARK_CIRCLE, 14.0).color(Color::WHITE.alpha(0.25)));
+        .child(icon(&ic::XMARK_CIRCLE, 14.0).color(Color::WHITE.alpha(0.7)));
     row()
         .key(sh.key.clone())
         .w_full()
@@ -125,12 +139,12 @@ fn mac_toast(t: &Theme, sh: &Shown) -> El {
         .pr(10.0)
         .py(11.0)
         .radius(t.card_radius)
-        .fill(rune::color::hex("#323234").unwrap_or(Color::BLACK).alpha(0.97))
-        .border(0.5, Color::WHITE.alpha(0.16))
-        .shadow(8.0, 28.0, Color::BLACK.alpha(0.45))
+        .fill(fill(t, sh.kind))
+        .border(0.5, Color::WHITE.alpha(0.30))
+        .shadow(8.0, 28.0, Color::BLACK.alpha(0.55))
         .role(if sh.kind == ToastKind::Error { "alert" } else { "status" })
         .label(sh.text.clone())
-        .child(icon(glyph, 16.0).color(color).mt(0.0))
+        .child(icon(glyph, 16.0).color(Color::WHITE).mt(0.0))
         .child(body)
         .child(close)
 }
@@ -146,11 +160,12 @@ fn gnome_toast(t: &Theme, sh: &Shown) -> El {
         .pr(6.0)
         .py(5.0)
         .radius(t.card_radius)
-        .fill(rune::color::hex("#3c3c40").unwrap_or(Color::BLACK))
-        .shadow(4.0, 18.0, Color::BLACK.alpha(0.4))
+        .fill(fill(t, sh.kind))
+        .border(1.0, Color::WHITE.alpha(0.22))
+        .shadow(4.0, 18.0, Color::BLACK.alpha(0.55))
         .role(if sh.kind == ToastKind::Error { "alert" } else { "status" })
         .label(sh.text.clone())
-        .child(text(sh.text.clone()).font(TextStyle::new(14.5, 400.0).lh(20.0)).color(if sh.kind == ToastKind::Error { t.danger } else { t.text }).wrap_anywhere().shrink().min_w(0.0).mr(6.0));
+        .child(text(sh.text.clone()).font(TextStyle::new(14.5, 400.0).lh(20.0)).color(Color::WHITE).wrap_anywhere().shrink().min_w(0.0).mr(6.0));
     if let Some(a) = sh.action {
         r = r.child(
             row()
@@ -162,10 +177,11 @@ fn gnome_toast(t: &Theme, sh: &Shown) -> El {
                 .role("button")
                 .label(a)
                 .focusable(true)
-                .hover(Color::WHITE.alpha(0.08))
-                .press(Color::WHITE.alpha(0.14))
+                .fill(Color::WHITE.alpha(0.16))
+                .hover(Color::WHITE.alpha(0.26))
+                .press(Color::WHITE.alpha(0.34))
                 .on_press_tx(act(sh))
-                .child(text(a).font(TextStyle::new(14.5, MEDIUM)).color(t.text)),
+                .child(text(a).font(TextStyle::new(14.5, MEDIUM)).color(Color::WHITE)),
         );
     }
     r.child(
@@ -177,8 +193,26 @@ fn gnome_toast(t: &Theme, sh: &Shown) -> El {
             .role("button")
             .label("Dismiss")
             .focusable(true)
-            .hover(Color::WHITE.alpha(0.08))
+            .hover(Color::WHITE.alpha(0.16))
             .on_press(dismiss(sh))
-            .child(icon(&ic::CLOSE, 10.0).color(t.text)),
+            .child(icon(&ic::CLOSE, 10.0).color(Color::WHITE)),
     )
+}
+
+/// The macOS toast's button: a small push button lightened on the coloured fill.
+fn action_button(t: &Theme, sh: &Shown, a: &'static str) -> El {
+    row()
+        .key(format!("{}-action", sh.key))
+        .h(22.0)
+        .px(10.0)
+        .center_y()
+        .radius(t.btn_radius)
+        .role("button")
+        .label(a)
+        .focusable(true)
+        .fill(Color::WHITE.alpha(0.20))
+        .hover(Color::WHITE.alpha(0.30))
+        .press(Color::WHITE.alpha(0.38))
+        .on_press_tx(act(sh))
+        .child(text(a).font(TextStyle::new(12.0, MEDIUM)).color(Color::WHITE))
 }

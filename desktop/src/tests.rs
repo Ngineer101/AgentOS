@@ -557,13 +557,14 @@ fn archiving_and_default_logins() {
     pump(&mut app, |a| matches!(&a.screen, Screen::Session(id) if *id != first && *id != second) && idle(a));
     let Screen::Session(third) = app.screen.clone() else { unreachable!() };
 
-    // Archiving the open, live session asks first; confirming selects another one.
+    // Archiving the open, live session takes it off the list at once, before the host has
+    // answered, and selects another one; the host ending it first doesn't bring it back.
     commands::run(&mut app, Cmd::Archive, &mut tx);
-    assert_eq!(app.confirm_archive.as_deref(), Some(third.as_str()), "a live session asks first");
-    app.archive(&third);
-    assert!(app.confirm_archive.is_none());
+    assert!(!app.sessions.iter().any(|s| s.session_id == third), "it leaves the list at once");
+    assert!(app.archiving.contains(&third));
     assert_ne!(app.screen, Screen::Session(third.clone()), "another session is selected");
-    pump(&mut app, |a| !a.sessions.iter().any(|s| s.session_id == third));
+    pump(&mut app, |a| a.archiving.is_empty());
+    assert!(!app.sessions.iter().any(|s| s.session_id == third), "the host's answers left it archived");
     app.open_settings(model::Tab::Archived);
     pump(&mut app, |a| a.archived.iter().any(|s| s.session_id == third && s.archived_at.is_some() && s.state.is_terminal()));
     assert!(!app.sidebar_order().contains(&third));
@@ -577,7 +578,7 @@ fn archiving_and_default_logins() {
     app.act("End session", agenthost_proto::methods::SESSION_END, serde_json::json!({"session_id": first}), bridge::Refresh::None);
     pump(&mut app, |a| a.session(&first).is_some_and(|s| s.state.is_terminal()));
     app.archive_ended(QUICK_WORKSPACE_ID);
-    assert!(app.confirm_archive.is_none());
+    assert!(!app.sessions.iter().any(|s| s.session_id == first));
     pump(&mut app, |a| !a.sessions.iter().any(|s| s.session_id == first));
     assert!(app.error.is_none(), "{:?}", app.error);
 }
@@ -2471,7 +2472,8 @@ fn compact_sidebar_lays_out_and_clicks_through() {
         let mut ui = open("sidebar-hover", look);
         assert!(ui.find("pin-ses_2").is_some() && ui.find("archive-ses_2").is_some(), "{look:?}");
         click(&mut ui, "archive-ses_2");
-        assert!(state(&mut ui, &|s| s.confirm_archive.as_deref() == Some("ses_2")), "{look:?}: a live one asks first");
+        assert!(state(&mut ui, &|s| !s.sessions.iter().any(|x| x.session_id == "ses_2") && s.archived.iter().any(|x| x.session_id == "ses_2" && x.archived_at.is_some())), "{look:?}: a live one goes at once too");
+        assert!(ui.find("ses_2").is_none(), "{look:?}: its row is gone");
         assert!(state(&mut ui, &|s| s.screen == Screen::Session("ses_1".into())), "{look:?}: the row didn't open");
         let mut ui = open("sidebar-hover", look);
         click(&mut ui, "pin-ses_2");
@@ -5172,5 +5174,156 @@ fn settings_offer_to_sign_a_login_in_and_show_the_one_that_waits() {
         ui.frame(0.016);
         ui.frame(0.016);
         assert!(ui.find("sign-in-panel").is_none(), "{look:?}: Cancel left the panel");
+    }
+}
+
+// ---- small session improvements ----------------------------------------------------------
+
+fn session_changed(s: &Session) -> bridge::FromHost {
+    bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification { jsonrpc: "2.0".into(), method: agenthost_proto::methods::N_SESSION_CHANGED.into(), params: serde_json::to_value(s).unwrap() })
+}
+
+/// Archiving is instant, as on the phone: a live session leaves the list before the host
+/// answers, what the host says while ending it doesn't bring it back, and a failure does.
+#[test]
+fn archiving_is_instant_and_undone_if_the_host_refuses() {
+    let mut app = demo("session");
+    let live = app.sessions.iter().find(|x| !x.state.is_terminal()).unwrap().clone();
+    let id = live.session_id.clone();
+    app.archive(&id);
+    assert!(!app.sessions.iter().any(|x| x.session_id == id), "off the list at once");
+    assert!(app.archived.iter().any(|x| x.session_id == id && x.archived_at.is_some()));
+    // The host ends it before archiving it: that change keeps it archived here.
+    let mut ended = live.clone();
+    ended.state = SessionState::Ended;
+    app.apply(session_changed(&ended));
+    assert!(!app.sessions.iter().any(|x| x.session_id == id), "ending it doesn't bring it back");
+    assert!(app.archived.iter().any(|x| x.session_id == id && x.archived_at.is_some() && x.state == SessionState::Ended));
+    // A failure puts it back in the list and says so.
+    app.apply(bridge::FromHost::Reply { tag: bridge::Tag::Archive(id.clone()), result: Err(agenthost_proto::jsonrpc::RpcError { code: -32000, message: "busy".into(), data: None }) });
+    assert!(app.sessions.iter().any(|x| x.session_id == id && x.archived_at.is_none()), "back in the list");
+    assert!(!app.archived.iter().any(|x| x.session_id == id));
+    assert!(app.archiving.is_empty());
+    assert_eq!(app.error.as_deref(), Some("Archive session failed: busy"));
+    // Success keeps the host's copy.
+    app.archive(&id);
+    let mut done = ended.clone();
+    done.archived_at = Some(42);
+    app.apply(bridge::FromHost::Reply { tag: bridge::Tag::Archive(id.clone()), result: Ok(serde_json::to_value(&done).unwrap()) });
+    assert!(app.archiving.is_empty() && !app.sessions.iter().any(|x| x.session_id == id));
+    assert_eq!(app.archived.iter().find(|x| x.session_id == id).and_then(|x| x.archived_at), Some(42));
+}
+
+fn ui_scene(scene: &'static str, look: crate::look::Look, size: (f32, f32)) -> rune::Runtime<model::App> {
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let mut ui = crate::app().headless_runtime(size, rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+    ui.update(move |s, _| {
+        f(s);
+        s.look = look;
+    });
+    for _ in 0..4 {
+        ui.frame(0.016);
+    }
+    ui
+}
+
+fn ui_state(ui: &mut rune::Runtime<model::App>, f: impl Fn(&model::App) -> bool + 'static) -> bool {
+    let r = std::rc::Rc::new(std::cell::Cell::new(false));
+    let r2 = r.clone();
+    ui.update_if(move |s, _| {
+        r2.set(f(s));
+        false
+    });
+    r.get()
+}
+
+/// Replying to a passage when the message is already longer than the box shows scrolls the
+/// box to the end, where the caret is, so what's typed next is in view.
+#[test]
+fn a_reply_scrolls_the_composer_to_the_caret() {
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    for look in [crate::look::Look::Mac, crate::look::Look::Gnome] {
+        let mut ui = ui_scene("session", look, (1280.0, 800.0));
+        let long: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+        ui.update(move |s, tx| {
+            s.prompt.replace_text(long.clone());
+            s.prompt.set_selection(0, 0);
+            tx.focus("prompt", false);
+        });
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+        ui.update(|_, tx| tx.scroll_to_instant("prompt", 0.0, 0.0));
+        ui.frame(0.016);
+        assert_eq!(ui.scroll_at_bottom("composer-box/scroll"), Some(false), "{look:?}: the box starts scrolled to its top");
+        ui.update(|s, tx| {
+            s.chat_selection = Some("The flaky part was the sleep.".into());
+            s.reply_to_selection(tx);
+        });
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+        assert!(ui_state(&mut ui, |s| s.prompt.text.ends_with("> The flaky part was the sleep.\n\n")));
+        assert_eq!(ui.scroll_at_bottom("composer-box/scroll"), Some(true), "{look:?}: the caret under the quote is in view");
+    }
+}
+
+/// A long transcript scrolled up past a screen shows a Top button over it, which scrolls it
+/// back to the first message; ⌘↑ / Ctrl+Home does the same, and ⌘↓ / Ctrl+End goes back down.
+#[test]
+fn the_top_button_scrolls_a_long_transcript_to_its_start() {
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    for look in [crate::look::Look::Mac, crate::look::Look::Gnome] {
+        // A short window, so the demo transcript is many screens long.
+        let mut ui = ui_scene("session", look, (1280.0, 420.0));
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+        assert_eq!(ui.scroll_at_bottom("transcript"), Some(true), "{look:?}: opens at the latest");
+        assert!(ui_state(&mut ui, |s| s.far_from_top), "{look:?}: far from the start");
+        assert!(ui.find("to-top").is_some(), "{look:?}: the Top button shows");
+        let (x, y) = ui.find("to-top").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        for _ in 0..120 {
+            ui.frame(0.016);
+        }
+        assert!(ui_state(&mut ui, |s| !s.far_from_top), "{look:?}: back at the start");
+        assert!(ui.find("to-top").is_none(), "{look:?}: the button goes at the top");
+        assert_eq!(ui.scroll_at_bottom("transcript"), Some(false));
+        // The keys: to the bottom, then the top again.
+        ui.update(|s, tx| commands::run(s, Cmd::ScrollBottom, tx));
+        for _ in 0..120 {
+            ui.frame(0.016);
+        }
+        assert_eq!(ui.scroll_at_bottom("transcript"), Some(true), "{look:?}: back at the latest");
+        assert!(ui_state(&mut ui, |s| s.far_from_top));
+        ui.update(|s, tx| commands::run(s, Cmd::ScrollTop, tx));
+        for _ in 0..120 {
+            ui.frame(0.016);
+        }
+        assert!(ui_state(&mut ui, |s| !s.far_from_top), "{look:?}: the key went to the top");
+    }
+}
+
+/// Ctrl+Home / ⌘↑ in a message being written moves its caret, as in any text field; in an
+/// empty composer they scroll the transcript.
+#[test]
+fn the_scroll_keys_leave_a_message_being_written_alone() {
+    use crate::look::Look;
+    for look in [Look::Mac, Look::Gnome] {
+        let mut app = demo("session");
+        app.look = look;
+        let none = rune::Mods::default();
+        let ev = if look.mac() { rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods { logo: true, ..none } } } else { rune::KeyEvent { key: rune::Key::Home, mods: rune::Mods { cmd: true, ctrl: true, ..none } } };
+        let mut tx = rune::Tx::default();
+        app.prompt.focused = true;
+        app.prompt.replace_text("half a thought");
+        assert!(!commands::on_key(&mut app, &ev, &mut tx), "{look:?}: the field keeps the key");
+        app.prompt.replace_text("");
+        app.far_from_top = true;
+        assert!(commands::on_key(&mut app, &ev, &mut tx), "{look:?}: an empty composer scrolls");
+        assert!(!app.far_from_top);
     }
 }

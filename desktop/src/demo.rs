@@ -1190,10 +1190,6 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         s.make_default = true;
         s.new_open = true;
     }),
-    ("confirm-archive", |s| {
-        session(s);
-        s.confirm_archive = Some("ses_1".into());
-    }),
     ("row-menu", |s| {
         session(s);
         s.menu = Some(Menu::Row("ses_3".into(), 120.0, 320.0));

@@ -43,6 +43,10 @@ pub enum Cmd {
     RenameSession,
     /// Copy the session's worktree branch name.
     CopyBranch,
+    /// Scroll the open session's transcript to its first message.
+    ScrollTop,
+    /// Scroll the open session's transcript to its latest message.
+    ScrollBottom,
     Shortcuts,
     MainMenu,
     PairPhone,
@@ -52,7 +56,7 @@ pub enum Cmd {
     Quit,
 }
 
-const KEYED: [Cmd; 27] = [
+const KEYED: [Cmd; 29] = [
     Cmd::Archive,
     Cmd::NewSession,
     Cmd::QuickTask,
@@ -80,6 +84,8 @@ const KEYED: [Cmd; 27] = [
     Cmd::PairPhone,
     Cmd::PairRemoteHost,
     Cmd::CheckHost,
+    Cmd::ScrollTop,
+    Cmd::ScrollBottom,
 ];
 
 /// The chord for `cmd` in `look`, as `Chord::parse` reads it.
@@ -111,6 +117,9 @@ pub fn chord(look: Look, cmd: Cmd) -> Option<String> {
         // ⌘⌫ would be "delete to the line's start" in the composer; ⌃⌘A is Mail's Archive.
         Cmd::Archive => if mac { "ctrl+super+a" } else { "ctrl+alt+a" }.into(),
         Cmd::ShowFolder if mac => "super+alt+r".into(),
+        // Where a document view keeps its ends: ⌘↑ ⌘↓ on a Mac, Ctrl+Home Ctrl+End elsewhere.
+        Cmd::ScrollTop => if mac { "super+up" } else { "ctrl+home" }.into(),
+        Cmd::ScrollBottom => if mac { "super+down" } else { "ctrl+end" }.into(),
         Cmd::Shortcuts if !mac => "ctrl+shift+/".into(),
         Cmd::MainMenu if !mac => "f10".into(),
         Cmd::Quit if !mac => "ctrl+q".into(),
@@ -144,6 +153,8 @@ pub fn label(look: Look, cmd: Cmd) -> String {
         Cmd::ToggleFiles => if mac { "⇧⌘E" } else { "Ctrl+Shift+E" },
         Cmd::Archive => if mac { "⌃⌘A" } else { "Ctrl+Alt+A" },
         Cmd::ShowFolder => if mac { "⌥⌘R" } else { "" },
+        Cmd::ScrollTop => if mac { "⌘↑" } else { "Ctrl+Home" },
+        Cmd::ScrollBottom => if mac { "⌘↓" } else { "Ctrl+End" },
         Cmd::Shortcuts => if mac { "" } else { "Ctrl+?" },
         Cmd::MainMenu => if mac { "" } else { "F10" },
         Cmd::Quit => if mac { "⌘Q" } else { "Ctrl+Q" },
@@ -208,16 +219,21 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     // Escape leaves Settings when nothing over them takes the key (a sheet has its own).
-    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.settings.is_some() && s.pairing.is_none() && !s.new_open && !s.shortcuts_open && s.confirm_archive.is_none() && !s.auto_open && s.viewing.is_none() {
+    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.settings.is_some() && s.pairing.is_none() && !s.new_open && !s.shortcuts_open && !s.auto_open && s.viewing.is_none() {
         crate::settings::close(s);
         return true;
     }
     // Escape closes the agent panel when nothing over it takes the key.
-    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.agent_visible() && !s.new_open && s.settings.is_none() && !s.shortcuts_open && s.confirm_archive.is_none() && !s.auto_open && s.viewing.is_none() {
+    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.agent_visible() && !s.new_open && s.settings.is_none() && !s.shortcuts_open && !s.auto_open && s.viewing.is_none() {
         s.close_agent();
         return true;
     }
+    // In a message being written those keys move the caret to its ends, as in any text field.
+    let writing = s.prompt.focused && !s.prompt.text.is_empty();
     for cmd in KEYED {
+        if matches!(cmd, Cmd::ScrollTop | Cmd::ScrollBottom) && writing {
+            continue;
+        }
         if cmd != Cmd::Send && matches(look, cmd, ev, tx) {
             run(s, cmd, tx);
             return true;
@@ -372,6 +388,11 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
         }
         Cmd::RenameSession => s.start_session_rename(),
+        Cmd::ScrollTop | Cmd::ScrollBottom => {
+            if matches!(s.screen, Screen::Session(_)) {
+                s.scroll_transcript(cmd == Cmd::ScrollTop, tx);
+            }
+        }
         Cmd::CopyBranch => {
             if let Some(b) = session.and_then(|x| x.worktree).map(|w| w.branch) {
                 copy_branch(s, &b, tx);
@@ -456,7 +477,7 @@ pub fn menu_table() -> Vec<(Option<&'static str>, Option<&'static str>, Option<&
         (Some("Rename Session…"), Some("Session"), None, |s, tx| run(s, Cmd::RenameSession, tx)),
         (Some("Copy Branch Name"), Some("Session"), None, |s, tx| run(s, Cmd::CopyBranch, tx)),
         (Some("Show Session Folder in Finder"), Some("Session"), Some("alt+cmd+r"), |s, tx| run(s, Cmd::ShowFolder, tx)),
-        (Some("Archive Session…"), Some("Session"), Some("ctrl+cmd+a"), |s, tx| run(s, Cmd::Archive, tx)),
+        (Some("Archive Session"), Some("Session"), Some("ctrl+cmd+a"), |s, tx| run(s, Cmd::Archive, tx)),
         (Some("Automations"), Some("View"), None, |s, _| s.open_automations()),
         (Some("Archived Sessions…"), Some("View"), None, |s, _| s.open_settings(Tab::Archived)),
         (Some("Toggle Sidebar"), Some("View"), Some("ctrl+cmd+s"), |s, tx| run(s, Cmd::ToggleSidebar, tx)),
@@ -466,6 +487,9 @@ pub fn menu_table() -> Vec<(Option<&'static str>, Option<&'static str>, Option<&
         (Some("Toggle Changes"), Some("View"), Some("shift+cmd+g"), |s, tx| run(s, Cmd::ToggleChanges, tx)),
         (Some("Toggle Files"), Some("View"), Some("shift+cmd+e"), |s, tx| run(s, Cmd::ToggleFiles, tx)),
         (Some("Find Session"), Some("View"), Some("cmd+f"), |s, tx| run(s, Cmd::Search, tx)),
+        (None, Some("View"), None, noop),
+        (Some("Scroll to Top"), Some("View"), Some("cmd+up"), |s, tx| run(s, Cmd::ScrollTop, tx)),
+        (Some("Scroll to Bottom"), Some("View"), Some("cmd+down"), |s, tx| run(s, Cmd::ScrollBottom, tx)),
     ]
 }
 

@@ -31,7 +31,9 @@ installed family (the look's own font fills in what it lacks).
   blocked hosts with "Allow for <workspace>", approvals inline with
   Deny ⌥⌘D / Approve ⌥⌘A (Alt+D / Alt+A). The toolbar has a status capsule
   (macOS) or the window an approval banner (GNOME), and a session menu.
-  Opening a session puts the keyboard in its composer. While the agent works
+  Opening a session puts the keyboard in its composer. Scrolled more than a
+  screen up, a Top pill over the transcript goes back to the first message
+  (⌘↑ / Ctrl+Home; ⌘↓ / Ctrl+End to the latest, when the composer is empty). While the agent works
   the composer's send button stops the turn (⌘. / Ctrl+.). The composer
   attaches files (an image shows a small picture of itself, so pasted ones
   can be told apart), dictates, and shows its keys; ↑ in an
@@ -110,7 +112,7 @@ installed family (the look's own font fills in what it lacks).
   webhook sender and secret, what runs without asking, and the longest a run
   may take. Sessions that are runs show a small clock in the sidebar.
 - **Archive** (⌃⌘A / Ctrl+Alt+A, the Session and "…" menus, row context
-  menus): hides a session; a live one asks first, since archiving ends it.
+  menus, a hovered row): hides a session at once; a live one ends first (the host does it).
 - **Settings** (⌘, / Ctrl+,): General (connection, host, sandbox, voice,
   relay, Re-run checks), Agents (logins and profiles), Workspaces (network
   rules, extra hosts, connectors, project folders), Connectors (add with URL
@@ -156,7 +158,7 @@ cargo run --release
 AGENTHOST_DESKTOP_OFFLINE=1 AGENTHOST_DESKTOP_LOOK=macos cargo run -- --snap s.png --scene session --size 1280x800
 #   scenes: sidebar sidebar-search sidebar-collapsed sidebar-hover sidebar-jump
 #           session session-compose session-voice-download session-no-sidebar session-menu main-menu
-#           home new new-other-login new-login-menu confirm-archive row-menu failed
+#           home new new-other-login new-login-menu row-menu failed
 #           settings-archived archived-open settings-general settings-agents settings-agents-add
 #           settings-workspaces settings-connectors settings-connectors-add settings-devices
 #           pairing pairing-confirm shortcuts offline offline-home

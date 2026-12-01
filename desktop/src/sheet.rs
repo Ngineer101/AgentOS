@@ -395,6 +395,7 @@ pub fn shortcut_sections(s: &App) -> Vec<(&'static str, Vec<(&'static str, Strin
                 ("Go to session 1–9", jump),
                 ("Search sessions", l(Cmd::Search)),
                 ("Archive session", l(Cmd::Archive)),
+                ("Scroll to the top / bottom", format!("{} {}", l(Cmd::ScrollTop), l(Cmd::ScrollBottom))),
             ],
         ),
         ("Approvals", vec![("Approve request", l(Cmd::Approve)), ("Deny request", l(Cmd::Deny)), ("Next waiting approval", l(Cmd::NextApproval))]),
@@ -488,33 +489,4 @@ pub fn shortcuts(s: &App, t: &Theme) -> El {
         )
         .child(row().w_full().gap(40.0).px(36.0).pt(12.0).pb(28.0).items_start().child(left).child(right));
     scrim("shortcuts-layer", 0.4, |s| s.shortcuts_open = false).padding(30.0).center().child(panel)
-}
-
-/// Asked before archiving a live session: archiving stops the agent.
-pub fn confirm_archive(s: &App, id: &str, t: &Theme) -> El {
-    let title = s.session(id).map(|x| x.title.clone().unwrap_or_else(|| s.login_label(x))).unwrap_or_default();
-    let id2 = id.to_string();
-    let mac = t.mac();
-    let label = format!("Archive \u{201c}{}\u{201d}", crate::view::clip(&title, 60));
-    let buttons = row()
-        .w_full()
-        .gap(8.0)
-        .child(el().grow(1.0))
-        .child(t.button("Cancel", Btn::Default, None, |s| s.confirm_archive = None).key("cancel-archive"))
-        .child(t.button("Archive", Btn::Primary, None, move |s| s.archive(&id2)).key("confirm-archive").default_button());
-    let mut panel = col()
-        .key("archive-alert")
-        .role("alertdialog")
-        .label(label)
-        .w(if mac { 340.0 } else { 380.0 })
-        .gap(if mac { 12.0 } else { 16.0 })
-        .padding(if mac { 20.0 } else { 24.0 })
-        .fill(t.sheet)
-        .shadow(20.0, 50.0, Color::BLACK.alpha(0.5))
-        .modal(true, |s: &mut App| s.confirm_archive = None)
-        .child(text("Archive this session?").font(TextStyle::new(if mac { 13.0 } else { 16.0 }, MEDIUM)).color(t.text).wrap_anywhere())
-        .child(t.small("The agent stops and the session moves to Archived.").wrap_anywhere())
-        .child(buttons);
-    panel = if mac { panel.radius(t.dialog_radius).border(0.5, Color::WHITE.alpha(0.18)) } else { panel.radius(t.dialog_radius).border(1.0, Color::BLACK.alpha(0.6)) };
-    scrim("archive-layer", 0.32, |s| s.confirm_archive = None).center().child(panel)
 }

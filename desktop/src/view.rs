@@ -38,6 +38,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
     }
     let mut root = col().key("root").w_full().h_full().fill(t.window).child(body);
+    if let Some(b) = crate::session::to_top_button(s, &t, cx) {
+        root = root.child(b);
+    }
     if let Some(b) = crate::session::reply_button(s, &t, cx) {
         root = root.child(b);
     }
@@ -52,9 +55,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     if s.shortcuts_open {
         root = root.child(crate::sheet::shortcuts(s, &t));
-    }
-    if let Some(id) = &s.confirm_archive {
-        root = root.child(crate::sheet::confirm_archive(s, id, &t));
     }
     if s.auto_open {
         root = root.child(crate::automations::editor(s, &t));
@@ -793,7 +793,7 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
             end = end.child(button(format!("pin-{}", x.session_id), if pinned { &ic::UNPIN } else { &ic::PIN }, if pinned { "Unpin" } else { "Pin" }, Box::new(move |s| s.set_pinned(&id, !pinned))));
         }
         let id = x.session_id.clone();
-        end = end.child(button(format!("archive-{}", x.session_id), &ic::ARCHIVE, if ended { "Archive" } else { "Archive…" }, Box::new(move |s| s.archive(&id))));
+        end = end.child(button(format!("archive-{}", x.session_id), &ic::ARCHIVE, "Archive", Box::new(move |s| s.archive(&id))));
         end = end.mr(if mac { -6.0 } else { -8.0 });
     } else {
         if let Some(p) = pr {
@@ -1048,7 +1048,7 @@ fn capsule(s: &App, t: &Theme) -> Option<El> {
 fn row_menu(s: &mut App, id: &str, p: rune::PointerPress, tx: &mut Tx) {
     let Some(x) = s.session(id).cloned() else { return };
     if s.look.mac() && rune::popup_menu_supported() {
-        let mut archive = rune::PopupItem::new("archive", if x.state.is_terminal() { "Archive Session" } else { "Archive Session…" });
+        let mut archive = rune::PopupItem::new("archive", "Archive Session");
         if let Ok(k) = "ctrl+cmd+a".parse::<rune::Shortcut>() {
             archive = archive.key_equivalent(k);
         }
@@ -1080,14 +1080,13 @@ fn session_menu(s: &mut App, tx: &mut Tx) {
         return;
     }
     if s.look.mac() && rune::popup_menu_supported() {
-        let live = s.current().is_some_and(|x| !x.state.is_terminal());
         let key = |k: &str| k.parse::<rune::Shortcut>().ok();
         let mut folder = rune::PopupItem::new("folder", "Show Session Folder in Finder");
         if let Some(k) = key("alt+cmd+r") {
             folder = folder.key_equivalent(k);
         }
         let archived = s.current().is_some_and(|x| x.archived_at.is_some());
-        let mut archive = rune::PopupItem::new("archive", if live { "Archive Session…" } else { "Archive Session" }).enabled(!archived);
+        let mut archive = rune::PopupItem::new("archive", "Archive Session").enabled(!archived);
         if let Some(k) = key("ctrl+cmd+a") {
             archive = archive.key_equivalent(k);
         }
@@ -1290,7 +1289,7 @@ fn menu_layer(s: &App, t: &Theme) -> El {
                 Some(Item::new("Show Session Folder", keys(look, Cmd::ShowFolder), |s, tx| run(s, Cmd::ShowFolder, tx))),
                 Some(Item::new("Attach Files…", keys(look, Cmd::Attach), |s, tx| run(s, Cmd::Attach, tx)).enabled(live)),
                 None,
-                Some(Item::new(if live { "Archive Session…" } else { "Archive Session" }, keys(look, Cmd::Archive), |s, tx| run(s, Cmd::Archive, tx)).enabled(!archived)),
+                Some(Item::new("Archive Session", keys(look, Cmd::Archive), |s, tx| run(s, Cmd::Archive, tx)).enabled(!archived)),
             ]);
             let right = if t.mac() { 14.0 } else { 80.0 };
             layer = layer.child(menu_box(t, items, 260.0).pin(None, Some(t.toolbar_h - 2.0), Some(right), None));
@@ -1319,7 +1318,6 @@ fn menu_layer(s: &App, t: &Theme) -> El {
         Some(Menu::Row(id, x, y)) => {
             if let Some(sess) = s.session(id) {
                 let (a, c, ws, p) = (id.clone(), id.clone(), sess.workspace_id.clone(), id.clone());
-                let live = !sess.state.is_terminal();
                 let pinned = sess.pinned_at.is_some();
                 let mut items = vec![Some(Item::new("Open", String::new(), move |s, _| s.open_session(&a)))];
                 if s.has_pins() {
@@ -1327,7 +1325,7 @@ fn menu_layer(s: &App, t: &Theme) -> El {
                 }
                 items.extend([
                     None,
-                    Some(Item::new(if live { "Archive Session…" } else { "Archive Session" }, keys(look, Cmd::Archive), move |s, _| s.archive(&c))),
+                    Some(Item::new("Archive Session", keys(look, Cmd::Archive), move |s, _| s.archive(&c))),
                     Some(Item::new("Archive Ended Sessions Here", String::new(), move |s, _| s.archive_ended(&ws))),
                 ]);
                 layer = layer.child(menu_box(t, items, 280.0).pin(Some(*x), Some(*y), None, None));

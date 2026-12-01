@@ -208,6 +208,13 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_selection_change(|s: &mut App, c: &rune::SelectionChange, _: &mut Tx| s.transcript_selection(c))
+        // Where it sits, and where its start is drawn as it scrolls, say when the Top button
+        // shows ([`to_top_button`]).
+        .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
+            s.transcript_rect = r;
+            tx.live_only();
+        })
+        .child(el().key(format!("transcript-start-{id}")).w_full().h(0.0).on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| s.transcript_start_moved(r[1], tx)))
         .child(column(t, lines));
     col()
         .key("session")
@@ -267,6 +274,8 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
         .color(t.text)
         .placeholder(if matches!(s.mic, Mic::Recording(_)) { "Listening…".to_string() } else { format!("Reply to {agent}…") }, if mac { t.text3 } else { t.text2 })
         .caret(t.text, t.accent.alpha(0.35))
+        // Focused with the caret below what the box shows (a long message), it scrolls to it.
+        .reveal_caret_on_focus(true)
         .on_edit(|s: &mut App| &mut s.prompt)
         .on_submit(|s: &mut App, _: &mut Tx| s.send_prompt())
         // ⌘V / Ctrl+V: copied files and images become attachments; text pastes as text.
@@ -856,6 +865,40 @@ pub fn reply_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
             .on_press_tx(|s: &mut App, tx: &mut Tx| s.reply_to_selection(tx))
             .child(icon(&ic::REPLY, 13.0).color(t.text))
             .child(text("Reply").font(TextStyle::new(t.fs_small, 500.0)).color(t.text))
+            .pin(Some(x.round()), Some(y.round()), None, None),
+    )
+}
+
+/// Over the top of a transcript scrolled more than a screen down: a pill that takes it back
+/// to the first message (also ⌘↑ / Ctrl+Home).
+pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
+    if !s.far_from_top || s.menu.is_some() || !matches!(s.screen, crate::model::Screen::Session(_)) {
+        return None;
+    }
+    let vp = cx.layout_with("transcript", |r| r)?;
+    let (w, h) = (if t.mac() { 76.0 } else { 84.0 }, if t.mac() { 26.0 } else { 30.0 });
+    let x = vp[0] + (vp[2] - w) / 2.0;
+    let y = vp[1] + 10.0;
+    let tip = format!("Scroll to the first message ({})", crate::commands::label(s.look, crate::commands::Cmd::ScrollTop));
+    Some(
+        row()
+            .key("to-top")
+            .w(w)
+            .h(h)
+            .gap(5.0)
+            .center()
+            .radius(h / 2.0)
+            .fill(t.sheet)
+            .border(if t.mac() { 0.5 } else { 1.0 }, t.card_border)
+            .shadow(4.0, 14.0, Color::BLACK.alpha(0.3))
+            .role("button")
+            .label("Scroll to top")
+            .help(tip)
+            .hover(Color::WHITE.alpha(0.08))
+            .press(Color::WHITE.alpha(0.14))
+            .on_press_tx(|s: &mut App, tx: &mut Tx| s.scroll_transcript(true, tx))
+            .child(icon(&ic::ARROW_UP, 12.0).color(t.text))
+            .child(text("Top").font(TextStyle::new(t.fs_small, 500.0)).color(t.text))
             .pin(Some(x.round()), Some(y.round()), None, None),
     )
 }

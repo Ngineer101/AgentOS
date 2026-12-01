@@ -19,6 +19,7 @@ icon!(MORE_V, "ah-more-v", 16.0, r#"<circle cx="8" cy="3" r="1.5" fill="currentC
 icon!(CHEVRON_R, "ah-chev-r", 10.0, r#"<path d="M3.5 2l3 3-3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 icon!(CHEVRON_D, "ah-chev-d", 10.0, r#"<path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 icon!(CHEVRON_UP, "ah-chev-up", 14.0, r#"<path d="M3 9l4-4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(ARROW_UP, "ah-arrow-up", 12.0, r#"<path d="M6 10.5V1.8M2.2 5.6L6 1.8l3.8 3.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 icon!(CHEVRON_DOWN, "ah-chev-down", 14.0, r#"<path d="M3 5l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 icon!(UPDOWN, "ah-updown", 10.0, r#"<path d="M2.5 4L5 1.5 7.5 4M2.5 6L5 8.5 7.5 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 icon!(CHEVRON_L, "ah-chev-l", 10.0, r#"<path d="M6.5 2l-3 3 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);

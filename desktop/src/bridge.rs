@@ -35,6 +35,8 @@ pub enum Tag {
     Approvals,
     PairStart,
     SessionCreated,
+    /// `session.archive` for this session, which already left the list.
+    Archive(String),
     /// `connector.add`: opens sign-in straight away if the server needs it.
     ConnectorAdded,
     /// `connector.sign_in` for this connector: open the returned URL.
