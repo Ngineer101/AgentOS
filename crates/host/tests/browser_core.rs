@@ -43,6 +43,7 @@ fn open(root: &std::path::Path) -> (Arc<Host>, String) {
         kind: WorkspaceKind::Folder,
         network: NetworkProfile { presets: vec![NetworkPreset::Web], custom_hosts: vec![] },
         connectors: vec![],
+        skills: Default::default(),
         created_at: 0,
         default_agent: None,
         default_profile_id: None,

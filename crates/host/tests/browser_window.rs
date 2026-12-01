@@ -46,6 +46,7 @@ async fn the_browser_opens_as_a_window_and_comes_back_when_it_closes() {
         kind: WorkspaceKind::Folder,
         network: NetworkProfile::default(),
         connectors: vec![],
+        skills: Default::default(),
         created_at: 0,
         default_agent: None,
         default_profile_id: None,

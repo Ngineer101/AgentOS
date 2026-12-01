@@ -327,6 +327,22 @@ impl Conn {
                 Ok(json!({"removed": true}))
             }
 
+            m::SKILL_LIST => {
+                let lp: SkillListParams = params(p)?;
+                to_value(crate::skills::list_for(&h.ctx, lp.workspace_id.as_deref())?)
+            }
+            m::SKILL_READ => {
+                let rp: SkillReadParams = params(p)?;
+                to_value(crate::skills::read(&h.ctx, &rp.skill_id)?)
+            }
+            m::SKILL_APPROVE => to_value(crate::skills::approve(&h.ctx, params(p)?)?),
+            m::SKILL_UPDATE => to_value(crate::skills::update(&h.ctx, params(p)?)?),
+            m::SKILL_REVOKE => {
+                let id: IdParams = params(p)?;
+                crate::skills::revoke(&h.ctx, &id.id)?;
+                Ok(json!({"revoked": true}))
+            }
+
             m::WORKSPACE_LIST => to_value(h.ctx.store.workspace_list().map_err(internal)?),
             m::WORKSPACE_ADD => to_value(workspace_add(&h, params(p)?)?),
             m::WORKSPACE_UPDATE => to_value(workspace_update(&h, params(p)?)?),
@@ -1002,6 +1018,7 @@ pub fn workspace_add(h: &Host, p: WorkspaceAddParams) -> Result<Workspace, RpcEr
             .into_iter()
             .map(|c| c.connector_id)
             .collect(),
+        skills: Default::default(),
         created_at: now_ms(),
         default_agent: None,
         default_profile_id: None,
@@ -1050,7 +1067,7 @@ fn workspace_set_default_agent(
         .ok_or_else(|| RpcError::not_found("no such workspace"))
 }
 
-fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace, RpcError> {
+pub fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace, RpcError> {
     let mut w = h
         .ctx
         .store
@@ -1077,6 +1094,13 @@ fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace, Rpc
             }
         }
         w.connectors = c;
+    }
+    if let Some(ids) = p.skills {
+        crate::skills::check_enabled(&h.ctx, &ids)?;
+        w.skills.enabled = ids;
+    }
+    if let Some(on) = p.project_skills {
+        w.skills.project = on;
     }
     h.ctx.store.workspace_update(&w).map_err(internal)?;
     Ok(w)

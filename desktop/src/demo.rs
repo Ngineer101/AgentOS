@@ -20,6 +20,58 @@ fn ev(sid: &str, seq: i64, at: i64, kind: EventType, payload: Value) -> Event {
     Event { session_id: sid.into(), seq, kind, payload, ts: now() - 120_000 + at }
 }
 
+fn skill_warnings() -> Vec<String> {
+    vec![
+        "Includes a script the agent can run, inside the sandbox: scripts/fill_form.py".into(),
+        "Lets the agent use these tools without asking while it is in use: Bash(python:*), Read".into(),
+        "Tells the agent to download or install software: pip install".into(),
+    ]
+}
+
+/// Settings › Skills on a host that has them: one approved and on in a workspace, one on
+/// everywhere, one changed since approval, one not approved (with scripts), one uninstalled.
+fn skills(s: &mut App) {
+    base(s);
+    if let Some(i) = &mut s.info {
+        i.protocol_version = 16;
+    }
+    s.settings = Some(Tab::Skills);
+    let t = now();
+    let skill = |id: &str, description: &str, source: Option<&str>, state: SkillState, everywhere: bool, files: u32| Skill {
+        skill_id: format!("agents:{id}"),
+        name: id.to_string(),
+        description: description.to_string(),
+        path: format!("~/.agents/skills/{id}"),
+        source: source.map(str::to_string),
+        state,
+        everywhere,
+        files,
+        bytes: files as u64 * 3_100,
+        warnings: vec![],
+        approved_at: (state != SkillState::New).then_some(t - 86_400_000 * 3),
+        problem: None,
+    };
+    s.skills = vec![
+        skill("copywriting", "When the user wants to write, rewrite or improve marketing copy.", Some("coreyhaines31/marketingskills"), SkillState::Approved, true, 3),
+        Skill { warnings: skill_warnings(), ..skill("pdf", "Fill in, split and merge PDF files.", Some("anthropics/skills"), SkillState::New, false, 3) },
+        skill("react-best-practices", "React and Next.js performance guidelines from Vercel Engineering.", Some("vercel-labs/agent-skills"), SkillState::Changed, false, 60),
+        skill("seo-audit", "When the user wants to audit, review or diagnose SEO issues on their site.", Some("coreyhaines31/marketingskills"), SkillState::Approved, false, 3),
+        skill("old-notes", "", None, SkillState::Missing, false, 1),
+    ];
+    for w in &mut s.workspaces {
+        if w.workspace_id == "ws_relay" {
+            w.skills.enabled = vec!["agents:seo-audit".into(), "agents:react-best-practices".into()];
+        }
+    }
+    s.project_skills.insert(
+        "ws_relay".into(),
+        vec![
+            ProjectSkill { name: "release".into(), description: "Cut a release.".into(), path: ".claude/skills/release".into(), warnings: vec![] },
+            ProjectSkill { name: "review".into(), description: "Review the diff.".into(), path: ".claude/skills/review".into(), warnings: vec![] },
+        ],
+    );
+}
+
 fn base(s: &mut App) {
     s.conn = Conn::Connected;
     s.hostname = "workstation".into();
@@ -33,6 +85,7 @@ fn base(s: &mut App) {
             kind: WorkspaceKind::Scratch,
             network: NetworkProfile { presets: vec![NetworkPreset::Web], custom_hosts: vec![] },
             connectors: vec!["con_gh".into()],
+            skills: Default::default(),
             created_at: 0,
             default_agent: None,
             default_profile_id: None,
@@ -44,6 +97,7 @@ fn base(s: &mut App) {
             kind: WorkspaceKind::Repo,
             network: NetworkProfile { presets: vec![NetworkPreset::Packages], custom_hosts: vec!["docs.rs".into()] },
             connectors: vec!["con_gh".into()],
+            skills: Default::default(),
             created_at: t,
             default_agent: Some(AgentKind::Claude),
             default_profile_id: Some("prof_work".into()),
@@ -55,6 +109,7 @@ fn base(s: &mut App) {
             kind: WorkspaceKind::Folder,
             network: NetworkProfile::default(),
             connectors: vec![],
+            skills: Default::default(),
             created_at: t,
             default_agent: None,
             default_profile_id: None,
@@ -66,6 +121,7 @@ fn base(s: &mut App) {
             kind: WorkspaceKind::Folder,
             network: NetworkProfile::default(),
             connectors: vec![],
+            skills: Default::default(),
             created_at: t,
             default_agent: None,
             default_profile_id: None,
@@ -1248,6 +1304,34 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         base(s);
         s.settings = Some(Tab::Connectors);
         s.sel_conn = Some("con_gh".into());
+    }),
+    ("settings-skills", |s| {
+        skills(s);
+        s.sel_skill = Some("agents:pdf".into());
+        s.skill_contents = Some(SkillContents {
+            skill_id: "agents:pdf".into(),
+            hash: "9f2c".into(),
+            text: "---\nname: pdf\ndescription: Fill in, split and merge PDF files.\nallowed-tools: Bash(python:*), Read\n---\n\n# PDF\n\nUse `scripts/fill_form.py` to fill in a form. Install the reader first:\n\n    pip install pypdf\n".into(),
+            files: vec![
+                SkillFile { path: "SKILL.md".into(), bytes: 2_140, script: false },
+                SkillFile { path: "reference/forms.md".into(), bytes: 9_812, script: false },
+                SkillFile { path: "scripts/fill_form.py".into(), bytes: 4_406, script: true },
+            ],
+            warnings: skill_warnings(),
+        });
+    }),
+    ("settings-skills-approved", |s| {
+        skills(s);
+        s.sel_skill = Some("agents:seo-audit".into());
+    }),
+    ("settings-skills-changed", |s| {
+        skills(s);
+        s.sel_skill = Some("agents:react-best-practices".into());
+    }),
+    ("settings-workspace-skills", |s| {
+        skills(s);
+        s.settings = Some(Tab::Workspaces);
+        s.sel_ws = Some("ws_relay".into());
     }),
     ("settings-connectors-tools", |s| {
         base(s);

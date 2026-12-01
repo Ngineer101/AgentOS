@@ -303,6 +303,9 @@ pub struct Workspace {
     /// Connector ids enabled for sessions in this workspace.
     #[serde(default)]
     pub connectors: Vec<String>,
+    /// Which skills sessions here get.
+    #[serde(default)]
+    pub skills: crate::WorkspaceSkills,
     pub created_at: i64,
     /// The login new sessions here start with: set by the first session
     /// started in the workspace, changed with `workspace.set_default_agent`.
@@ -950,6 +953,12 @@ pub struct WorkspaceUpdateParams {
     /// Replace the enabled connector list.
     #[serde(default)]
     pub connectors: Option<Vec<String>>,
+    /// Replace the list of approved skills turned on here.
+    #[serde(default)]
+    pub skills: Option<Vec<String>>,
+    /// Whether sessions get the skills in the project's own folder.
+    #[serde(default)]
+    pub project_skills: Option<bool>,
     /// Convenience: add one host to the custom profile.
     #[serde(default)]
     pub add_custom_host: Option<String>,
@@ -961,6 +970,7 @@ pub struct IdParams {
         alias = "workspace_id",
         alias = "session_id",
         alias = "connector_id",
+        alias = "skill_id",
         alias = "device_id",
         alias = "profile_id"
     )]

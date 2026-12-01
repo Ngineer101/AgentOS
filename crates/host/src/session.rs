@@ -1304,30 +1304,6 @@ impl Actor {
             std::fs::write(&file, content)?;
             self.spec.env.push((var.into(), file.display().to_string()));
         }
-        if self.spec.kind == AgentKind::Codex {
-            let wrapper = self.temp_dir.with_extension("codex");
-            agents::write_codex_wrapper(
-                &self.ctx.cfg,
-                &self.spec.codex_home(&self.ctx.cfg),
-                &wrapper,
-                std::path::Path::new(&self.workspace.path),
-            )?;
-            self.spec
-                .env
-                .retain(|(k, _)| k != "CODEX_PATH" && k != "CODEX_CONFIG");
-            self.spec
-                .env
-                .push(("CODEX_PATH".into(), wrapper.display().to_string()));
-            // codex-acp starts each thread with this config map; Codex reloads
-            // your config.toml for a thread, so the same overrides go here too.
-            let thread_cfg = agents::codex_thread_config(
-                &self.spec.codex_home(&self.ctx.cfg),
-                std::path::Path::new(&self.workspace.path),
-            );
-            self.spec
-                .env
-                .push(("CODEX_CONFIG".into(), thread_cfg.to_string()));
-        }
         if self.spec.kind == AgentKind::Claude {
             agents::forget_gateway_auth_failure(&self.spec.claude_config_dir(&self.ctx.cfg));
         }
@@ -1368,10 +1344,76 @@ impl Actor {
                 Value::Null,
             ));
         }
+        // The session's skills: the approved ones turned on here and the
+        // project's own (see `crate::skills`). Decided each time the agent
+        // starts, from the workspace's settings as they are now.
+        let stored = self
+            .ctx
+            .store
+            .workspace_get(&self.workspace.workspace_id)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| self.workspace.clone());
+        let skills = crate::skills::for_session(
+            &self.ctx,
+            self.spec.kind,
+            &self.spec.codex_home(&self.ctx.cfg),
+            &stored,
+            &workspace_path,
+            git_access.as_ref().map(|g| g.root.as_path()).unwrap_or(&workspace_path),
+            &self.temp_dir.with_extension("cfg"),
+        );
+        if !skills.names.is_empty() {
+            tracing::info!(session = %self.session.session_id, skills = %skills.names.join(", "), "skills for this session");
+        }
+        if self.spec.kind == AgentKind::Claude {
+            if let Some(options) = self
+                .spec
+                .session_meta
+                .as_mut()
+                .and_then(|m| m["claudeCode"]["options"].as_object_mut())
+            {
+                let plugins: Vec<Value> = skills
+                    .plugins
+                    .iter()
+                    .map(|p| json!({"type": "local", "path": p.display().to_string()}))
+                    .collect();
+                options.insert("plugins".into(), Value::Array(plugins));
+            }
+        }
+        // After the worktree exists: the overrides name what its folder holds.
+        if self.spec.kind == AgentKind::Codex {
+            let wrapper = self.temp_dir.with_extension("codex");
+            agents::write_codex_wrapper(
+                &self.ctx.cfg,
+                &self.spec.codex_home(&self.ctx.cfg),
+                &wrapper,
+                std::path::Path::new(&self.workspace.path),
+                &skills.codex_off,
+            )?;
+            self.spec
+                .env
+                .retain(|(k, _)| k != "CODEX_PATH" && k != "CODEX_CONFIG");
+            self.spec
+                .env
+                .push(("CODEX_PATH".into(), wrapper.display().to_string()));
+            // codex-acp starts each thread with this config map; Codex reloads
+            // your config.toml for a thread, so the same overrides go here too.
+            let thread_cfg = agents::codex_thread_config(
+                &self.spec.codex_home(&self.ctx.cfg),
+                std::path::Path::new(&self.workspace.path),
+                &skills.codex_off,
+            );
+            self.spec
+                .env
+                .push(("CODEX_CONFIG".into(), thread_cfg.to_string()));
+        }
+        let mut policy_spec = self.spec.clone();
+        policy_spec.deny_read.extend(skills.deny_read.iter().cloned());
         let policy: SandboxPolicy = match &git_access {
             Some(git) => sandbox::policy_for_worktree(
                 &self.ctx.cfg,
-                &self.spec,
+                &policy_spec,
                 &workspace_path,
                 &self.temp_dir,
                 &self.workspace.network,
@@ -1379,7 +1421,7 @@ impl Actor {
             ),
             None => sandbox::policy_for(
                 &self.ctx.cfg,
-                &self.spec,
+                &policy_spec,
                 &workspace_path,
                 &self.temp_dir,
                 &self.workspace.network,

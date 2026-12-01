@@ -153,6 +153,12 @@ CREATE TABLE IF NOT EXISTS hook_deliveries (
     delivery_id TEXT PRIMARY KEY,
     received_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS skills (
+    skill_id TEXT PRIMARY KEY,
+    hash TEXT NOT NULL,
+    approved_at INTEGER NOT NULL,
+    everywhere INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS notes (
     note_id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL,
@@ -369,7 +375,22 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     // are never sent again.
     ("prompt_ids", "status", "TEXT"),
     ("sessions", "queue_paused", "INTEGER"),
+    // Which skills a workspace's sessions get (`WorkspaceSkills`); null is the default.
+    ("workspaces", "skills", "TEXT"),
 ];
+
+/// An approved skill: the hash of the copy the host keeps of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillRow {
+    pub skill_id: String,
+    pub hash: String,
+    pub approved_at: i64,
+    pub everywhere: bool,
+}
+
+fn row_skill(r: &Row) -> rusqlite::Result<SkillRow> {
+    Ok(SkillRow { skill_id: r.get(0)?, hash: r.get(1)?, approved_at: r.get(2)?, everywhere: r.get(3)? })
+}
 
 fn row_workspace(r: &Row) -> rusqlite::Result<Workspace> {
     Ok(Workspace {
@@ -385,9 +406,13 @@ fn row_workspace(r: &Row) -> rusqlite::Result<Workspace> {
             None => None,
         },
         default_profile_id: r.get(8)?,
+        skills: match r.get::<_, Option<String>>(9)? {
+            Some(s) => json_parse(&s)?,
+            None => WorkspaceSkills::default(),
+        },
     })
 }
-const WS_COLS: &str = "workspace_id, name, path, kind, network, connectors, created_at, default_agent, default_profile_id";
+const WS_COLS: &str = "workspace_id, name, path, kind, network, connectors, created_at, default_agent, default_profile_id, skills";
 
 fn row_event(r: &Row) -> rusqlite::Result<Event> {
     Ok(Event {
@@ -570,7 +595,7 @@ impl Store {
 
     pub fn workspace_insert(&self, w: &Workspace) -> Result<()> {
         self.db().execute(
-            &format!("INSERT INTO workspaces ({WS_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
+            &format!("INSERT INTO workspaces ({WS_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
             params![
                 w.workspace_id,
                 w.name,
@@ -580,7 +605,8 @@ impl Store {
                 serde_json::to_string(&w.connectors)?,
                 w.created_at,
                 w.default_agent.as_ref().map(enum_str),
-                w.default_profile_id
+                w.default_profile_id,
+                serde_json::to_string(&w.skills)?
             ],
         )?;
         Ok(())
@@ -590,7 +616,7 @@ impl Store {
     pub fn workspace_ensure(&self, w: &Workspace) -> Result<()> {
         let db = self.db();
         db.execute(
-            &format!("INSERT OR IGNORE INTO workspaces ({WS_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
+            &format!("INSERT OR IGNORE INTO workspaces ({WS_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
             params![
                 w.workspace_id,
                 w.name,
@@ -600,7 +626,8 @@ impl Store {
                 serde_json::to_string(&w.connectors)?,
                 w.created_at,
                 w.default_agent.as_ref().map(enum_str),
-                w.default_profile_id
+                w.default_profile_id,
+                serde_json::to_string(&w.skills)?
             ],
         )?;
         // The folder follows the data folder if that moved.
@@ -634,12 +661,13 @@ impl Store {
 
     pub fn workspace_update(&self, w: &Workspace) -> Result<()> {
         self.db().execute(
-            "UPDATE workspaces SET name = ?2, network = ?3, connectors = ?4 WHERE workspace_id = ?1",
+            "UPDATE workspaces SET name = ?2, network = ?3, connectors = ?4, skills = ?5 WHERE workspace_id = ?1",
             params![
                 w.workspace_id,
                 w.name,
                 serde_json::to_string(&w.network)?,
-                serde_json::to_string(&w.connectors)?
+                serde_json::to_string(&w.connectors)?,
+                serde_json::to_string(&w.skills)?
             ],
         )?;
         Ok(())
@@ -1321,6 +1349,56 @@ impl Store {
         Ok(rows)
     }
 
+    // ---- skills ----
+
+    /// Approve a skill at `hash`, or approve what it has become.
+    pub fn skill_approve(&self, skill_id: &str, hash: &str, everywhere: Option<bool>) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO skills (skill_id, hash, approved_at, everywhere) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(skill_id) DO UPDATE SET hash = excluded.hash, approved_at = excluded.approved_at,
+             everywhere = CASE WHEN ?5 THEN excluded.everywhere ELSE everywhere END",
+            params![skill_id, hash, now_ms(), everywhere.unwrap_or(false), everywhere.is_some()],
+        )?;
+        Ok(())
+    }
+
+    pub fn skill_set_everywhere(&self, skill_id: &str, everywhere: bool) -> Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE skills SET everywhere = ?2 WHERE skill_id = ?1",
+            params![skill_id, everywhere],
+        )? > 0)
+    }
+
+    pub fn skill_get(&self, skill_id: &str) -> Result<Option<SkillRow>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT skill_id, hash, approved_at, everywhere FROM skills WHERE skill_id = ?1",
+                params![skill_id],
+                row_skill,
+            )
+            .optional()?)
+    }
+
+    pub fn skill_list(&self) -> Result<Vec<SkillRow>> {
+        let db = self.db();
+        let mut st = db.prepare("SELECT skill_id, hash, approved_at, everywhere FROM skills ORDER BY skill_id")?;
+        let rows = st.query_map([], row_skill)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Take a skill's approval back, in every workspace that had it on.
+    pub fn skill_remove(&self, skill_id: &str) -> Result<bool> {
+        let removed = self.db().execute("DELETE FROM skills WHERE skill_id = ?1", params![skill_id])? > 0;
+        for mut w in self.workspace_list()? {
+            if w.skills.enabled.iter().any(|s| s == skill_id) {
+                w.skills.enabled.retain(|s| s != skill_id);
+                self.workspace_update(&w)?;
+            }
+        }
+        Ok(removed)
+    }
+
     // ---- connectors ----
 
     pub fn connector_insert(&self, c: &ConnectorRow) -> Result<()> {
@@ -1835,6 +1913,7 @@ mod tests {
             kind: WorkspaceKind::Folder,
             network: NetworkProfile::default(),
             connectors: vec![],
+            skills: Default::default(),
             created_at: 0,
             default_agent: None,
             default_profile_id: None,

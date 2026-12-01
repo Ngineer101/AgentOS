@@ -4982,3 +4982,108 @@ fn a_local_file_opens_by_its_path() {
         assert!(s.notice.take().is_some_and(|n| n.contains("only web addresses")));
     });
 }
+
+/// Settings › Skills, and a workspace's skills: the pages lay out in both looks, and each
+/// control sends the host what it says. Nothing is approved before it has been shown.
+#[test]
+fn skills_settings_lay_out_and_say_what_they_do() {
+    use crate::bridge::{self, Tag, ToHost};
+    use crate::look::Look;
+    use agenthost_proto::methods as m;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let open = |scene: &'static str, look: Look| {
+        let mut ui = crate::app().headless_runtime((1280.0, 2000.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        let (fake, _from_host, to_host) = bridge::Bridge::fake();
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            s.admin = true;
+            s.bridge = Some(fake);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        (ui, to_host)
+    };
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    // What the app has asked the host for since this was last read.
+    let sent = |to_host: &mut tokio::sync::mpsc::UnboundedReceiver<ToHost>| {
+        let mut out = vec![];
+        while let Ok(cmd) = to_host.try_recv() {
+            if let ToHost::Call { tag, method, params } = cmd {
+                out.push((tag, method, params));
+            }
+        }
+        out
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        // Not approved: its warnings, files and SKILL.md are there to read, and Approve
+        // sends the hash of exactly that.
+        let (mut ui, mut host) = open("settings-skills", look);
+        for k in ["tab-skills", "skill-row-agents:pdf", "skill-row-agents:seo-audit", "skill-agents:pdf", "skill-approve"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("skill-revoke").is_none(), "{look:?}: nothing to revoke before approval");
+        sent(&mut host);
+        click(&mut ui, "skill-approve");
+        let calls = sent(&mut host);
+        assert_eq!(calls.len(), 1, "{look:?}: {calls:?}");
+        assert_eq!((calls[0].1, &calls[0].2), (m::SKILL_APPROVE, &serde_json::json!({"skill_id": "agents:pdf", "hash": "9f2c"})));
+
+        // Picking another skill asks the host what it holds, and Approve waits for that.
+        click(&mut ui, "skill-row-agents:react-best-practices");
+        let calls = sent(&mut host);
+        assert!(calls.iter().any(|c| c.0 == Tag::SkillContents("agents:react-best-practices".into()) && c.1 == m::SKILL_READ), "{look:?}: {calls:?}");
+        assert!(ui.find("skill-approve").is_none(), "{look:?}: Approve Change is dimmed until the skill has been read");
+        assert!(ui.find("skill-revoke").is_some(), "{look:?}");
+
+        // Approved: where it is on, and the way back.
+        let (mut ui, mut host) = open("settings-skills-approved", look);
+        for k in ["skill-agents:seo-audit", "agents:seo-audit-everywhere", "agents:seo-audit-in-ws_relay", "agents:seo-audit-in-ws_notes", "skill-revoke"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        sent(&mut host);
+        click(&mut ui, "agents:seo-audit-in-ws_notes");
+        let calls = sent(&mut host);
+        assert_eq!((calls[0].1, &calls[0].2), (m::WORKSPACE_UPDATE, &serde_json::json!({"workspace_id": "ws_notes", "skills": ["agents:seo-audit"]})), "{look:?}");
+        click(&mut ui, "agents:seo-audit-in-ws_relay");
+        let calls = sent(&mut host);
+        assert_eq!(calls[0].2, serde_json::json!({"workspace_id": "ws_relay", "skills": ["agents:react-best-practices"]}), "{look:?}: turning it off keeps the others");
+        click(&mut ui, "agents:seo-audit-everywhere");
+        let calls = sent(&mut host);
+        assert_eq!((calls[0].1, &calls[0].2), (m::SKILL_UPDATE, &serde_json::json!({"skill_id": "agents:seo-audit", "everywhere": true})), "{look:?}");
+        click(&mut ui, "skill-revoke");
+        let calls = sent(&mut host);
+        assert_eq!((calls[0].1, &calls[0].2), (m::SKILL_REVOKE, &serde_json::json!({"skill_id": "agents:seo-audit"})), "{look:?}");
+
+        // A workspace: its project's own skills, and the approved ones (not the unapproved).
+        let (mut ui, mut host) = open("settings-workspace-skills", look);
+        for k in ["ws_relay-project-skills", "ws_relay-agents:seo-audit", "ws_relay-agents:copywriting", "ws_relay-agents:react-best-practices"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("ws_relay-agents:pdf").is_none(), "{look:?}: a skill that isn't approved can't be turned on");
+        sent(&mut host);
+        click(&mut ui, "ws_relay-project-skills");
+        let calls = sent(&mut host);
+        assert_eq!((calls[0].1, &calls[0].2), (m::WORKSPACE_UPDATE, &serde_json::json!({"workspace_id": "ws_relay", "project_skills": false})), "{look:?}");
+        click(&mut ui, "ws_relay-agents:seo-audit");
+        let calls = sent(&mut host);
+        assert_eq!(calls[0].2, serde_json::json!({"workspace_id": "ws_relay", "skills": ["agents:react-best-practices"]}), "{look:?}");
+    }
+
+    // A host from before skills: no page for them, and nothing in a workspace's settings.
+    let (ui, _host) = open("settings-connectors", Look::Mac);
+    assert!(ui.find("tab-connectors").is_some() && ui.find("tab-skills").is_none());
+    let (mut ui, _host) = open("settings-workspace-skills", Look::Mac);
+    ui.update(|s, _| s.info.as_mut().unwrap().protocol_version = 15);
+    ui.frame(0.016);
+    ui.frame(0.016);
+    assert!(ui.find("ws_relay-project-skills").is_none() && ui.find("tab-skills").is_none());
+}

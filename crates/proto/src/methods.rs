@@ -68,6 +68,18 @@ pub const BUILTIN_SET_POLICY: &str = "builtin.set_policy";
 /// Search the integrations.sh catalog for MCP servers.
 pub const CONNECTOR_SEARCH: &str = "connector.search";
 
+/// Skills installed on the host's computer and whether each is approved
+/// (protocol 16): `SkillListParams`, returns a `SkillList`.
+pub const SKILL_LIST: &str = "skill.list";
+/// What approving a skill would hand to agents: `SkillReadParams`, returns `SkillContents`.
+pub const SKILL_READ: &str = "skill.read";
+/// Approve a skill as it is installed now: `SkillApproveParams`, returns the `Skill`.
+pub const SKILL_APPROVE: &str = "skill.approve";
+/// Turn an approved skill on in every workspace, or off: `SkillUpdateParams`.
+pub const SKILL_UPDATE: &str = "skill.update";
+/// Take a skill's approval back: `{"skill_id"}`.
+pub const SKILL_REVOKE: &str = "skill.revoke";
+
 /// New workspaces from any client (phones too), but only inside the project
 /// folders chosen on the desktop (`project.set_roots`, admin only).
 pub const PROJECT_BROWSE: &str = "project.browse";
@@ -294,7 +306,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         HELLO | HOST_INFO | WORKSPACE_LIST | CONNECTOR_LIST | DEVICE_LIST | SESSION_LIST
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
-        | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST => Read,
+        | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -321,6 +333,8 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         // A profile's folder becomes writable inside every session that uses it.
         | AGENT_PROFILE_ADD | AGENT_PROFILE_REMOVE
         | PROJECT_SET_ROOTS
+        // What agents are told to do, in every session that gets the skill.
+        | SKILL_READ | SKILL_APPROVE | SKILL_UPDATE | SKILL_REVOKE
         // Lets a phone see, and maybe control, everything you are logged in to.
         | SCREEN_SET_POLICY
         // A shell as you, outside the sandbox, with your logins.
@@ -354,6 +368,9 @@ mod tests {
             AGENT_PROFILE_ADD,
             AGENT_PROFILE_REMOVE,
             PROJECT_SET_ROOTS,
+            SKILL_APPROVE,
+            SKILL_UPDATE,
+            SKILL_REVOKE,
             BUILTIN_SET_POLICY,
             SCREEN_SET_POLICY,
             PUSH_CLEAR_KEY,

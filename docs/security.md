@@ -29,6 +29,52 @@ Each agent gets a host-controlled configuration (no personal MCP servers,
 hooks or plugins). Nothing from the repository, such as its git hooks, runs
 outside the sandbox.
 
+## Skills
+
+A skill is a folder with a `SKILL.md`: instructions an agent loads when a
+task calls for them, and maybe scripts and reference files. Whatever it has
+the agent run, runs inside the session's sandbox, so a skill is no way out of
+it. But it is text the agent acts on: a skill you did not read is a prompt
+injection you installed yourself, and one that updates itself can become
+that later. So the host owns the list (`crates/host/src/skills.rs`):
+
+- **Skills you installed** (`~/.agents/skills`, where `npx skills add` puts
+  them, `~/.claude/skills`, `~/.codex/skills`) reach no session until you
+  approve them, on the host's own computer (Settings → Skills, or
+  `agenthost skill approve`). You are shown the `SKILL.md`, every file, and
+  what to know first: scripts, tools it pre-approves, hooks, software it
+  tells the agent to install. Approving copies the folder into the host's
+  data folder and records its hash; the host refuses if the folder changed
+  after you were shown it. Sessions get that copy, so a later
+  `npx skills update` changes nothing until you approve what it became. An
+  approved skill is on in the workspaces you choose, or in all of them.
+- **A project's own skills** (`.agents/skills` and `.claude/skills` in its
+  folder) come with the project, without approval: opening a project is
+  trusting it, and an agent working there can read them anyway. A workspace
+  can turn them off.
+- **`~/.agents/skills` is hidden from every sandbox** (for Codex, the
+  folders in it that are not on), so an agent can't read a skill off the
+  disk that it was not given.
+- **Nothing is read through a link.** The host reads skill folders with your
+  rights, outside any sandbox, and a project's are written by agents. So a
+  link inside a skill is left out, folders are opened one name at a time and
+  never through a link, and a project skill that is a link must lead
+  somewhere inside the project.
+
+Claude Code gets its skills as two host-built plugins that hold skills and
+nothing else (`skills:<name>`, `project:<name>`), rebuilt each time the agent
+starts. Codex finds skills itself and has no setting for another folder, so
+the host turns off, by path, every skill it would find that is not approved,
+on in the workspace and unchanged since approval: Codex reads the installed
+folder, not the copy, and so gets none of a skill that changed until you
+approve the change. OpenCode, Cursor and Antigravity get no skills yet.
+
+Not covered: `~/.claude/skills` and `~/.codex/skills` sit in folders their
+own agent may write (its login is there), so that agent can read an
+unapproved skill there off the disk, though it is not offered it; and a
+skill in `~/.agents/skills` that is a link to somewhere else (a skill your
+system ships) is turned off for Codex but not hidden from it.
+
 ## Leaving the sandbox, with your approval
 
 - **MCP connectors** are reached only through the host's gateway, which holds

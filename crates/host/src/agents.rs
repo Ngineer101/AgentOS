@@ -271,7 +271,9 @@ fn codex_mcp_names(path: &Path) -> Vec<String> {
 /// Codex merges `-c` overrides into your config rather than replacing it, so
 /// every MCP server you configured (globally or in the workspace) is turned
 /// off by name. Only the names are read; nothing else from the file is used.
-pub fn codex_overrides(codex_home: &Path, workspace: &Path) -> Vec<String> {
+/// `skills_off` are the `SKILL.md` files of skills the session may not have
+/// (see [`crate::skills`]).
+pub fn codex_overrides(codex_home: &Path, workspace: &Path, skills_off: &[PathBuf]) -> Vec<String> {
     let mut out: Vec<String> = CODEX_OVERRIDES.iter().map(|s| s.to_string()).collect();
     let mut names = codex_mcp_names(&codex_home.join("config.toml"));
     names.extend(codex_mcp_names(&workspace.join(".codex/config.toml")));
@@ -291,16 +293,30 @@ pub fn codex_overrides(codex_home: &Path, workspace: &Path) -> Vec<String> {
         };
         out.push(format!("mcp_servers.{key}.enabled=false"));
     }
+    if !skills_off.is_empty() {
+        let entries: Vec<String> = skills_off
+            .iter()
+            .filter_map(|p| p.to_str())
+            .map(|p| format!("{{path={},enabled=false}}", toml::Value::String(p.to_string())))
+            .collect();
+        out.push(format!("{CODEX_SKILLS_KEY}=[{}]", entries.join(",")));
+    }
     out
 }
 
+/// Codex's list of skills turned on or off one by one.
+const CODEX_SKILLS_KEY: &str = "skills.config";
+
 /// The same overrides as a codex-acp thread config map (dotted keys, TOML values parsed).
-pub fn codex_thread_config(codex_home: &Path, workspace: &Path) -> serde_json::Value {
+pub fn codex_thread_config(codex_home: &Path, workspace: &Path, skills_off: &[PathBuf]) -> serde_json::Value {
     let mut map = serde_json::Map::new();
-    for o in codex_overrides(codex_home, workspace) {
+    for o in codex_overrides(codex_home, workspace, skills_off) {
         let Some((k, v)) = o.split_once('=') else {
             continue;
         };
+        if k == CODEX_SKILLS_KEY {
+            continue;
+        }
         let value = match v {
             "true" => serde_json::Value::Bool(true),
             "false" => serde_json::Value::Bool(false),
@@ -309,6 +325,14 @@ pub fn codex_thread_config(codex_home: &Path, workspace: &Path) -> serde_json::V
             other => serde_json::Value::String(other.trim_matches('"').to_string()),
         };
         map.insert(k.replace('"', ""), value);
+    }
+    if !skills_off.is_empty() {
+        let entries: Vec<serde_json::Value> = skills_off
+            .iter()
+            .filter_map(|p| p.to_str())
+            .map(|p| serde_json::json!({"path": p, "enabled": false}))
+            .collect();
+        map.insert(CODEX_SKILLS_KEY.into(), serde_json::Value::Array(entries));
     }
     serde_json::Value::Object(map)
 }
@@ -321,6 +345,7 @@ pub fn write_codex_wrapper(
     codex_home: &Path,
     path: &Path,
     workspace: &Path,
+    skills_off: &[PathBuf],
 ) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let codex_js = cfg
@@ -331,7 +356,7 @@ pub fn write_codex_wrapper(
         .next()
         .unwrap_or_else(|| PathBuf::from("node"));
     let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-    let overrides: Vec<String> = codex_overrides(codex_home, workspace)
+    let overrides: Vec<String> = codex_overrides(codex_home, workspace, skills_off)
         .iter()
         .map(|o| format!("-c {}", q(o)))
         .collect();
@@ -799,5 +824,34 @@ pub fn forget_gateway_auth_failure(claude_dir: &Path) {
     let body = serde_json::Value::Object(cache).to_string();
     if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, &file).is_err() {
         let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod skill_override_tests {
+    use super::*;
+
+    #[test]
+    fn codex_is_told_which_skills_are_off_at_launch_and_for_each_thread() {
+        let none = Path::new("/nonexistent");
+        let off = [PathBuf::from("/home/u/.agents/skills/seo/SKILL.md"), PathBuf::from("/home/u/a \"b\"/SKILL.md")];
+        let o = codex_overrides(none, none, &off);
+        let line = o.iter().find(|l| l.starts_with("skills.config=")).expect("an override for skills");
+        // A TOML value Codex's `-c` parses: an array of inline tables.
+        let parsed: toml::Table = format!("x = {}", line.strip_prefix("skills.config=").unwrap()).parse().unwrap();
+        let entries = parsed["x"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["path"].as_str(), Some("/home/u/.agents/skills/seo/SKILL.md"));
+        assert_eq!(entries[1]["path"].as_str(), Some("/home/u/a \"b\"/SKILL.md"));
+        assert_eq!(entries[1]["enabled"].as_bool(), Some(false));
+
+        let t = codex_thread_config(none, none, &off);
+        assert_eq!(t["skills.config"][0], serde_json::json!({"path": "/home/u/.agents/skills/seo/SKILL.md", "enabled": false}));
+        assert_eq!(t["skills.config"].as_array().unwrap().len(), 2);
+        assert_eq!(t["features.hooks"], false);
+
+        // Nothing to turn off: your own config's list is left as it is.
+        assert!(!codex_overrides(none, none, &[]).iter().any(|l| l.starts_with("skills.config")));
+        assert!(codex_thread_config(none, none, &[]).get("skills.config").is_none());
     }
 }

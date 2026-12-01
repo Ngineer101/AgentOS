@@ -21,6 +21,12 @@ pub enum Tag {
     Workspaces,
     Sessions,
     Connectors,
+    /// `skill.list`: the skills installed on the host's computer.
+    Skills,
+    /// `skill.read` for this skill: what approving it would hand to agents.
+    SkillContents(String),
+    /// `skill.list` for this workspace: the project's own skills.
+    ProjectSkills(String),
     Devices,
     Approvals,
     PairStart,
@@ -117,6 +123,7 @@ pub enum Refresh {
     None,
     Workspaces,
     Connectors,
+    Skills,
     Devices,
     Approvals,
     HostInfo,

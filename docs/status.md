@@ -182,7 +182,7 @@ is refused. The host listened on no TCP port throughout.
     computer-use features. ACP mode `agent-full-access`.
   - Claude Code: SDK options `settingSources: []`, `strictMcpConfig: true`;
     `ENABLE_CLAUDEAI_MCP_SERVERS=false`, no marketplace auto-install,
-    updates or telemetry.
+    updates or telemetry. `plugins` holds only the session's skills (below).
   - OpenCode: `~/.config/opencode` is hidden inside its sandbox and a host
     config is supplied via `XDG_CONFIG_HOME`; project config and Claude Code
     compatibility off.
@@ -329,6 +329,29 @@ is refused. The host listened on no TCP port throughout.
   150 seconds of silence. Always on, no setting. Tested in process (host and
   desktop); the end-to-end test through the APNs stand-in runs only in CI,
   and it has not been tried with a real desktop and iPhone.
+
+- **Skills, approved one by one** (1 Dec 2026, protocol 16). Skills you
+  installed (`~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`) reach
+  a session only after `skill.approve`, as the copy taken then, in the
+  workspaces that have them on (`Workspace::skills`) or everywhere; a
+  project's own (`.claude/skills`, `.agents/skills`) come with it unless the
+  workspace turns them off. Claude Code gets host-built plugins
+  (`<session temp>.cfg/plugins/{skills,project}`) through the SDK's `plugins`
+  option; Codex gets `skills.config` overrides that turn off, by `SKILL.md`
+  path, what is not on; `~/.agents/skills` is hidden from sandboxes. Desktop:
+  Settings → Skills and a Skills group per workspace; CLI: `agenthost skill`.
+  The Codex block of a session's start now runs after its worktree exists,
+  so a new session's overrides see the project's `.codex/config.toml` too.
+  Tested in process (`tests/skills_core.rs`, the desktop's
+  `skills_settings_lay_out_and_say_what_they_do`). Checked by hand against
+  the pinned agents, outside a session: Claude Code (SDK 0.3.323) lists the
+  host-built plugins' skills with settings off, and Codex 0.166.0's
+  `skills/list` shows exactly the unapproved ones off with the host's `-c`
+  override. **Not run**: a real Claude Code or Codex session on a host with
+  this change (so the path through `claude-agent-acp` and `codex-acp`'s
+  per-thread config is unverified), the sandbox hiding `~/.agents/skills`,
+  macOS, and the desktop pages on a screen. No iOS screens: approving is for
+  the host's own computer. OpenCode, Cursor and Antigravity get no skills.
 
 ## Known issues
 

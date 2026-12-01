@@ -10,6 +10,7 @@ pub mod hookseal;
 pub mod jsonrpc;
 pub mod methods;
 pub mod note;
+pub mod skill;
 pub mod screen;
 pub mod files;
 pub mod terminal;
@@ -20,6 +21,7 @@ pub use jsonrpc::{Message, Notification, Request, Response, RpcError};
 pub use automation::*;
 pub use browser::*;
 pub use note::*;
+pub use skill::*;
 pub use files::*;
 pub use terminal::*;
 pub use types::*;
@@ -47,7 +49,8 @@ pub use types::*;
 /// 15: messages sent while the agent works wait their turn, and the log says
 /// what became of each (`prompt` events with `tracked`, `prompt.dropped`,
 /// `Session::queue_paused`, `session.prompt_remove`, `session.queue_resume`).
-pub const PROTOCOL_VERSION: u32 = 15;
+/// 16: skills (`skill.*`, `Workspace::skills`).
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

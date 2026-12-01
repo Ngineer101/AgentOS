@@ -25,18 +25,20 @@ pub enum Tab {
     Agents,
     Workspaces,
     Connectors,
+    Skills,
     Devices,
     Archived,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::General, Tab::Agents, Tab::Workspaces, Tab::Connectors, Tab::Devices, Tab::Archived];
+    pub const ALL: [Tab; 7] = [Tab::General, Tab::Agents, Tab::Workspaces, Tab::Connectors, Tab::Skills, Tab::Devices, Tab::Archived];
     pub fn title(self) -> &'static str {
         match self {
             Tab::General => "General",
             Tab::Agents => "Agents",
             Tab::Workspaces => "Workspaces",
             Tab::Connectors => "Connectors",
+            Tab::Skills => "Skills",
             Tab::Devices => "Devices",
             Tab::Archived => "Archived",
         }
@@ -641,6 +643,7 @@ pub struct App {
     pub sel_agent: Option<String>,
     pub sel_ws: Option<String>,
     pub sel_conn: Option<String>,
+    pub sel_skill: Option<String>,
     pub sel_root: Option<String>,
     pub adding_profile: bool,
     pub adding_connector: bool,
@@ -651,6 +654,12 @@ pub struct App {
     pub workspaces: Vec<Workspace>,
     pub sessions: Vec<Session>,
     pub connectors: Vec<Connector>,
+    /// The skills installed on the host's computer; empty for a host without `skill.list`.
+    pub skills: Vec<Skill>,
+    /// The selected skill as it is installed now: what approving it would hand to agents.
+    pub skill_contents: Option<SkillContents>,
+    /// Each workspace's own skills, by workspace id (asked for when Workspaces opens).
+    pub project_skills: HashMap<String, Vec<ProjectSkill>>,
     /// The host's own tools (opening pull requests, pushing, installing) and their policies;
     /// empty for a host without `builtin.list`.
     pub builtins: Vec<BuiltinTool>,
@@ -890,6 +899,10 @@ pub fn init() -> App {
         sel_agent: None,
         sel_ws: None,
         sel_conn: None,
+        sel_skill: None,
+        skills: vec![],
+        skill_contents: None,
+        project_skills: HashMap::new(),
         sel_root: None,
         adding_profile: false,
         adding_connector: false,
@@ -1208,8 +1221,14 @@ impl App {
         self.settings = Some(tab);
         match tab {
             Tab::General | Tab::Agents => self.refresh(Refresh::HostInfo),
-            Tab::Workspaces => self.refresh(Refresh::Workspaces),
+            Tab::Workspaces => {
+                self.refresh(Refresh::Skills);
+                for w in self.workspaces.iter().filter(|w| w.kind != WorkspaceKind::Scratch) {
+                    self.load_project_skills(&w.workspace_id);
+                }
+            }
             Tab::Connectors => self.refresh(Refresh::Connectors),
+            Tab::Skills => self.refresh(Refresh::Skills),
             Tab::Devices => self.refresh(Refresh::Devices),
             Tab::Archived => self.refresh(Refresh::Archived),
         }
@@ -1725,6 +1744,13 @@ impl App {
                 self.call(Tag::Connectors, m::CONNECTOR_LIST, json!({}));
                 self.call(Tag::Builtins, m::BUILTIN_LIST, json!({}));
             }
+            // With the workspaces: which have each skill on is theirs to say.
+            Refresh::Skills => {
+                self.call(Tag::Workspaces, m::WORKSPACE_LIST, json!({}));
+                if self.host_has_skills() {
+                    self.call(Tag::Skills, m::SKILL_LIST, json!({}));
+                }
+            }
             Refresh::Devices => self.call(Tag::Devices, m::DEVICE_LIST, json!({})),
             Refresh::Approvals => self.call(Tag::Approvals, m::APPROVAL_LIST, json!({})),
             Refresh::HostInfo => self.call(Tag::HostInfo, m::HOST_INFO, json!({})),
@@ -1732,6 +1758,43 @@ impl App {
             Refresh::Archived => self.call(Tag::Archived, m::SESSION_LIST, json!({"archived": true})),
             Refresh::Automations => self.call(Tag::Automations, m::AUTOMATION_LIST, json!({})),
             Refresh::Notes => self.call(Tag::Notes, m::NOTE_LIST, json!({})),
+        }
+    }
+
+    /// Whether the host keeps a list of skills (protocol 16).
+    pub fn host_has_skills(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 16)
+    }
+
+    /// The skill Settings shows: the one picked, else the first.
+    pub fn shown_skill(&self) -> Option<&Skill> {
+        self.sel_skill.as_ref().and_then(|id| self.skills.iter().find(|k| &k.skill_id == id)).or(self.skills.first())
+    }
+
+    /// Ask what the shown skill holds now. Not for one that is no longer installed.
+    fn load_skill_contents(&self) {
+        if let Some(k) = self.shown_skill().filter(|k| k.state != SkillState::Missing && k.problem.is_none() && self.admin) {
+            self.call(Tag::SkillContents(k.skill_id.clone()), m::SKILL_READ, json!({"skill_id": k.skill_id}));
+        }
+    }
+
+    pub fn select_skill(&mut self, id: &str) {
+        if self.shown_skill().map(|k| k.skill_id.as_str()) != Some(id) {
+            self.skill_contents = None;
+        }
+        self.sel_skill = Some(id.to_string());
+        self.load_skill_contents();
+    }
+
+    /// Approve the shown skill as it was shown: the host refuses if it changed since.
+    pub fn approve_skill(&mut self) {
+        let Some(c) = self.skill_contents.as_ref().filter(|c| self.shown_skill().is_some_and(|k| k.skill_id == c.skill_id)) else { return };
+        self.act("Approve skill", m::SKILL_APPROVE, json!({"skill_id": c.skill_id, "hash": c.hash}), Refresh::Skills);
+    }
+
+    pub fn load_project_skills(&self, workspace_id: &str) {
+        if self.host_has_skills() {
+            self.call(Tag::ProjectSkills(workspace_id.to_string()), m::SKILL_LIST, json!({"workspace_id": workspace_id}));
         }
     }
 
@@ -2428,6 +2491,32 @@ impl App {
                 (Tag::Connectors, Ok(v)) => {
                     self.connectors = parse(v).unwrap_or_default();
                     self.settle_sign_ins();
+                }
+                (Tag::Skills, Ok(v)) => {
+                    self.skills = parse::<SkillList>(v).map(|l| l.skills).unwrap_or_default();
+                    // What it holds may have changed with it: ask again.
+                    if !self.skill_contents.as_ref().is_some_and(|c| self.shown_skill().is_some_and(|k| k.skill_id == c.skill_id)) {
+                        self.skill_contents = None;
+                    }
+                    if self.settings == Some(Tab::Skills) {
+                        self.load_skill_contents();
+                    }
+                }
+                (Tag::SkillContents(id), Ok(v)) => {
+                    if self.shown_skill().is_some_and(|k| k.skill_id == id) {
+                        self.skill_contents = parse(v);
+                    }
+                }
+                (Tag::SkillContents(_), Err(e)) => {
+                    self.skill_contents = None;
+                    self.error = Some(format!("Could not read the skill: {}", e.message));
+                }
+                (Tag::ProjectSkills(ws), Ok(v)) => {
+                    self.project_skills.insert(ws, parse::<SkillList>(v).map(|l| l.project).unwrap_or_default());
+                }
+                // A workspace that went away meanwhile: nothing to show for it.
+                (Tag::ProjectSkills(ws), Err(_)) => {
+                    self.project_skills.remove(&ws);
                 }
                 (Tag::ConnectorAdded, Ok(v)) => {
                     if let Some(c) = parse::<Connector>(v) {
