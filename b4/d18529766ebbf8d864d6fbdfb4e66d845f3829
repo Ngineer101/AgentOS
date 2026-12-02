@@ -1,0 +1,61 @@
+crates/cli/src/main.rs
+  s_c9380ba221fd8d::t_bede3f64ef16cb 50-53,158-171,1210-1254
+crates/host/src/agents.rs
+  s_c9380ba221fd8d::t_403edbff99e153 15-16,752
+crates/host/src/api.rs
+  s_c9380ba221fd8d::t_a8e8d51f5abcb0 325-337
+crates/host/src/ctx.rs
+  s_c9380ba221fd8d::t_0a75a0e70b9db7 37-38
+crates/host/src/host.rs
+  s_c9380ba221fd8d::t_a7310f0ffc92b3 104,116,160-162
+crates/host/src/lib.rs
+  s_c9380ba221fd8d::t_21ad67828d2cb8 23
+crates/host/src/mcp.rs
+  s_c9380ba221fd8d::t_9551b26cce5f61 439,479-500
+crates/host/src/model_gateways.rs
+  s_c9380ba221fd8d::t_50a2e73b518686 1-670
+crates/host/src/session.rs
+  s_c9380ba221fd8d::t_306a4fd339621e 996-998,1125,1279,1284,1302-1304,1310-1318,1680
+crates/host/tests/login_core.rs
+  s_c9380ba221fd8d::t_8c98e6595543ae 123
+crates/host/tests/model_gateways.rs
+  s_c9380ba221fd8d::t_823c7630023361 1-165
+crates/proto/src/lib.rs
+  s_c9380ba221fd8d::t_5490daf208793a 13,26,59-61
+crates/proto/src/methods.rs
+  s_c9380ba221fd8d::t_94ddd009acbe90 102-110,329,358-359,395-396,445
+crates/proto/src/model_gateway.rs
+  s_c9380ba221fd8d::t_640091dea5daa3 1-87
+desktop/src/bridge.rs
+  s_c9380ba221fd8d::t_a40ce76209f6b5 21-22,140-141
+desktop/src/demo.rs
+  s_c9380ba221fd8d::t_78ed3c9f01eefa 1238-1253
+desktop/src/look.rs
+  s_c9380ba221fd8d::t_b9303835f69457 563-564
+desktop/src/model.rs
+  s_c9380ba221fd8d::t_ece423eaa4cf1e 701-705,951-953,1237-1238,1717,1835-1856,1858-1866,2560-2570
+desktop/src/settings.rs
+  s_c9380ba221fd8d::t_bd833e978771d3 644-646,650-712,1020-1022
+desktop/src/tests.rs
+  s_c9380ba221fd8d::t_d43e79211044a5 5177-5242
+docs/security.md
+  s_c9380ba221fd8d::t_475dd4c19773b1 119-135
+docs/usage.md
+  s_c9380ba221fd8d::t_7880ada28694e2 101-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b4d18529766ebbf8d864d6fbdfb4e66d845f3829",
+  "prompts": {},
+  "sessions": {
+    "s_c9380ba221fd8d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6cbf8c55-ccc3-4d5b-98de-955d4156e5ea",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
