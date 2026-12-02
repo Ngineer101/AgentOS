@@ -59,6 +59,7 @@ fn open(root: &Path) -> (Arc<Host>, String, PathBuf, String) {
         network: NetworkProfile::default(),
         connectors: vec![],
         skills: Default::default(),
+        memory: Default::default(),
         created_at: 0,
         default_agent: None,
         default_profile_id: None,
@@ -166,4 +167,39 @@ async fn changes_and_files_of_a_session_that_is_still_starting() {
     assert_eq!(f.files, vec!["README.md"]);
     let r = agenthost_host::files::read(&host.ctx, SessionFileReadParams { session_id: s.session_id.clone(), path: "README.md".into() }).await.unwrap();
     assert_eq!(r.text.as_deref(), Some("one"));
+}
+
+/// Archiving a session whose agent is still saying what was worth keeping
+/// (workspace memory) returns at once, and its worktree goes once the agent
+/// has, unless it was unarchived meanwhile.
+#[tokio::test]
+async fn an_archived_sessions_worktree_goes_after_its_memory_review() {
+    let dir = tempdir();
+    let (host, ws, _, _) = open(dir.path());
+    let send = |sid: &str, id: &str, text: &str| {
+        host.sessions
+            .prompt(SessionPromptParams { session_id: sid.into(), prompt_id: id.into(), text: text.into(), attachments: vec![] }, "test")
+            .unwrap();
+    };
+    let turns = |sid: &str| {
+        host.ctx.store.events_after(sid, 0, 10_000).unwrap().iter().filter(|e| e.kind == EventType::TurnEnd).count()
+    };
+    let s = host.sessions.create(new_session(&ws), Some("test")).await.unwrap();
+    let wt = s.worktree.clone().unwrap();
+    wait_state(&host, &s.session_id, SessionState::Idle).await;
+    for (i, text) in ["one", "two"].iter().enumerate() {
+        send(&s.session_id, &format!("p{i}"), text);
+        let deadline = tokio::time::Instant::now() + T;
+        while turns(&s.session_id) <= i {
+            assert!(tokio::time::Instant::now() < deadline, "turn {i}");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+    host.sessions.set_archived(&s.session_id, true).await.unwrap();
+    let deadline = tokio::time::Instant::now() + T;
+    while Path::new(&wt.path).exists() {
+        assert!(tokio::time::Instant::now() < deadline, "the worktree is still there");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(host.sessions.handle(&s.session_id).is_none());
 }

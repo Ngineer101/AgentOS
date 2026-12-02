@@ -175,6 +175,55 @@ CREATE TABLE IF NOT EXISTS note_sessions (
     PRIMARY KEY (note_id, session_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS note_sessions_by_session ON note_sessions(session_id);
+CREATE TABLE IF NOT EXISTS memories (
+    memory_id TEXT NOT NULL UNIQUE,
+    workspace_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    why TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL,
+    session_id TEXT,
+    agent TEXT,
+    superseded_by TEXT,
+    retired_at INTEGER,
+    last_used_at INTEGER,
+    use_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memories_by_workspace ON memories(workspace_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+    text, why, content='memories', content_rowid='rowid',
+    tokenize='porter unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS memories_fts_insert AFTER INSERT ON memories BEGIN
+    INSERT INTO memories_fts(rowid, text, why) VALUES (new.rowid, new.text, new.why);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_fts_delete AFTER DELETE ON memories BEGIN
+    INSERT INTO memories_fts(memories_fts, rowid, text, why) VALUES ('delete', old.rowid, old.text, old.why);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_fts_update AFTER UPDATE OF text, why ON memories BEGIN
+    INSERT INTO memories_fts(memories_fts, rowid, text, why) VALUES ('delete', old.rowid, old.text, old.why);
+    INSERT INTO memories_fts(rowid, text, why) VALUES (new.rowid, new.text, new.why);
+END;
+CREATE TABLE IF NOT EXISTS memory_proposals (
+    proposal_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    session_title TEXT,
+    action TEXT NOT NULL,
+    target_memory_id TEXT,
+    text TEXT NOT NULL DEFAULT '',
+    why TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'fact',
+    agent TEXT,
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    resolution TEXT
+);
+CREATE INDEX IF NOT EXISTS memory_proposals_open
+    ON memory_proposals(workspace_id) WHERE resolved_at IS NULL;
 "#;
 
 /// A tool as fetched from the server, before policy is applied.
@@ -377,6 +426,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("sessions", "queue_paused", "INTEGER"),
     // Which skills a workspace's sessions get (`WorkspaceSkills`); null is the default.
     ("workspaces", "skills", "TEXT"),
+    // Workspace memory on or off (`WorkspaceMemory`); null is the default.
+    ("workspaces", "memory", "TEXT"),
 ];
 
 /// An approved skill: the hash of the copy the host keeps of it.
@@ -410,9 +461,13 @@ fn row_workspace(r: &Row) -> rusqlite::Result<Workspace> {
             Some(s) => json_parse(&s)?,
             None => WorkspaceSkills::default(),
         },
+        memory: match r.get::<_, Option<String>>(10)? {
+            Some(s) => json_parse(&s)?,
+            None => WorkspaceMemory::default(),
+        },
     })
 }
-const WS_COLS: &str = "workspace_id, name, path, kind, network, connectors, created_at, default_agent, default_profile_id, skills";
+const WS_COLS: &str = "workspace_id, name, path, kind, network, connectors, created_at, default_agent, default_profile_id, skills, memory";
 
 fn row_event(r: &Row) -> rusqlite::Result<Event> {
     Ok(Event {
@@ -595,7 +650,7 @@ impl Store {
 
     pub fn workspace_insert(&self, w: &Workspace) -> Result<()> {
         self.db().execute(
-            &format!("INSERT INTO workspaces ({WS_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
+            &format!("INSERT INTO workspaces ({WS_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
             params![
                 w.workspace_id,
                 w.name,
@@ -606,7 +661,8 @@ impl Store {
                 w.created_at,
                 w.default_agent.as_ref().map(enum_str),
                 w.default_profile_id,
-                serde_json::to_string(&w.skills)?
+                serde_json::to_string(&w.skills)?,
+                serde_json::to_string(&w.memory)?
             ],
         )?;
         Ok(())
@@ -616,7 +672,7 @@ impl Store {
     pub fn workspace_ensure(&self, w: &Workspace) -> Result<()> {
         let db = self.db();
         db.execute(
-            &format!("INSERT OR IGNORE INTO workspaces ({WS_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
+            &format!("INSERT OR IGNORE INTO workspaces ({WS_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
             params![
                 w.workspace_id,
                 w.name,
@@ -627,7 +683,8 @@ impl Store {
                 w.created_at,
                 w.default_agent.as_ref().map(enum_str),
                 w.default_profile_id,
-                serde_json::to_string(&w.skills)?
+                serde_json::to_string(&w.skills)?,
+                serde_json::to_string(&w.memory)?
             ],
         )?;
         // The folder follows the data folder if that moved.
@@ -661,13 +718,14 @@ impl Store {
 
     pub fn workspace_update(&self, w: &Workspace) -> Result<()> {
         self.db().execute(
-            "UPDATE workspaces SET name = ?2, network = ?3, connectors = ?4, skills = ?5 WHERE workspace_id = ?1",
+            "UPDATE workspaces SET name = ?2, network = ?3, connectors = ?4, skills = ?5, memory = ?6 WHERE workspace_id = ?1",
             params![
                 w.workspace_id,
                 w.name,
                 serde_json::to_string(&w.network)?,
                 serde_json::to_string(&w.connectors)?,
-                serde_json::to_string(&w.skills)?
+                serde_json::to_string(&w.skills)?,
+                serde_json::to_string(&w.memory)?
             ],
         )?;
         Ok(())
@@ -1621,6 +1679,49 @@ fn row_automation(r: &Row) -> rusqlite::Result<AutomationRow> {
     })
 }
 
+const MEMORY_COLS: &str = "memory_id, workspace_id, text, why, kind, pinned, source, session_id, agent, superseded_by, retired_at, last_used_at, use_count, created_at, updated_at";
+
+fn row_memory(r: &Row) -> rusqlite::Result<Memory> {
+    Ok(Memory {
+        memory_id: r.get(0)?,
+        workspace_id: r.get(1)?,
+        text: r.get(2)?,
+        why: r.get(3)?,
+        kind: MemoryKind::parse(&r.get::<_, String>(4)?).unwrap_or_default(),
+        pinned: r.get::<_, i64>(5)? != 0,
+        source: MemorySource::parse(&r.get::<_, String>(6)?).unwrap_or(MemorySource::Agent),
+        session_id: r.get(7)?,
+        agent: r.get(8)?,
+        superseded_by: r.get(9)?,
+        retired_at: r.get(10)?,
+        last_used_at: r.get(11)?,
+        use_count: r.get(12)?,
+        created_at: r.get(13)?,
+        updated_at: r.get(14)?,
+    })
+}
+
+const PROPOSAL_COLS: &str = "proposal_id, workspace_id, session_id, session_title, action, target_memory_id, text, why, kind, agent, created_at";
+
+fn row_proposal(r: &Row) -> rusqlite::Result<MemoryProposal> {
+    Ok(MemoryProposal {
+        proposal_id: r.get(0)?,
+        workspace_id: r.get(1)?,
+        session_id: r.get(2)?,
+        session_title: r.get(3)?,
+        action: ProposalAction::parse(&r.get::<_, String>(4)?).unwrap_or(ProposalAction::Add),
+        target_memory_id: r.get(5)?,
+        text: r.get(6)?,
+        why: r.get(7)?,
+        kind: MemoryKind::parse(&r.get::<_, String>(8)?).unwrap_or_default(),
+        agent: r.get(9)?,
+        created_at: r.get(10)?,
+    })
+}
+
+/// Live: neither replaced nor retired.
+const LIVE: &str = "superseded_by IS NULL AND retired_at IS NULL";
+
 const NOTE_COLS: &str = "note_id, workspace_id, text, done_at, created_at, updated_at";
 
 fn row_note(r: &Row) -> rusqlite::Result<Note> {
@@ -1885,6 +1986,150 @@ impl Store {
         Ok(ids)
     }
 
+    // ---- memories ----
+
+    pub fn memory_insert(&self, m: &Memory) -> Result<()> {
+        self.db().execute(
+            &format!("INSERT INTO memories ({MEMORY_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"),
+            params![
+                m.memory_id, m.workspace_id, m.text, m.why, m.kind.as_str(), m.pinned as i64, m.source.as_str(),
+                m.session_id, m.agent, m.superseded_by, m.retired_at, m.last_used_at, m.use_count, m.created_at, m.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Save what may change about a memory.
+    pub fn memory_save(&self, m: &Memory) -> Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE memories SET text = ?2, why = ?3, kind = ?4, pinned = ?5, superseded_by = ?6, retired_at = ?7, updated_at = ?8
+             WHERE memory_id = ?1",
+            params![m.memory_id, m.text, m.why, m.kind.as_str(), m.pinned as i64, m.superseded_by, m.retired_at, m.updated_at],
+        )? > 0)
+    }
+
+    pub fn memory_get(&self, id: &str) -> Result<Option<Memory>> {
+        Ok(self
+            .db()
+            .query_row(&format!("SELECT {MEMORY_COLS} FROM memories WHERE memory_id = ?1"), params![id], row_memory)
+            .optional()?)
+    }
+
+    /// A workspace's memories, newest first; live ones only unless `include_old`.
+    pub fn memory_list(&self, workspace_id: &str, include_old: bool) -> Result<Vec<Memory>> {
+        let db = self.db();
+        let live = if include_old { "1" } else { LIVE };
+        let mut st = db.prepare(&format!(
+            "SELECT {MEMORY_COLS} FROM memories WHERE workspace_id = ?1 AND {live} ORDER BY created_at DESC, rowid DESC"
+        ))?;
+        let rows = st.query_map(params![workspace_id], row_memory)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// The best matches for an FTS5 query (see `memories::fts_query`), best first.
+    pub fn memory_search(&self, workspace_id: &str, fts: &str, include_old: bool, limit: usize) -> Result<Vec<Memory>> {
+        let db = self.db();
+        let live = if include_old { "1" } else { LIVE };
+        let cols = MEMORY_COLS.split(", ").map(|c| format!("m.{c}")).collect::<Vec<_>>().join(", ");
+        let mut st = db.prepare(&format!(
+            "SELECT {cols} FROM memories_fts f JOIN memories m ON m.rowid = f.rowid
+             WHERE memories_fts MATCH ?1 AND m.workspace_id = ?2 AND {}
+             ORDER BY bm25(memories_fts, 2.0, 1.0), m.created_at DESC LIMIT ?3",
+            live.replace("superseded_by", "m.superseded_by").replace("retired_at", "m.retired_at")
+        ))?;
+        let rows = st
+            .query_map(params![fts, workspace_id, limit as i64], row_memory)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn memory_count(&self, workspace_id: &str, live_only: bool) -> Result<usize> {
+        let live = if live_only { LIVE } else { "1" };
+        let n: i64 = self.db().query_row(
+            &format!("SELECT COUNT(*) FROM memories WHERE workspace_id = ?1 AND {live}"),
+            params![workspace_id],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
+    /// A session got these memories.
+    pub fn memory_mark_used(&self, ids: &[String]) -> Result<()> {
+        let db = self.db();
+        let now = now_ms();
+        for id in ids {
+            db.execute(
+                "UPDATE memories SET last_used_at = ?2, use_count = use_count + 1 WHERE memory_id = ?1",
+                params![id, now],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Delete a memory. Those it had replaced are live again; their ids.
+    pub fn memory_remove(&self, id: &str) -> Result<Option<Vec<String>>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        if tx.execute("DELETE FROM memories WHERE memory_id = ?1", params![id])? == 0 {
+            return Ok(None);
+        }
+        let restored = {
+            let mut st = tx.prepare("UPDATE memories SET superseded_by = NULL WHERE superseded_by = ?1 RETURNING memory_id")?;
+            let ids = st.query_map(params![id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            ids
+        };
+        tx.execute("DELETE FROM memory_proposals WHERE target_memory_id = ?1 AND resolved_at IS NULL", params![id])?;
+        tx.commit()?;
+        Ok(Some(restored))
+    }
+
+    pub fn proposal_insert(&self, p: &MemoryProposal) -> Result<()> {
+        self.db().execute(
+            &format!("INSERT INTO memory_proposals ({PROPOSAL_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
+            params![
+                p.proposal_id, p.workspace_id, p.session_id, p.session_title, p.action.as_str(), p.target_memory_id,
+                p.text, p.why, p.kind.as_str(), p.agent, p.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Open suggestions, newest first. Those older than `cutoff` are dropped.
+    pub fn proposal_list(&self, workspace_id: &str, cutoff: i64) -> Result<Vec<MemoryProposal>> {
+        let db = self.db();
+        db.execute(
+            "UPDATE memory_proposals SET resolved_at = ?2, resolution = 'expired'
+             WHERE workspace_id = ?1 AND resolved_at IS NULL AND created_at < ?3",
+            params![workspace_id, now_ms(), cutoff],
+        )?;
+        let mut st = db.prepare(&format!(
+            "SELECT {PROPOSAL_COLS} FROM memory_proposals WHERE workspace_id = ?1 AND resolved_at IS NULL
+             ORDER BY created_at DESC, rowid DESC"
+        ))?;
+        let rows = st.query_map(params![workspace_id], row_proposal)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// An open suggestion.
+    pub fn proposal_get(&self, id: &str) -> Result<Option<MemoryProposal>> {
+        Ok(self
+            .db()
+            .query_row(
+                &format!("SELECT {PROPOSAL_COLS} FROM memory_proposals WHERE proposal_id = ?1 AND resolved_at IS NULL"),
+                params![id],
+                row_proposal,
+            )
+            .optional()?)
+    }
+
+    /// Close an open suggestion; false if it was not open.
+    pub fn proposal_resolve(&self, id: &str, resolution: &str) -> Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE memory_proposals SET resolved_at = ?2, resolution = ?3 WHERE proposal_id = ?1 AND resolved_at IS NULL",
+            params![id, now_ms(), resolution],
+        )? > 0)
+    }
+
     /// Remember a webhook delivery id; false if it was seen already. Ids
     /// older than a week are forgotten (the relay keeps deliveries a day).
     pub fn hook_delivery_first(&self, delivery_id: &str) -> Result<bool> {
@@ -1914,6 +2159,7 @@ mod tests {
             network: NetworkProfile::default(),
             connectors: vec![],
             skills: Default::default(),
+            memory: Default::default(),
             created_at: 0,
             default_agent: None,
             default_profile_id: None,

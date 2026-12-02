@@ -443,6 +443,13 @@ async fn shared_folder_sessions_in_the_sandbox() {
     );
     c.request(m::SESSION_END, json!({"session_id": b.session_id})).await.unwrap();
     wait_state(&c, &b.session_id, SessionState::Ended, T).await;
+    // It shows ended before its agent has gone: the agent is asked what was
+    // worth keeping first (workspace memory).
+    let deadline = std::time::Instant::now() + T;
+    while th.host.sessions.handle(&b.session_id).is_some() {
+        assert!(std::time::Instant::now() < deadline, "its agent is still there");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(th.host.sessions.folder_users(&folder), 0);
     // Nothing left behind.
     assert!(!folder.join(".bashrc").exists());

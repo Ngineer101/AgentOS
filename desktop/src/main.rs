@@ -10,6 +10,7 @@ mod demo;
 mod files;
 mod icons;
 mod look;
+mod memory;
 mod model;
 mod notes;
 mod panel;
@@ -93,6 +94,9 @@ fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     }
     let was_searching = s.searching;
     if let Some(left) = s.search_if_due(now) {
+        tx.wake_after(left);
+    }
+    if let Some(left) = s.memory_search_if_due(now) {
         tx.wake_after(left);
     }
     let changed = changed || had != s.toasts.len() || was_searching != s.searching;

@@ -86,6 +86,7 @@ fn base(s: &mut App) {
             network: NetworkProfile { presets: vec![NetworkPreset::Web], custom_hosts: vec![] },
             connectors: vec!["con_gh".into()],
             skills: Default::default(),
+            memory: Default::default(),
             created_at: 0,
             default_agent: None,
             default_profile_id: None,
@@ -98,6 +99,7 @@ fn base(s: &mut App) {
             network: NetworkProfile { presets: vec![NetworkPreset::Packages], custom_hosts: vec!["docs.rs".into()] },
             connectors: vec!["con_gh".into()],
             skills: Default::default(),
+            memory: Default::default(),
             created_at: t,
             default_agent: Some(AgentKind::Claude),
             default_profile_id: Some("prof_work".into()),
@@ -110,6 +112,7 @@ fn base(s: &mut App) {
             network: NetworkProfile::default(),
             connectors: vec![],
             skills: Default::default(),
+            memory: Default::default(),
             created_at: t,
             default_agent: None,
             default_profile_id: None,
@@ -122,6 +125,7 @@ fn base(s: &mut App) {
             network: NetworkProfile::default(),
             connectors: vec![],
             skills: Default::default(),
+            memory: Default::default(),
             created_at: t,
             default_agent: None,
             default_profile_id: None,
@@ -410,6 +414,107 @@ fn notes(s: &mut App) {
     s.sel_note = Some("note_rate".into());
     s.note_base = s.notes[0].text.clone();
     s.note_edit = rune::TextEdit::new(s.note_base.clone());
+}
+
+/// A host with workspace memory (protocol 19): relay's memories (one pinned, one from you,
+/// one replaced and one retired, shown on request) and three suggestions from an archived
+/// session; demo has one waiting too, and memory off.
+fn memory(s: &mut App) {
+    session(s);
+    if let Some(i) = s.info.as_mut() {
+        i.protocol_version = 19;
+    }
+    let t = now();
+    const H: i64 = 3_600_000;
+    let mem = |id: &str, ws: &str, kind, text: &str, why: &str, source, agent: Option<&str>, ago: i64| Memory {
+        memory_id: id.into(),
+        workspace_id: ws.into(),
+        text: text.into(),
+        why: why.into(),
+        kind,
+        pinned: false,
+        source,
+        session_id: agent.map(|_| "ses_3".into()),
+        agent: agent.map(String::from),
+        superseded_by: None,
+        retired_at: None,
+        last_used_at: None,
+        use_count: 0,
+        created_at: t - ago,
+        updated_at: t - ago,
+    };
+    let mut push = mem("mem_push", "ws_relay", MemoryKind::Decision, "Push notifications go through the relay, which holds the APNs key.", "Phones can't hold the key safely, and the host may be asleep behind NAT.", MemorySource::Agent, Some("claude"), 3 * H);
+    push.pinned = true;
+    let mut old_ci = mem("mem_ci_old", "ws_relay", MemoryKind::Gotcha, "CI runs every test on macOS.", "", MemorySource::Agent, Some("codex"), 400 * H);
+    old_ci.superseded_by = Some("mem_ci".into());
+    let mut gone = mem("mem_tmp", "ws_relay", MemoryKind::Fact, "Agent sessions can write to /tmp.", "", MemorySource::User, None, 600 * H);
+    gone.retired_at = Some(t - 100 * H);
+    s.mem.list = vec![
+        push,
+        mem("mem_ci", "ws_relay", MemoryKind::Convention, "macOS CI runs only on main or with the macos label.", "macOS minutes cost ten times as much.", MemorySource::Proposal, Some("claude"), 26 * H),
+        mem("mem_nextest", "ws_relay", MemoryKind::Gotcha, "Never start real Chromium in a session: it aborts and notifies the desktop.", "Browser tests gate on AGENTHOST_TEST_BROWSER=1.", MemorySource::User, None, 50 * H),
+        old_ci,
+        gone,
+    ];
+    for x in &s.mem.list {
+        s.mem.known.insert(x.memory_id.clone(), x.clone());
+    }
+    s.mem.ws = Some("ws_relay".into());
+    s.mem.loaded = true;
+    let prop = |id: &str, ws: &str, action, target: Option<&str>, text: &str, why: &str, kind, ago: i64| MemoryProposal {
+        proposal_id: id.into(),
+        workspace_id: ws.into(),
+        session_id: "ses_a1".into(),
+        session_title: Some("Port the CLI to clap 5".into()),
+        action,
+        target_memory_id: target.map(String::from),
+        text: text.into(),
+        why: why.into(),
+        kind,
+        agent: Some("claude".into()),
+        created_at: t - ago,
+    };
+    s.mem.proposals.insert(
+        "ws_relay".into(),
+        vec![
+            prop("prop_clap", "ws_relay", ProposalAction::Add, None, "The CLI uses clap 5's derive API; builder code is gone.", "Mixing the two broke --help ordering.", MemoryKind::Decision, H),
+            prop("prop_ci", "ws_relay", ProposalAction::Supersede, Some("mem_ci"), "macOS CI runs on main, with the macos label, or when desktop/ changes.", "Desktop regressions slipped through on Linux-only runs.", MemoryKind::Convention, H),
+            prop("prop_tmp", "ws_relay", ProposalAction::Retire, Some("mem_nextest"), "Chromium now runs headless in sessions without crashing.", "", MemoryKind::Gotcha, H),
+        ],
+    );
+    s.mem.proposals.insert("ws_demo".into(), vec![prop("prop_demo", "ws_demo", ProposalAction::Add, None, "Icons are drawn at 14 points and scaled.", "", MemoryKind::Convention, 2 * H)]);
+    s.mem.proposals.insert("ws_notes".into(), vec![]);
+    s.mem.proposals.insert(QUICK_WORKSPACE_ID.into(), vec![]);
+    if let Some(w) = s.workspaces.iter_mut().find(|w| w.workspace_id == "ws_demo") {
+        w.memory.enabled = false;
+    }
+    s.screen = Screen::Memory;
+}
+
+/// ses_1 on a host with memory: its first message got 12 of the workspace's 20 memories,
+/// and the agent saved one (with Undo on its card).
+fn memory_session(s: &mut App) {
+    memory(s);
+    let sid = "ses_1";
+    let rows = vec![
+        (0, EventType::SessionState, json!({"state": "created"})),
+        (1_000, EventType::Prompt, json!({"text": "Why do pushes fail on the staging phone?"})),
+        (1_100, EventType::SessionState, json!({"state": "running", "prompt_seq": 2, "memory": {"included": 12, "total": 20}})),
+        (4_000, EventType::ToolCall, json!({"tool_call_id": "t_read", "name": "Read relay/src/push.rs", "kind": "read", "arguments": {"path": "relay/src/push.rs"}, "source": "sandbox"})),
+        (4_100, EventType::ToolResult, json!({"tool_call_id": "t_read", "status": "completed"})),
+        (9_000, EventType::ToolCall, json!({"tool_call_id": "mcp_save", "name": "memory_save", "exposed_name": "agenthost__memory_save", "arguments": {"text": "Staging phones need the sandbox APNs host.", "why": "Production APNs rejects development tokens.", "kind": "gotcha"}, "source": "mcp", "connector_id": "agenthost", "connector_name": "AgentOS"})),
+        (9_200, EventType::ToolResult, json!({"tool_call_id": "mcp_save", "name": "memory_save", "status": "completed", "output": "Saved mem_staging to workspace memory: Staging phones need the sandbox APNs host.", "source": "mcp", "connector_id": "agenthost", "memory_id": "mem_staging"})),
+        (12_000, EventType::AgentMessage, json!({"text": "Staging builds get development tokens, which only the sandbox APNs host accepts. I noted that in workspace memory."})),
+        (12_500, EventType::TurnEnd, json!({"stop_reason": "end_turn"})),
+    ];
+    let events: Vec<Event> = rows.into_iter().enumerate().map(|(i, (at, kind, p))| ev(sid, i as i64 + 1, at, kind, p)).collect();
+    let t = s.transcripts.entry(sid.into()).or_default();
+    t.last_seq = events.len() as i64;
+    t.events = events;
+    t.pending.clear();
+    s.approvals.clear();
+    idle(s, sid);
+    s.screen = Screen::Session(sid.into());
 }
 
 /// The Automations screen on one automation. The newest runs' sessions are in the sidebar,
@@ -1764,6 +1869,58 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         if let Some(i) = s.info.as_mut() {
             i.protocol_version = 8;
         }
+    }),
+    // Memory: relay's memories and suggestions, old ones shown, one being edited, a suggestion
+    // being edited, a new one, Delete's question, a workspace with none, an older host, and a
+    // session that started with memories and saved one.
+    ("memory", memory),
+    ("memory-old", |s| {
+        memory(s);
+        s.mem.include_old = true;
+    }),
+    ("memory-edit", |s| {
+        memory(s);
+        s.edit_memory("mem_ci");
+    }),
+    ("memory-edit-proposal", |s| {
+        memory(s);
+        s.edit_proposal("prop_clap");
+    }),
+    ("memory-new", |s| {
+        memory(s);
+        s.new_memory();
+        s.mem.edit_text.replace_text("Releases are cut from main on Fridays.");
+    }),
+    ("memory-confirm-delete", |s| {
+        memory(s);
+        s.mem.confirm_delete = Some("mem_nextest".into());
+    }),
+    ("memory-empty", |s| {
+        memory(s);
+        s.mem.ws = Some("ws_notes".into());
+        s.mem.list.clear();
+    }),
+    ("memory-no-match", |s| {
+        memory(s);
+        s.mem.search.replace_text("kubernetes");
+        s.mem.list.clear();
+    }),
+    ("memory-old-host", |s| {
+        memory(s);
+        if let Some(i) = s.info.as_mut() {
+            i.protocol_version = 18;
+        }
+    }),
+    ("memory-session", memory_session),
+    // A workspace's memory settings: on, and suggestions on.
+    ("settings-workspace-memory", |s| {
+        memory(s);
+        s.settings = Some(Tab::Workspaces);
+        s.sel_ws = Some("ws_relay".into());
+    }),
+    ("memory-session-undone", |s| {
+        memory_session(s);
+        s.mem.undone.insert("mem_staging".into());
     }),
     ("automations-webhook", |s| automations_screen(s, "auto_sentry")),
     ("automations-empty", |s| {

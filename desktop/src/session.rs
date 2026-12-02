@@ -155,7 +155,8 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
             continue;
         }
         let next_ts = events.get(i + 1).map(|n| n.ts);
-        if matches!(e.kind, EventType::ToolCall | EventType::AgentThought) {
+        // A memory save keeps its own card, with its Undo in view.
+        if matches!(e.kind, EventType::ToolCall | EventType::AgentThought) && !crate::memory::is_save_call(e) {
             lines = flush(lines, &mut agents, &agents_key);
             run.push((e, next_ts));
             continue;
@@ -1102,6 +1103,8 @@ fn prompt_row(s: &App, e: &Event, under: Option<El>, t: &Theme) -> El {
     }
     if let Some(u) = under {
         c = c.child(u);
+    } else if let Some(chip) = crate::memory::chip(s, e, t) {
+        c = c.child(chip);
     }
     row().w_full().child(el().grow(1.0)).child(c)
 }
@@ -1429,8 +1432,12 @@ fn tool_call(s: &App, e: &Event, results: &HashMap<&str, &Event>, t: &Theme) -> 
             .child(icon(if open { &ic::CHEVRON_UP } else { &ic::CHEVRON_DOWN }, 11.0).color(t.text3));
     }
     let mut c = col().w_full().radius(t.card_radius).clip_rounded(t.card_radius).child(head);
-    if mac || open {
+    let saved = crate::memory::saved_memory(p, res.copied());
+    if mac || open || saved.is_some() {
         c = c.fill(t.card);
+    }
+    if let Some(id) = &saved {
+        c = c.child(crate::memory::undo_line(s, id, t));
     }
     if mac {
         c = c.border(0.5, t.card_border);

@@ -210,6 +210,9 @@ pub async fn serve_connection(
                     Ok(BusMsg::NoteChanged(n)) if conn.greeted => {
                         conn.notify(m::N_NOTE_CHANGED, serde_json::to_value(n).unwrap()).await;
                     }
+                    Ok(BusMsg::MemoryChanged(c)) if conn.greeted => {
+                        conn.notify(m::N_MEMORY_CHANGED, serde_json::to_value(c).unwrap()).await;
+                    }
                     Ok(BusMsg::TerminalChanged(t)) if conn.principal.capabilities.contains(&Capability::Admin) && conn.greeted => {
                         if t.removed {
                             conn.terminals.remove(&t.terminal.terminal_id);
@@ -660,6 +663,18 @@ impl Conn {
                 Ok(json!({"removed": true}))
             }
 
+            m::MEMORY_LIST => to_value(crate::memories::list(&h.ctx, &params(p)?)?),
+            m::MEMORY_CREATE => to_value(crate::memories::create(&h.ctx, params(p)?)?),
+            m::MEMORY_UPDATE => to_value(crate::memories::update(&h.ctx, params(p)?)?),
+            m::MEMORY_RETIRE => to_value(crate::memories::set_retired(&h.ctx, params(p)?)?),
+            m::MEMORY_DELETE => {
+                let r: MemoryRef = params(p)?;
+                crate::memories::delete(&h.ctx, &r.memory_id)?;
+                Ok(json!({"removed": true}))
+            }
+            m::MEMORY_PROPOSALS => to_value(crate::memories::proposals(&h.ctx, &params(p)?)?),
+            m::MEMORY_RESOLVE => to_value(crate::memories::resolve(&h.ctx, params(p)?)?),
+
             m::TERMINAL_LIST => to_value(TerminalList { terminals: h.terminals.list() }),
             m::TERMINAL_OPEN => to_value(h.terminals.open(params(p)?)?),
             m::TERMINAL_ATTACH => {
@@ -1046,6 +1061,7 @@ pub fn workspace_add(h: &Host, p: WorkspaceAddParams) -> Result<Workspace, RpcEr
             .map(|c| c.connector_id)
             .collect(),
         skills: Default::default(),
+        memory: Default::default(),
         created_at: now_ms(),
         default_agent: None,
         default_profile_id: None,
@@ -1128,6 +1144,12 @@ pub fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace,
     }
     if let Some(on) = p.project_skills {
         w.skills.project = on;
+    }
+    if let Some(on) = p.memory {
+        w.memory.enabled = on;
+    }
+    if let Some(on) = p.memory_suggest {
+        w.memory.suggest = on;
     }
     h.ctx.store.workspace_update(&w).map_err(internal)?;
     Ok(w)

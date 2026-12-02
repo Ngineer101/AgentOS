@@ -36,6 +36,8 @@ pub struct Ctx {
     pub presence: crate::presence::Presence,
     /// Model gateways and their keys (see [`crate::model_gateways`]).
     pub models: Arc<crate::model_gateways::ModelGateways>,
+    /// Ended sessions whose agent is still saying what was worth keeping.
+    pub memory_reviews: crate::memory_review::Reviews,
 }
 
 impl Ctx {

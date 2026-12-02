@@ -16,6 +16,8 @@ pub enum Screen {
     Automations,
     /// The notes: every workspace's, beside the chosen one's editor.
     Notes,
+    /// A workspace's memory and the suggestions waiting in it.
+    Memory,
 }
 
 /// A Settings tab (macOS) or Preferences page (GNOME).
@@ -450,6 +452,8 @@ pub enum ToastAction {
     OpenSettings(Tab),
     /// "Show": open the Browser tab, where a site waits to be allowed or not.
     ShowBrowser,
+    /// "Show": open this workspace's memory, where suggestions wait.
+    ShowMemory(String),
 }
 
 /// A short message over the window that goes by itself (AdwToast, or a floating panel on macOS).
@@ -843,6 +847,8 @@ pub struct App {
     pub confirm_delete_note: Option<String>,
     /// The New Session sheet starts a session from this note: (note id, workspace, text).
     pub start_note: Option<(String, String, String)>,
+    /// Workspace memory (protocol 19): the Memory screen, suggestions, undone saves.
+    pub mem: crate::memory::Mem,
     /// The sidebar's search field is open (⌘F / Ctrl+F or the search button).
     pub search_open: bool,
     /// Workspaces whose sidebar group is collapsed; saved between launches.
@@ -1029,6 +1035,7 @@ pub fn init() -> App {
         notes_show_done: false,
         confirm_delete_note: None,
         start_note: None,
+        mem: Default::default(),
         search_open: false,
         collapsed: HashSet::new(),
         show_all: HashSet::new(),
@@ -1267,13 +1274,14 @@ impl App {
         self.confirm_delete_auto = None;
         self.confirm_rotate = None;
         self.confirm_delete_note = None;
+        self.mem.confirm_delete = None;
     }
 
     /// The open session.
     pub fn current(&self) -> Option<&Session> {
         match &self.screen {
             Screen::Session(id) => self.session(id),
-            Screen::Home | Screen::Automations | Screen::Notes => None,
+            Screen::Home | Screen::Automations | Screen::Notes | Screen::Memory => None,
         }
     }
 
@@ -1676,6 +1684,7 @@ impl App {
         self.automations.clear();
         self.runs.clear();
         self.notes.clear();
+        self.mem.reset();
         self.terminals_reset();
         self.browsers_reset();
         self.suggestions.clear();
@@ -2592,6 +2601,7 @@ impl App {
                 (Tag::HostInfo, Ok(v)) => {
                     let had = self.host_has_model_gateways();
                     self.info = parse(v);
+                    self.memory_fetch_all_proposals();
                     // Settings asked before it knew the host has them.
                     if !had && self.host_has_model_gateways() && self.settings == Some(Tab::Agents) {
                         self.call(Tag::ModelGateways, m::MODEL_GATEWAY_LIST, json!({}));
@@ -2611,6 +2621,7 @@ impl App {
                             self.pick_added = None;
                         }
                     }
+                    self.memory_fetch_all_proposals();
                 }
                 (Tag::ProjectRoots, Ok(v)) => {
                     self.project_roots = parse::<ProjectBrowse>(v).map(|b| b.roots).unwrap_or_default()
@@ -2778,6 +2789,7 @@ impl App {
                     }
                 }
                 (Tag::SessionFromNote(_), Err(e)) => self.error = Some(format!("Could not start the session: {}", e.message)),
+                (Tag::Memory(mt), r) => self.memory_reply(mt, r),
                 (Tag::Notes, Ok(v)) => {
                     self.notes = parse(v).unwrap_or_default();
                     sort_notes(&mut self.notes);
@@ -3551,6 +3563,7 @@ impl App {
                 self.close_agent();
                 self.show_panel(PanelTab::Browser);
             }
+            Some(ToastAction::ShowMemory(ws)) => self.open_memory(Some(&ws)),
             None => {}
         }
     }
@@ -3573,7 +3586,7 @@ impl App {
         let now = std::time::Instant::now();
         let here = match &self.screen {
             Screen::Session(id) => Some(id.clone()),
-            Screen::Home | Screen::Automations | Screen::Notes => None,
+            Screen::Home | Screen::Automations | Screen::Notes | Screen::Memory => None,
         };
         let fresh: Vec<PendingApproval> = self.approvals.iter().filter(|a| !self.toasted_approvals.contains(&a.approval_id)).cloned().collect();
         for a in fresh {
@@ -3587,7 +3600,7 @@ impl App {
         let live: HashSet<&str> = self.approvals.iter().map(|a| a.approval_id.as_str()).collect();
         self.toasts.retain(|t| match &t.action {
             Some(ToastAction::ShowApproval { approval_id, .. }) => live.contains(approval_id.as_str()),
-            Some(ToastAction::OpenSettings(_)) | Some(ToastAction::ShowBrowser) | None => true,
+            Some(ToastAction::OpenSettings(_)) | Some(ToastAction::ShowBrowser) | Some(ToastAction::ShowMemory(_)) | None => true,
         });
     }
 
@@ -3714,6 +3727,11 @@ impl App {
             m::N_AGENT_LOGIN_CHANGED => {
                 if let Some(l) = parse::<AgentLogin>(n.params) {
                     self.on_agent_login(l);
+                }
+            }
+            m::N_MEMORY_CHANGED => {
+                if let Some(ch) = parse::<MemoryChanged>(n.params) {
+                    self.on_memory_changed(ch);
                 }
             }
             m::N_NOTE_CHANGED => {

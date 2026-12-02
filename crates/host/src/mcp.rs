@@ -253,6 +253,8 @@ mod browser_tools;
 use browser_tools::browser_tool_defs;
 mod file_tools;
 pub use file_tools::SEND_FILE_TOOL;
+mod memory_tools;
+pub use memory_tools::{MEMORY_RETIRE_TOOL, MEMORY_SAVE_TOOL, MEMORY_SEARCH_TOOL, MEMORY_TOOL_PREFIX};
 
 /// The definition of `agenthost__create_pull_request`.
 fn pr_tool_def() -> Value {
@@ -595,15 +597,24 @@ impl Gateway {
         let method = msg["method"].as_str().unwrap_or_default().to_string();
         let id = id?; // notifications get no response
         let result: Result<Value, (i64, String)> = match method.as_str() {
-            "initialize" => Ok(json!({
-                "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or(MCP_PROTOCOL),
-                "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "agenthost", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Tools from the connectors enabled for this workspace (named <connector>__<tool>), plus agenthost__install_tool, which installs a command-line tool on the user's computer after they approve it, and agenthost__browser_* tools for testing in a real browser (this workspace's, signed in as the user) when one is installed."
-            })),
+            "initialize" => {
+                let mut instructions = String::from("Tools from the connectors enabled for this workspace (named <connector>__<tool>), plus agenthost__install_tool, which installs a command-line tool on the user's computer after they approve it, and agenthost__browser_* tools for testing in a real browser (this workspace's, signed in as the user) when one is installed.");
+                if self.memory_on(workspace_id) {
+                    instructions.push_str(memory_tools::INSTRUCTIONS);
+                }
+                Ok(json!({
+                    "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or(MCP_PROTOCOL),
+                    "capabilities": {"tools": {"listChanged": false}},
+                    "serverInfo": {"name": "agenthost", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": instructions
+                }))
+            }
             "ping" => Ok(json!({})),
             "tools/list" => {
                 let mut tools: Vec<Value> = self.builtin_tools();
+                if self.memory_on(workspace_id) {
+                    tools.extend(memory_tools::memory_tool_defs());
+                }
                 tools.extend(self.list_tools(workspace_id).into_iter().map(|(_, _, def)| def));
                 Ok(json!({"tools": tools}))
             }
@@ -725,6 +736,9 @@ impl Gateway {
         }
         if let Some(tool) = name.strip_prefix(BROWSER_TOOL_PREFIX) {
             return self.browser_tool(session_id, workspace_id, tool, args).await;
+        }
+        if name.starts_with(MEMORY_TOOL_PREFIX) {
+            return self.memory_tool(session_id, workspace_id, name, args).await;
         }
         let call_id = new_id("mcp");
         let tools = self.list_tools(workspace_id);

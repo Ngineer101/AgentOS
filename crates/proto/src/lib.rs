@@ -9,6 +9,7 @@ pub mod browser;
 pub mod hookseal;
 pub mod jsonrpc;
 pub mod login;
+pub mod memory;
 pub mod methods;
 pub mod model_gateway;
 pub mod note;
@@ -23,6 +24,7 @@ pub use jsonrpc::{Message, Notification, Request, Response, RpcError};
 pub use automation::*;
 pub use browser::*;
 pub use login::*;
+pub use memory::*;
 pub use model_gateway::*;
 pub use note::*;
 pub use skill::*;
@@ -58,7 +60,9 @@ pub use types::*;
 /// `AgentStatus.sign_in`).
 /// 18: model gateways (`model_gateway.*`), whose models agents such as
 /// OpenCode use with a key only the host holds.
-pub const PROTOCOL_VERSION: u32 = 18;
+/// 19: workspace memory (`memory.*`, `Workspace::memory`, `memory` in the
+/// `session.state` event that starts a session's first turn).
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

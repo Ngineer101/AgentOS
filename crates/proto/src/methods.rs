@@ -197,6 +197,18 @@ pub const NOTE_CREATE: &str = "note.create";
 pub const NOTE_UPDATE: &str = "note.update";
 pub const NOTE_DELETE: &str = "note.delete";
 
+/// Workspace memory (protocol 19; see [`crate::memory`]). Phones may manage
+/// it, like notes: a memory only ever reaches an agent as text in a session
+/// the user could prompt anyway.
+pub const MEMORY_LIST: &str = "memory.list";
+pub const MEMORY_CREATE: &str = "memory.create";
+pub const MEMORY_UPDATE: &str = "memory.update";
+pub const MEMORY_RETIRE: &str = "memory.retire";
+pub const MEMORY_DELETE: &str = "memory.delete";
+/// A workspace's open suggestions, newest first.
+pub const MEMORY_PROPOSALS: &str = "memory.proposals";
+pub const MEMORY_RESOLVE: &str = "memory.resolve";
+
 /// Terminals: shells the host runs as you, outside any sandbox (protocol 10;
 /// see [`crate::terminal`]). Admin only: a terminal can do anything you can.
 pub const TERMINAL_LIST: &str = "terminal.list";
@@ -272,6 +284,9 @@ pub const N_AUTOMATION_CHANGED: &str = "automation.changed";
 /// A note was created, changed or deleted. Params are a
 /// [`crate::NoteChanged`]. Sent to every connection.
 pub const N_NOTE_CHANGED: &str = "note.changed";
+/// A memory or a workspace's suggestions changed. Params are a
+/// [`crate::MemoryChanged`]. Sent to every connection.
+pub const N_MEMORY_CHANGED: &str = "memory.changed";
 /// The next bytes of a terminal this connection attached to. Params are a
 /// [`crate::TerminalOutput`].
 pub const N_TERMINAL_OUTPUT: &str = "terminal.output";
@@ -326,7 +341,8 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         HELLO | HOST_INFO | WORKSPACE_LIST | CONNECTOR_LIST | DEVICE_LIST | SESSION_LIST
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
-        | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST => Read,
+        | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_LIST
+        | MEMORY_PROPOSALS => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -345,6 +361,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         // pre-approved tools widen policy: the host requires admin for those.
         | AUTOMATION_CREATE | AUTOMATION_UPDATE | AUTOMATION_DELETE | AUTOMATION_RUN_NOW
         | NOTE_CREATE | NOTE_UPDATE | NOTE_DELETE
+        | MEMORY_CREATE | MEMORY_UPDATE | MEMORY_RETIRE | MEMORY_DELETE | MEMORY_RESOLVE
         // Runs only the agent's own login command; the account is the one
         // you sign in to in your own browser.
         | AGENT_LOGIN_START | AGENT_LOGIN_CODE | AGENT_LOGIN_CANCEL => Sessions,
@@ -473,6 +490,13 @@ mod tests {
             NOTE_CREATE,
             NOTE_UPDATE,
             NOTE_DELETE,
+            MEMORY_LIST,
+            MEMORY_CREATE,
+            MEMORY_UPDATE,
+            MEMORY_RETIRE,
+            MEMORY_DELETE,
+            MEMORY_PROPOSALS,
+            MEMORY_RESOLVE,
             AGENT_LOGIN_START,
             AGENT_LOGIN_CODE,
             AGENT_LOGIN_CANCEL,

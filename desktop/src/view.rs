@@ -65,6 +65,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(alert) = crate::notes::confirm(s, &t) {
         root = root.child(alert);
     }
+    if let Some(alert) = crate::memory::confirm(s, &t) {
+        root = root.child(alert);
+    }
     if let Some(v) = crate::session::image_viewer(s, &t) {
         root = root.child(v);
     }
@@ -288,7 +291,7 @@ fn sidebar(s: &App, t: &Theme) -> El {
         search_field(s, t)
     } else {
         let new = nav_row(t, "nav-new", &ic::COMPOSE, "New Session", false, Some(text(keys(s.look, Cmd::NewSession)).font(TextStyle::new(if mac { 11.0 } else { 12.0 }, 400.0)).color(if mac { t.text3 } else { t.text2 })), |s, tx| run(s, Cmd::NewSession, tx));
-        col().key("sidebar-nav").w_full().px(if mac { 10.0 } else { 6.0 }).pb(2.0).gap(if mac { 1.0 } else { 2.0 }).child(new).child(automations_nav(s, t)).children(notes_nav(s, t))
+        col().key("sidebar-nav").w_full().px(if mac { 10.0 } else { 6.0 }).pb(2.0).gap(if mac { 1.0 } else { 2.0 }).child(new).child(automations_nav(s, t)).children(notes_nav(s, t)).children(memory_nav(s, t))
     };
 
     // Pinned, then the workspaces' groups.
@@ -612,10 +615,14 @@ fn section_menu(s: &mut App, ws: &str, p: rune::PointerPress, tx: &mut Tx) {
         if s.host_has_notes() {
             menu = menu.item(rune::PopupItem::new("note", "New Note Here"));
         }
+        if s.host_has_memory() {
+            menu = menu.item(rune::PopupItem::new("memory", "Show Memory"));
+        }
         let menu = menu.separator().item(rune::PopupItem::new("archive-ended", "Archive Ended Sessions"));
         tx.popup_menu(menu, p, move |s: &mut App, picked, _| match picked {
             Some("new") => s.open_new_session_in(&ws),
             Some("note") => s.new_note_in(&ws),
+            Some("memory") => s.open_memory(Some(&ws)),
             Some("archive-ended") => s.archive_ended(&ws),
             _ => {}
         });
@@ -654,6 +661,19 @@ fn notes_nav(s: &App, t: &Theme) -> Option<El> {
     let trailing = (open > 0).then(|| text(open.to_string()).font(TextStyle::new(if mac { 11.0 } else { 12.0 }, 400.0)).color(faint));
     let label = if open > 0 { format!("Notes, {open} open") } else { "Notes".to_string() };
     Some(nav_row(t, "nav-notes", &ic::NOTE, "Notes", selected, trailing, |s, _| s.open_notes()).label(label))
+}
+
+/// The sidebar's way to the Memory screen, with how many suggestions wait (hosts with memory
+/// only).
+fn memory_nav(s: &App, t: &Theme) -> Option<El> {
+    if !s.host_has_memory() {
+        return None;
+    }
+    let selected = s.screen == Screen::Memory;
+    let open = s.mem.open_count();
+    let trailing = (open > 0).then(|| crate::memory::badge(t, open));
+    let label = if open > 0 { format!("Memory, {open} suggestion{}", if open == 1 { "" } else { "s" }) } else { "Memory".to_string() };
+    Some(nav_row(t, "nav-memory", &ic::MEMORY, "Memory", selected, trailing, |s, _| s.open_memory(None)).label(label))
 }
 
 /// A session's exception line: only when it needs you, failed, or has agents running.
@@ -836,6 +856,7 @@ fn main_pane(s: &App, t: &Theme, k: &rune_kit::Kit, cx: &mut Cx<App>) -> El {
         Screen::Session(id) if s.session(id).is_some() => crate::session::screen(s, id, t, k),
         Screen::Automations => crate::automations::screen(s, t),
         Screen::Notes => crate::notes::screen(s, t),
+        Screen::Memory => crate::memory::screen(s, t),
         _ => home(s, t),
     };
     let mut c = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0).fill(t.content).child(toolbar(s, t));
@@ -854,6 +875,7 @@ fn toolbar(s: &App, t: &Theme) -> El {
         Some(x) => (s.session_title(x), s.session_context(x)),
         None if s.screen == Screen::Automations => ("Automations".to_string(), crate::automations::summary(s)),
         None if s.screen == Screen::Notes => ("Notes".to_string(), crate::notes::summary(s)),
+        None if s.screen == Screen::Memory => ("Memory".to_string(), crate::memory::summary(s)),
         None => {
             let live = s.sessions.iter().filter(|x| !x.state.is_terminal()).count();
             ("AgentOS".to_string(), if live == 0 { "No live sessions".to_string() } else { format!("{live} live session{}", if live == 1 { "" } else { "s" }) })
@@ -1300,6 +1322,7 @@ fn menu_layer(s: &App, t: &Theme) -> El {
                 Some(Item::new("New Quick Task", keys(look, Cmd::QuickTask), |s, tx| run(s, Cmd::QuickTask, tx))),
                 Some(Item::new("Automations", String::new(), |s, _| s.open_automations())),
                 Some(Item::new("Notes", String::new(), |s, _| s.open_notes()).enabled(s.host_has_notes())),
+                Some(Item::new("Memory", String::new(), |s, _| s.open_memory(None)).enabled(s.host_has_memory())),
                 Some(Item::new("Terminal", keys(look, Cmd::ToggleTerminal), |s, tx| run(s, Cmd::ToggleTerminal, tx)).enabled(s.terminal_allowed())),
                 Some(Item::new("Browser", keys(look, Cmd::ToggleBrowser), |s, tx| run(s, Cmd::ToggleBrowser, tx)).enabled(s.browser_allowed())),
                 Some(Item::new("Changes", keys(look, Cmd::ToggleChanges), |s, tx| run(s, Cmd::ToggleChanges, tx)).enabled(s.changes_available())),
@@ -1337,10 +1360,13 @@ fn menu_layer(s: &App, t: &Theme) -> El {
             }
         }
         Some(Menu::Section(ws, x, y)) => {
-            let (ws, here, note) = (ws.clone(), ws.clone(), ws.clone());
+            let (ws, here, note, mem) = (ws.clone(), ws.clone(), ws.clone(), ws.clone());
             let mut items = vec![Some(Item::new("New Session Here", String::new(), move |s, _| s.open_new_session_in(&here)))];
             if s.host_has_notes() {
                 items.push(Some(Item::new("New Note Here", String::new(), move |s, _| s.new_note_in(&note))));
+            }
+            if s.host_has_memory() {
+                items.push(Some(Item::new("Show Memory", String::new(), move |s, _| s.open_memory(Some(&mem)))));
             }
             items.extend([None, Some(Item::new("Archive Ended Sessions", String::new(), move |s, _| s.archive_ended(&ws)))]);
             layer = layer.child(menu_box(t, items, 240.0).pin(Some(*x), Some(*y), None, None));
