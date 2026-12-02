@@ -310,6 +310,9 @@ pub struct Workspace {
     /// Which skills sessions here get.
     #[serde(default)]
     pub skills: crate::WorkspaceSkills,
+    /// Whether sessions here use workspace memory (protocol 19).
+    #[serde(default)]
+    pub memory: crate::WorkspaceMemory,
     pub created_at: i64,
     /// The login new sessions here start with: set by the first session
     /// started in the workspace, changed with `workspace.set_default_agent`.
@@ -963,6 +966,12 @@ pub struct WorkspaceUpdateParams {
     /// Whether sessions get the skills in the project's own folder.
     #[serde(default)]
     pub project_skills: Option<bool>,
+    /// Workspace memory on or off for sessions here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<bool>,
+    /// Whether ending sessions here suggest memories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_suggest: Option<bool>,
     /// Convenience: add one host to the custom profile.
     #[serde(default)]
     pub add_custom_host: Option<String>,

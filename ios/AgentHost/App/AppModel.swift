@@ -159,6 +159,12 @@ final class AppModel: ObservableObject {
     /// then) and kept current by `note.changed`. Not cached. See
     /// AppModel+Notes.swift.
     @Published var notes: [NoteModel]?
+    /// Each workspace's memories (protocol 19), old ones too, loaded when
+    /// its Memory screen is shown (absent until then) and kept current by
+    /// `memory.changed`. Not cached. See AppModel+Memory.swift.
+    @Published var memories: [String: [MemoryModel]] = [:]
+    /// Each loaded workspace's open memory suggestions, newest first.
+    @Published var memoryProposals: [String: [MemoryProposalModel]] = [:]
     /// Streaming side answers (`session.delta` with a `side_id`), by side id;
     /// replaced by the coalesced `side.message` event.
     @Published private(set) var sideStreaming: [String: String] = [:]
@@ -590,6 +596,8 @@ final class AppModel: ObservableObject {
         archivedSessions = nil
         automations = nil
         notes = nil
+        memories = [:]
+        memoryProposals = [:]
         approvals = []
         deviceName = nil
         transcripts = [:]
@@ -825,6 +833,9 @@ final class AppModel: ObservableObject {
         }
         if notes != nil {
             await refreshNotes()
+        }
+        if !memories.isEmpty {
+            await refreshMemories()
         }
         if let list: [ConnectorInfo] = try? await call(RPC.connectorList, [:]) {
             connectors = list
@@ -1219,6 +1230,8 @@ final class AppModel: ObservableObject {
             screenStatus = try? JSONDecoder().decode(ScreenStatusModel.self, from: data)
         case RPC.nNoteChanged:
             applyNoteChanged(data)
+        case RPC.nMemoryChanged:
+            applyMemoryChanged(data)
         case RPC.nAgentLoginChanged:
             applyAgentLoginChanged(data)
         case RPC.nAutomationChanged:

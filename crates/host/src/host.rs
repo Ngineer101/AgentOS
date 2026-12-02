@@ -72,6 +72,7 @@ fn ensure_quick_workspace(store: &Store, cfg: &HostConfig) -> Result<()> {
         },
         connectors,
         skills: Default::default(),
+        memory: Default::default(),
         created_at: 0,
         default_agent: None,
         default_profile_id: None,
@@ -113,6 +114,7 @@ impl Host {
             voice,
             stopping: Default::default(),
             presence: Default::default(),
+            memory_reviews: Default::default(),
             models,
         });
         let sessions = SessionManager::new(ctx.clone());

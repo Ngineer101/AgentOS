@@ -18,6 +18,7 @@
 //! | `crash`                | Exits the process mid-turn                             |
 //! | `retitle <title>`      | Names the session (`session_info_update`)              |
 //! | `Name this conversation.…` | The host asking for a title: replies `Title: About <the request's first words>` |
+//! | `Review this finished session for workspace memory.…` | The host asking what to keep: suggests adding each `remember: <fact>` the session's messages held (as JSON), else `[]` |
 //! | anything else          | Thinks, then replies `echo: <prompt>` in chunks        |
 //!
 //! Sessions have two settings (`configOptions`): `model` (`fake-fast`,
@@ -394,6 +395,17 @@ async fn handle_request(
                     .unwrap_or_default();
                 let words = request.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
                 say(agent, &sid, &format!("Title: About {words}")).await;
+                return Ok(json!({"stopReason": "end_turn"}));
+            }
+            if text.starts_with("Review this finished session for workspace memory.") {
+                let session = text.split_once("<transcript>").map(|(_, t)| t).unwrap_or_default();
+                let items: Vec<Value> = session
+                    .lines()
+                    .filter(|l| l.starts_with("USER: "))
+                    .filter_map(|l| l.split_once("remember: ").map(|(_, f)| f.trim().to_string()))
+                    .map(|f| json!({"action": "add", "kind": "decision", "text": f, "why": "the user said so"}))
+                    .collect();
+                say(agent, &sid, &format!("Here is what to keep:\n{}", Value::Array(items))).await;
                 return Ok(json!({"stopReason": "end_turn"}));
             }
             if fork {

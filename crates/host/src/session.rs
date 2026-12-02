@@ -308,14 +308,29 @@ impl SessionManager {
     /// Archive (ending it first if it is live) or unarchive a session. An
     /// archived session's worktree is removed when it has no uncommitted
     /// changes (its branch stays); unarchiving brings it back from the branch.
-    pub async fn set_archived(&self, session_id: &str, archived: bool) -> Result<Session, RpcError> {
+    pub async fn set_archived(self: &Arc<Self>, session_id: &str, archived: bool) -> Result<Session, RpcError> {
         let s = self.get(session_id)?;
         if archived {
             self.end(session_id).await?;
-            if let Some(wt) = &s.worktree {
-                match crate::worktree::remove_if_clean(wt).await {
-                    Ok(removed) => tracing::info!(session = session_id, removed, "archived session's worktree"),
-                    Err(e) => tracing::warn!(session = session_id, "could not remove the worktree {}: {e:#}", wt.path),
+            if let Some(wt) = s.worktree.clone() {
+                if self.handle(session_id).is_some() {
+                    // Its agent is still at work in it (saying what was worth
+                    // keeping), with the sandbox's placeholders there: remove
+                    // it once the agent has gone.
+                    let mgr = self.clone();
+                    let sid = session_id.to_string();
+                    tokio::spawn(async move {
+                        let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+                        while mgr.handle(&sid).is_some() && tokio::time::Instant::now() < deadline {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
+                        // Unarchived meanwhile: it is wanted again.
+                        if matches!(mgr.ctx.store.session_get(&sid), Ok(Some(s)) if s.archived_at.is_some()) {
+                            remove_worktree(&sid, &wt).await;
+                        }
+                    });
+                } else {
+                    remove_worktree(session_id, &wt).await;
                 }
             }
         } else if let Some(wt) = &s.worktree {
@@ -590,8 +605,14 @@ impl SessionManager {
         match self.handle(session_id) {
             Some(h) => {
                 h.send(Cmd::End);
+                // Gone, or ended with its agent still saying what was worth
+                // keeping (`Actor::review_memory`): that is the host's, not
+                // the session's, and nobody waits for it.
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-                while self.handle(session_id).is_some() && tokio::time::Instant::now() < deadline {
+                while self.handle(session_id).is_some()
+                    && !self.ctx.memory_reviews.running(session_id)
+                    && tokio::time::Instant::now() < deadline
+                {
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 }
             }
@@ -993,10 +1014,25 @@ struct Actor {
     title_asked: bool,
     /// The title being asked for.
     title_ask: Option<TitleAsk>,
+    /// The agent's conversation is new (not resumed): its next turn starts
+    /// with the workspace's memories.
+    memory_due: bool,
+    /// The conversation asking what was worth keeping, as the session ends.
+    review: Option<ReviewAsk>,
     /// This start's MCP gateway address (`…/s/<token>/mcp`), registered
     /// before the agent's config is written: model gateways use it too.
     gateway_url: Option<String>,
 }
+
+/// Asking the agent what of the session was worth keeping, as it ends (see
+/// [`crate::memory_review`]), in a conversation of its own like a title's.
+struct ReviewAsk {
+    acp_id: Option<String>,
+    text: String,
+}
+
+/// How long the agent may take to say what was worth keeping.
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Asking the agent for a title, in a conversation of its own that no client
 /// sees: no tools, no connectors, just the session's first message.
@@ -1122,6 +1158,8 @@ impl Actor {
             can_close: false,
             title_asked: false,
             title_ask: None,
+            memory_due: false,
+            review: None,
             gateway_url: None,
         }
     }
@@ -1234,6 +1272,18 @@ impl Actor {
             Exit::Shutdown => "the host restarted; ask again",
             _ => "the session ended",
         });
+        // Asking what was worth keeping: the session is ended for everyone
+        // first (what follows is the host's, and no prompt can reach it),
+        // then its agent answers, then it stops.
+        let review = match exit {
+            Exit::Ended => self.memory_review_ask(),
+            _ => None,
+        };
+        if let Some(ask) = review {
+            self.ctx.drop_queued(&self.session.session_id, "ended");
+            self.set_state(SessionState::Ended, Some("ended"), None);
+            self.review_memory(ask).await;
+        }
         self.stop_agent().await;
         if let Some(g) = self.ctx.gateway.get() {
             g.unregister_session(&self.session.session_id);
@@ -1245,6 +1295,7 @@ impl Actor {
                 let _ = std::fs::remove_file(self.temp_dir.with_extension("codex"));
                 let _ = std::fs::remove_dir_all(self.temp_dir.with_extension("cfg"));
                 let _ = std::fs::remove_dir_all(attach_dir(&self.temp_dir));
+                // (Already so, if it was reviewed.)
                 self.set_state(SessionState::Ended, Some("ended"), None);
             }
             Exit::Failed(reason, detail) => {
@@ -1584,6 +1635,8 @@ impl Actor {
                 .store
                 .session_set_acp_id(&self.session.session_id, &acp_id)?;
             self.session.acp_session_id = Some(acp_id);
+            // A conversation that remembers nothing yet.
+            self.memory_due = true;
             if let Some(opts) = parse_config_options(&r["configOptions"]) {
                 self.set_config_options(opts);
             }
@@ -2310,7 +2363,13 @@ impl Actor {
         let seq = q.seq;
         let acp_id = self.session.acp_session_id.clone().unwrap_or_default();
         let conn = self.agent.as_ref().unwrap().conn.clone();
-        let prompt = self.prompt_blocks(q)?;
+        let memory = if std::mem::take(&mut self.memory_due) { self.memory_block(&q.text) } else { None };
+        let mut prompt = self.prompt_blocks(q)?;
+        let mut state_extra = json!({"prompt_seq": seq});
+        if let Some((block, used)) = memory {
+            prompt.insert(0, json!({"type": "text", "text": block}));
+            state_extra["memory"] = serde_json::to_value(used).unwrap();
+        }
         let rx = conn
             .request(
                 "session/prompt",
@@ -2325,12 +2384,150 @@ impl Actor {
         self.failures.clear();
         self.cancel_requested = false;
         self.host_cancel_reason = None;
-        self.set_state(
-            SessionState::Running,
-            None,
-            Some(json!({"prompt_seq": seq})),
-        );
+        self.set_state(SessionState::Running, None, Some(state_extra));
         Ok(())
+    }
+
+    /// The workspace's memories for the first turn, when it has memory on
+    /// and some to give.
+    fn memory_block(&self, first_message: &str) -> Option<(String, MemoryUsed)> {
+        let ws = self.ctx.store.workspace_get(&self.workspace.workspace_id).ok()??;
+        if !ws.memory.enabled {
+            return None;
+        }
+        let (text, ids, total) = crate::memories::session_block(&self.ctx, &ws.workspace_id, first_message)?;
+        if let Err(e) = self.ctx.store.memory_mark_used(&ids) {
+            tracing::warn!(session = %self.session.session_id, "memory: {e:#}");
+        }
+        tracing::info!(session = %self.session.session_id, included = ids.len(), total, "the session starts with workspace memory");
+        Some((text, MemoryUsed { included: ids.len(), total }))
+    }
+
+    /// As the session ends: the question for its agent about what of it a
+    /// future session should know, unless the session did too little, the
+    /// workspace has suggestions off, or the agent or host is stopping.
+    fn memory_review_ask(&self) -> Option<String> {
+        if self.agent.is_none() || self.ctx.is_stopping() {
+            return None;
+        }
+        let sid = &self.session.session_id;
+        let ws = self.ctx.store.workspace_get(&self.workspace.workspace_id).ok()??;
+        if !ws.memory.enabled || !ws.memory.suggest {
+            return None;
+        }
+        let events = match self.ctx.store.events_after(sid, 0, 50_000) {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::warn!(session = %sid, "memory review: {e:#}");
+                return None;
+            }
+        };
+        if !crate::memory_review::worth_reviewing(&events) {
+            return None;
+        }
+        let (related, open) = crate::memory_review::related(&self.ctx, &ws.workspace_id, &events);
+        Some(crate::memory_review::ask(
+            &crate::memory_review::transcript(&events),
+            &related,
+            &open,
+            self.session.automation_id.is_some(),
+        ))
+    }
+
+    /// Ask the agent `ask` in a hidden conversation, and keep its answer as
+    /// suggestions for the user.
+    async fn review_memory(&mut self, ask: String) {
+        let sid = self.session.session_id.clone();
+        let workspace_id = self.workspace.workspace_id.clone();
+        let deadline = tokio::time::Instant::now() + REVIEW_TIMEOUT;
+        let ctx = self.ctx.clone();
+        let _reviewing = ctx.memory_reviews.begin(&sid);
+        self.review = Some(ReviewAsk { acp_id: None, text: String::new() });
+        let answer = self.review_conversation(ask, deadline).await;
+        let review = self.review.take();
+        if let (Some(acp_id), true) = (review.as_ref().and_then(|r| r.acp_id.clone()), self.can_close) {
+            let _ = self.call_pumping("session/close", json!({"sessionId": acp_id}), deadline).await;
+        }
+        let text = match answer {
+            Ok(()) => review.map(|r| r.text).unwrap_or_default(),
+            Err(e) => {
+                tracing::info!(session = %sid, "memory review: the agent did not answer: {}", e.message);
+                return;
+            }
+        };
+        let store = self.ctx.store.clone();
+        let drafts = crate::memory_review::parse(&text, |id| {
+            matches!(store.memory_get(id), Ok(Some(m)) if m.workspace_id == workspace_id && m.is_live())
+        });
+        let session = self.ctx.store.session_get(&sid).ok().flatten().unwrap_or_else(|| self.session.clone());
+        let kept = crate::memory_review::store(&self.ctx, &session, self.spec.kind.as_str(), drafts);
+        tracing::info!(session = %sid, suggestions = kept, "memory review done");
+    }
+
+    async fn review_conversation(&mut self, ask: String, deadline: tokio::time::Instant) -> Result<(), RpcError> {
+        let mut params = json!({"cwd": self.workspace.path, "mcpServers": []});
+        if let Some(m) = &self.spec.session_meta {
+            params["_meta"] = m.clone();
+        }
+        let r = self.call_pumping("session/new", params, deadline).await?;
+        let acp_id = r["sessionId"]
+            .as_str()
+            .ok_or_else(|| RpcError::internal("session/new returned no sessionId"))?
+            .to_string();
+        if let Some(rv) = self.review.as_mut() {
+            rv.acp_id = Some(acp_id.clone());
+        }
+        let options = parse_config_options(&r["configOptions"]).unwrap_or_default();
+        if let Some((config_id, value)) = title::quick_model(&options) {
+            let p = json!({"sessionId": acp_id, "configId": config_id, "value": value});
+            let _ = self.call_pumping("session/set_config_option", p, deadline).await;
+        }
+        let p = json!({"sessionId": acp_id, "prompt": [{"type": "text", "text": ask}]});
+        self.call_pumping("session/prompt", p, deadline).await.map(|_| ())
+    }
+
+    /// Call the agent outside the main loop (the session is over), serving
+    /// what it sends meanwhile. Gives up at `deadline`, if the agent exits,
+    /// or when the host stops.
+    async fn call_pumping(&mut self, method: &str, params: Value, deadline: tokio::time::Instant) -> Result<Value, RpcError> {
+        let Some(conn) = self.agent.as_ref().map(|a| a.conn.clone()) else {
+            return Err(RpcError::internal("the agent has stopped"));
+        };
+        let method_owned = method.to_string();
+        let mut fut = Box::pin(async move { conn.call(&method_owned, params).await });
+        enum Step {
+            Done(Result<Value, RpcError>),
+            Msg(Option<Incoming>),
+            Cmd(Option<Cmd>),
+            Timeout,
+        }
+        loop {
+            let step = {
+                let Some(running) = self.agent.as_mut() else {
+                    return Err(RpcError::internal("the agent has stopped"));
+                };
+                tokio::select! {
+                    r = &mut fut => Step::Done(r),
+                    m = running.incoming.recv() => Step::Msg(m),
+                    c = self.rx.recv() => Step::Cmd(c),
+                    _ = tokio::time::sleep_until(deadline) => Step::Timeout,
+                }
+            };
+            match step {
+                Step::Done(r) => return r,
+                Step::Msg(Some(Incoming::Closed(_))) | Step::Msg(None) => {
+                    return Err(RpcError::internal(format!("the agent exited during {method}")));
+                }
+                Step::Msg(Some(m)) => self.on_incoming(m).await,
+                // The host is stopping: no time for this.
+                Step::Cmd(None) | Step::Cmd(Some(Cmd::Shutdown)) => {
+                    return Err(RpcError::internal("the host is stopping"));
+                }
+                // The session is over: nothing else is for it now.
+                Step::Cmd(Some(_)) => {}
+                Step::Timeout => return Err(RpcError::internal(format!("{method} took too long"))),
+            }
+        }
     }
 
     /// ACP content for a prompt. Attached files are copied into the session's
@@ -2545,6 +2742,11 @@ impl Actor {
                             if u["sessionUpdate"] == "agent_message_chunk" && parent_tool_use_id(u).is_none() {
                                 a.text.push_str(&acp::content_text(&u["content"]));
                             }
+                        } else if let Some(r) = self.review.as_mut().filter(|r| r.acp_id.as_deref() == Some(from)) {
+                            let u = &n.params["update"];
+                            if u["sessionUpdate"] == "agent_message_chunk" && parent_tool_use_id(u).is_none() {
+                                r.text.push_str(&acp::content_text(&u["content"]));
+                            }
                         }
                         return;
                     }
@@ -2582,7 +2784,9 @@ impl Actor {
 
     fn is_title_conversation(&self, params: &Value) -> bool {
         let from = params["sessionId"].as_str();
-        from.is_some() && self.title_ask.as_ref().is_some_and(|a| a.acp_id.as_deref() == from)
+        from.is_some()
+            && (self.title_ask.as_ref().is_some_and(|a| a.acp_id.as_deref() == from)
+                || self.review.as_ref().is_some_and(|r| r.acp_id.as_deref() == from))
     }
 
     async fn on_update(&mut self, u: &Value) {
@@ -2859,6 +3063,14 @@ impl Actor {
                 self.started_at,
             );
         }
+    }
+}
+
+/// An archived session's worktree goes, unless it has changes nobody committed.
+async fn remove_worktree(session_id: &str, wt: &SessionWorktree) {
+    match crate::worktree::remove_if_clean(wt).await {
+        Ok(removed) => tracing::info!(session = session_id, removed, "archived session's worktree"),
+        Err(e) => tracing::warn!(session = session_id, "could not remove the worktree {}: {e:#}", wt.path),
     }
 }
 

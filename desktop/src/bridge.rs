@@ -122,6 +122,8 @@ pub enum Tag {
     BrowserCopied,
     /// `workspace.update` adding a site the browser asked about: answered with the workspace.
     BrowserSiteAllowed { workspace_id: String, host: String },
+    /// A workspace memory call (protocol 19).
+    Memory(crate::memory::MemTag),
     /// Housekeeping whose answer doesn't matter.
     Quiet,
 }

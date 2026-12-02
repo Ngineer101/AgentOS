@@ -215,6 +215,43 @@ and archiving one of them marks the note done. Otherwise only you mark a note
 done. Notes live on the host, so the desktop, the CLI and every paired phone
 see the same ones; a note never runs anything by itself.
 
+## Workspace memory
+
+Each workspace keeps a memory of the project that every session there can
+use, whatever the agent: decisions and why they were made, conventions,
+gotchas (what failed and what works instead), and facts about the setup.
+Each memory is one short fact with its reason.
+
+- **Agents save memories as they work**, with `agenthost__memory_save`. A
+  save shows in the conversation; on the desktop you can undo it there. They
+  search with `agenthost__memory_search` and mark what's no longer true with
+  `agenthost__memory_retire`.
+- **New sessions start with the most useful ones**: pinned memories, the
+  best matches for your first message, then the most recent, up to about
+  3,000 tokens. The first message shows how many it got.
+- **When a session ends**, its agent is asked what was worth keeping. Its
+  suggestions wait for you in the workspace's Memory screen (desktop and
+  phone): accept, edit, or reject. Nothing is saved from a suggestion
+  until you accept it. Automation runs are reviewed too, when the next run
+  starts.
+- Replaced and retired memories are kept as history, so you can see what
+  changed and why. Deleting a memory removes it for good.
+- Memory is on for every workspace. Turn it, or the suggestions, off in the
+  workspace's settings.
+
+```sh
+agenthost memory ls -w myapp                    # newest first
+agenthost memory ls -w myapp "push relay"       # best matches
+agenthost memory add "Releases are cut from main on Fridays" -w myapp --why "QA works Thursdays" --kind decision
+agenthost memory suggestions -w myapp           # waiting for you
+agenthost memory accept mprop_…                 # or reject
+agenthost memory retire mem_…                   # no longer true
+agenthost memory rm mem_…
+```
+
+Memories live on the host, next to your sessions, and never go into the
+repository. Agents with a memory of their own, like Claude Code, keep using
+it alongside.
 ## Changes and files
 
 In a session, the desktop app's right panel has two more tabs. **Changes**

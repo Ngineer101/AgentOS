@@ -1277,6 +1277,40 @@ fn workspace_detail(s: &App, w: &Workspace, t: &Theme) -> El {
         .child(t.group_title("Connectors"))
         .child(t.group(conns, if mac { 12.0 } else { 0.0 }))
         .children(workspace_skills(s, w, t))
+        .children(workspace_memory(s, w, t))
+}
+
+/// A workspace's memory: on or off for its sessions, and whether ending sessions suggest
+/// memories. Nothing for a host from before memory.
+fn workspace_memory(s: &App, w: &Workspace, t: &Theme) -> Vec<El> {
+    if !s.host_has_memory() {
+        return vec![];
+    }
+    let toggle = |on: bool, field: &'static str, key: &str| {
+        let id = w.workspace_id.clone();
+        let sw = if s.admin {
+            t.switch(on, "On", move |s: &mut App| {
+                let mut p = json!({"workspace_id": id});
+                p[field] = json!(!on);
+                s.act("Change memory", m::WORKSPACE_UPDATE, p, Refresh::Workspaces)
+            })
+        } else {
+            t.switch_dimmed(on, "On")
+        };
+        sw.key(format!("{}-{key}", w.workspace_id))
+    };
+    let enabled = w.memory.enabled;
+    let mut suggest = form_row(t, "Suggest memories when sessions end", Some("The session's agent is asked what was worth keeping. Nothing is saved until you accept it in Memory.".into()), toggle(w.memory.suggest, "memory_suggest", "memory-suggest"));
+    if !enabled {
+        suggest = suggest.opacity(0.5);
+    }
+    let rows = vec![form_row(t, "Workspace memory", Some("Sessions start with this workspace's memories, and agents can search and save them.".into()), toggle(enabled, "memory", "memory")), suggest];
+    vec![
+        el().h(6.0),
+        t.group_title("Memory"),
+        t.group(rows, if t.mac() { 12.0 } else { 0.0 }),
+        footnote(t, "Memories stay on this computer and are shared by every agent here. See and edit them in Memory."),
+    ]
 }
 
 /// A workspace's skills: its project's own, and which of the approved ones are on here.

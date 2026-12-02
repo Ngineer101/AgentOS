@@ -12,6 +12,8 @@ enum Route: Hashable {
     /// Notes, and one note (protocol 9 hosts).
     case notes
     case note(String)
+    /// A workspace's memories and suggestions (protocol 19 hosts).
+    case memory(String)
 }
 
 /// Sessions grouped by workspace (Quick tasks first). The host's name and
@@ -96,6 +98,13 @@ struct SessionsView: View {
                                     newNoteIn = NewNoteTarget(workspaceId: group.workspaceId)
                                 } label: {
                                     Label("New Note", systemImage: "square.and.pencil")
+                                }
+                            }
+                            if model.hostSupportsMemory {
+                                Button {
+                                    path.append(.memory(group.workspaceId))
+                                } label: {
+                                    Label("Memory", systemImage: "brain")
                                 }
                             }
                         }
@@ -205,6 +214,8 @@ struct SessionsView: View {
                     NotesView()
                 case let .note(id):
                     NoteView(noteId: id)
+                case let .memory(workspaceId):
+                    MemoryView(workspaceId: workspaceId)
                 }
             }
             .archiveFlow($archiving)

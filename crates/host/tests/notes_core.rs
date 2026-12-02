@@ -25,6 +25,7 @@ fn open(root: &std::path::Path) -> Arc<Host> {
                 network: NetworkProfile::default(),
                 connectors: vec![],
                 skills: Default::default(),
+                memory: Default::default(),
                 created_at: 0,
                 default_agent: None,
                 default_profile_id: None,

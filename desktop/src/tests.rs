@@ -2654,6 +2654,256 @@ fn note_screens_lay_out_and_click_through() {
     std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
 }
 
+// ---- workspace memory ------------------------------------------------------------------
+
+fn memory_changed(ch: MemoryChanged) -> bridge::FromHost {
+    bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification { jsonrpc: "2.0".into(), method: m::N_MEMORY_CHANGED.into(), params: serde_json::to_value(ch).unwrap() })
+}
+
+fn memory_reply(tag: crate::memory::MemTag, result: Result<serde_json::Value, agenthost_proto::jsonrpc::RpcError>) -> bridge::FromHost {
+    bridge::FromHost::Reply { tag: bridge::Tag::Memory(tag), result }
+}
+
+#[test]
+fn memory_lists_searches_and_sends_the_right_calls() {
+    use crate::memory::MemTag;
+    let mut app = demo("memory");
+    assert_eq!(crate::memory::summary(&app), "relay · 3 memories · 3 suggestions");
+    assert_eq!(app.mem.open_count(), 4, "relay's three and demo's one");
+    let last = |app: &model::App| app.mem.calls.last().cloned().unwrap();
+
+    // Opening the screen lists the workspace's memories and asks for its suggestions.
+    app.open_memory(Some("ws_relay"));
+    assert!(app.mem.calls.contains(&(m::MEMORY_LIST, json!({"workspace_id": "ws_relay"}))), "{:?}", app.mem.calls);
+    assert_eq!(last(&app), (m::MEMORY_PROPOSALS, json!({"workspace_id": "ws_relay"})));
+
+    // The search goes once typing pauses, with the query.
+    let t0 = Instant::now();
+    app.mem.search.replace_text("apns key");
+    app.memory_search_edited(t0);
+    assert!(app.memory_search_if_due(t0 + Duration::from_millis(100)).is_some());
+    let before = app.mem.calls.len();
+    assert_eq!(app.memory_search_if_due(t0 + Duration::from_secs(1)), None);
+    assert_eq!(app.mem.calls.len(), before + 1);
+    assert_eq!(last(&app), (m::MEMORY_LIST, json!({"workspace_id": "ws_relay", "query": "apns key"})));
+    app.set_memory_include_old(true);
+    assert_eq!(last(&app), (m::MEMORY_LIST, json!({"workspace_id": "ws_relay", "query": "apns key", "include_old": true})));
+    // Only the latest search's answer is shown: the first list asked is long out of date.
+    let one = app.mem.list.iter().find(|x| x.memory_id == "mem_push").cloned().unwrap();
+    app.apply(memory_reply(MemTag::List(1), Ok(json!([]))));
+    assert!(!app.mem.list.is_empty(), "an older answer is dropped");
+    app.apply(memory_reply(MemTag::List(app.mem.gen), Ok(json!([one.clone()]))));
+    assert_eq!(app.mem.list.iter().map(|x| x.memory_id.as_str()).collect::<Vec<_>>(), ["mem_push"], "the newest answer is");
+    app.mem.list.clear();
+    app.mem.search.replace_text("");
+    app.set_memory_include_old(false);
+
+    // Accept, Reject, and Edit then Accept each resolve the suggestion as asked.
+    app.resolve_proposal("prop_clap", true);
+    assert_eq!(last(&app), (m::MEMORY_RESOLVE, json!({"proposal_id": "prop_clap", "accept": true})));
+    let n = app.mem.calls.len();
+    app.resolve_proposal("prop_clap", true);
+    assert_eq!(app.mem.calls.len(), n, "once while it's on its way");
+    let mut made = one.clone();
+    made.memory_id = "mem_clap".into();
+    made.text = "The CLI uses clap 5's derive API; builder code is gone.".into();
+    app.apply(memory_reply(MemTag::Resolved { proposal_id: "prop_clap".into(), workspace_id: "ws_relay".into() }, Ok(serde_json::to_value(&made).unwrap())));
+    assert!(app.mem.proposals["ws_relay"].iter().all(|p| p.proposal_id != "prop_clap"));
+    assert!(app.mem.list.iter().any(|x| x.memory_id == "mem_clap"), "the new memory is listed");
+    assert_eq!(app.mem.open_count(), 3);
+    app.resolve_proposal("prop_tmp", false);
+    assert_eq!(last(&app), (m::MEMORY_RESOLVE, json!({"proposal_id": "prop_tmp", "accept": false})));
+    app.edit_proposal("prop_ci");
+    assert_eq!(app.mem.edit_text.text, "macOS CI runs on main, with the macos label, or when desktop/ changes.");
+    app.mem.edit_text.replace_text("macOS CI runs on main or with the macos label.");
+    app.pick_memory_kind("decision");
+    app.save_memory_edit();
+    assert_eq!(
+        last(&app),
+        (m::MEMORY_RESOLVE, json!({"proposal_id": "prop_ci", "accept": true, "text": "macOS CI runs on main or with the macos label.", "why": "Desktop regressions slipped through on Linux-only runs.", "kind": "decision"}))
+    );
+    assert!(app.mem.editing.is_none());
+    // A refusal says so, and the suggestions are fetched again.
+    app.apply(memory_reply(MemTag::Resolved { proposal_id: "prop_ci".into(), workspace_id: "ws_relay".into() }, Err(agenthost_proto::jsonrpc::RpcError::internal("that memory changed"))));
+    assert!(app.error.as_deref().is_some_and(|e| e.contains("that memory changed")));
+    assert_eq!(last(&app), (m::MEMORY_PROPOSALS, json!({"workspace_id": "ws_relay"})));
+    app.error = None;
+
+    // Pin, retire, edit, add and delete.
+    app.set_memory_pinned("mem_nextest", true);
+    assert_eq!(last(&app), (m::MEMORY_UPDATE, json!({"memory_id": "mem_nextest", "pinned": true})));
+    app.set_memory_retired("mem_nextest", true);
+    assert_eq!(last(&app), (m::MEMORY_RETIRE, json!({"memory_id": "mem_nextest", "retired": true})));
+    app.mem.list = demo("memory").mem.list;
+    app.edit_memory("mem_ci");
+    app.mem.edit_why.replace_text("It's slow.");
+    app.save_memory_edit();
+    assert_eq!(last(&app), (m::MEMORY_UPDATE, json!({"memory_id": "mem_ci", "text": "macOS CI runs only on main or with the macos label.", "why": "It's slow.", "kind": "convention"})));
+    app.new_memory();
+    app.save_memory_edit();
+    assert_eq!(last(&app).0, m::MEMORY_UPDATE, "a blank memory isn't saved");
+    app.mem.edit_text.replace_text("Releases are cut on Fridays.");
+    app.save_memory_edit();
+    assert_eq!(last(&app), (m::MEMORY_CREATE, json!({"workspace_id": "ws_relay", "text": "Releases are cut on Fridays.", "why": "", "kind": "fact"})));
+    app.delete_memory("mem_ci");
+    assert_eq!(app.mem.confirm_delete.as_deref(), Some("mem_ci"), "Delete asks first");
+    assert_eq!(last(&app).0, m::MEMORY_CREATE);
+    app.delete_memory("mem_ci");
+    assert_eq!(last(&app), (m::MEMORY_DELETE, json!({"memory_id": "mem_ci"})));
+    assert!(app.mem.list.iter().all(|x| x.memory_id != "mem_ci"));
+
+    // New suggestions elsewhere: fetched, with a toast that opens them.
+    app.apply(memory_changed(MemoryChanged { workspace_id: "ws_demo".into(), memory_id: None, memory: None, removed: false, proposals_changed: true }));
+    assert_eq!(last(&app), (m::MEMORY_PROPOSALS, json!({"workspace_id": "ws_demo"})));
+    let mut list = app.mem.proposals["ws_demo"].clone();
+    app.apply(memory_reply(MemTag::Proposals("ws_demo".into()), Ok(serde_json::to_value(&list).unwrap())));
+    app.flush_messages(Instant::now());
+    assert!(app.toasts.is_empty(), "nothing new: no toast: {:?}", app.toasts.iter().map(|t| &t.text).collect::<Vec<_>>());
+    let mut fresh = list[0].clone();
+    fresh.proposal_id = "prop_new".into();
+    list.push(fresh);
+    app.apply(memory_reply(MemTag::Proposals("ws_demo".into()), Ok(serde_json::to_value(&list).unwrap())));
+    assert_eq!(app.mem.open_count(), 4);
+    let toast = app.toasts.last().expect("a toast for the new suggestion");
+    assert_eq!(toast.text, "A memory suggestion for demo: review them in Memory.");
+    assert_eq!(toast.action, Some(model::ToastAction::ShowMemory("ws_demo".into())));
+}
+
+#[test]
+fn undo_deletes_an_agents_save_and_the_chip_counts_memories() {
+    use crate::memory::{chip_text, used_at, MemTag};
+    let mut app = demo("memory-session");
+    let events = app.transcripts["ses_1"].events.clone();
+    assert_eq!(used_at(&events), Some((2, MemoryUsed { included: 12, total: 20 })));
+    assert_eq!(chip_text(MemoryUsed { included: 12, total: 20 }), "Workspace memory · 12 of 20");
+    assert_eq!(chip_text(MemoryUsed { included: 7, total: 7 }), "Workspace memory · 7");
+    // A session that got none has no chip.
+    assert_eq!(used_at(&demo("session").transcripts["ses_1"].events), None);
+    // The save's card knows which memory it made.
+    let call = events.iter().find(|e| e.kind == EventType::ToolCall && e.payload["name"] == "memory_save").unwrap();
+    let result = events.iter().find(|e| e.kind == EventType::ToolResult && e.payload["tool_call_id"] == "mcp_save");
+    assert_eq!(crate::memory::saved_memory(&call.payload, result).as_deref(), Some("mem_staging"));
+    assert_eq!(crate::memory::saved_memory(&call.payload, None), None, "not while it runs");
+
+    app.undo_memory_save("mem_staging");
+    assert_eq!(app.mem.calls, vec![(m::MEMORY_DELETE, json!({"memory_id": "mem_staging"}))]);
+    app.undo_memory_save("mem_staging");
+    assert_eq!(app.mem.calls.len(), 1, "once");
+    // A failure says so and Undo can be tried again.
+    app.apply(memory_reply(MemTag::Undo("mem_staging".into()), Err(agenthost_proto::jsonrpc::RpcError::internal("no such memory"))));
+    assert!(app.error.as_deref().is_some_and(|e| e.starts_with("Could not undo the save")));
+    assert!(!app.mem.undone.contains("mem_staging"));
+    app.undo_memory_save("mem_staging");
+    app.apply(memory_reply(MemTag::Undo("mem_staging".into()), Ok(json!({}))));
+    assert!(app.mem.undone.contains("mem_staging"));
+    app.undo_memory_save("mem_staging");
+    assert_eq!(app.mem.calls.len(), 2, "undone stays undone");
+}
+
+/// The Memory screens lay out in both looks, and clicking through them sends what it says.
+#[test]
+fn memory_screens_lay_out_and_click_through() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let open = |scene: &'static str, look: Look| {
+        let mut ui = crate::app().headless_runtime((1280.0, 1400.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        ui
+    };
+    let scenes: [(&str, &[&str], &[&str]); 12] = [
+        (
+            "memory",
+            &["nav-memory", "memory-ws-list", "memory-ws-ws_relay", "memory-ws-ws_demo", "new-memory", "memory-proposals", "proposal-prop_clap", "proposal-accept-prop_clap", "proposal-edit-prop_clap", "proposal-reject-prop_clap", "proposal-target-prop_ci", "proposal-target-prop_tmp", "memory-search", "memory-old-box", "memory-list", "memory-mem_push", "memory-pin-mem_push", "memory-edit-mem_push", "memory-retire-mem_push", "memory-delete-mem_push", "proposal-session-prop_clap"],
+            &["memory-mem_ci_old", "memory-mem_tmp", "proposal-edit-prop_tmp", "memory-empty"],
+        ),
+        ("memory-old", &["memory-mem_ci_old", "memory-mem_tmp", "memory-retire-mem_tmp"], &["memory-retire-mem_ci_old"]),
+        ("memory-edit", &["memory-editor", "memory-edit-text", "memory-edit-why", "mem-kind", "memory-edit-save", "memory-edit-cancel"], &["memory-edit-mem_ci"]),
+        ("memory-edit-proposal", &["memory-editor", "memory-edit-save"], &["proposal-accept-prop_clap"]),
+        ("memory-new", &["memory-new", "memory-editor"], &[]),
+        ("memory-confirm-delete", &["delete-memory-alert", "confirm-delete-memory"], &[]),
+        ("memory-empty", &["memory-empty", "empty-new-memory"], &["memory-list", "memory-proposals"]),
+        ("memory-no-match", &["memory-no-match", "memory-search-clear"], &["memory-empty"]),
+        ("memory-old-host", &[], &["nav-memory", "memory-ws-list"]),
+        ("memory-session", &["memory-chip-2", "memory-undo-mem_staging", "memory-undo-line-mem_staging"], &["memory-undone-mem_staging"]),
+        ("memory-session-undone", &["memory-undone-mem_staging"], &["memory-undo-mem_staging"]),
+        ("settings-workspace-memory", &["ws_relay-memory", "ws_relay-memory-suggest"], &[]),
+    ];
+    for look in [Look::Mac, Look::Gnome] {
+        for (scene, there, absent) in scenes {
+            let ui = open(scene, look);
+            for k in there {
+                assert!(ui.find(k).is_some(), "{look:?} {scene}: {k} is not on screen");
+            }
+            for k in absent {
+                assert!(ui.find(k).is_none(), "{look:?} {scene}: {k} should not be on screen");
+            }
+        }
+    }
+    let state = |ui: &mut rune::Runtime<model::App>, f: &dyn Fn(&model::App) -> bool| {
+        let r = std::rc::Rc::new(std::cell::Cell::new(false));
+        let r2 = r.clone();
+        ui.update_if(|s, _| {
+            r2.set(f(s));
+            false
+        });
+        r.get()
+    };
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let sent = |ui: &mut rune::Runtime<model::App>, method: &'static str, params: serde_json::Value| state(ui, &move |s| s.mem.calls.last() == Some(&(method, params.clone())));
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = open("memory", look);
+        // Accept and Reject resolve the suggestion; Edit opens it in the editor.
+        click(&mut ui, "proposal-accept-prop_clap");
+        assert!(sent(&mut ui, m::MEMORY_RESOLVE, json!({"proposal_id": "prop_clap", "accept": true})), "{look:?}");
+        click(&mut ui, "proposal-reject-prop_tmp");
+        assert!(sent(&mut ui, m::MEMORY_RESOLVE, json!({"proposal_id": "prop_tmp", "accept": false})), "{look:?}");
+        click(&mut ui, "proposal-edit-prop_ci");
+        assert!(state(&mut ui, &|s| s.mem.editing == Some(crate::memory::Editing::Proposal("prop_ci".into()))), "{look:?}");
+        click(&mut ui, "memory-edit-save");
+        assert!(state(&mut ui, &|s| s.mem.calls.last().is_some_and(|(mm, p)| *mm == m::MEMORY_RESOLVE && p["proposal_id"] == "prop_ci" && p["text"].is_string())), "{look:?}");
+        // Pin, and Delete after its question.
+        click(&mut ui, "memory-pin-mem_ci");
+        assert!(sent(&mut ui, m::MEMORY_UPDATE, json!({"memory_id": "mem_ci", "pinned": true})), "{look:?}");
+        click(&mut ui, "memory-delete-mem_nextest");
+        click(&mut ui, "confirm-delete-memory");
+        assert!(sent(&mut ui, m::MEMORY_DELETE, json!({"memory_id": "mem_nextest"})), "{look:?}");
+        // Show replaced and retired lists them again, old ones too.
+        click(&mut ui, "memory-old-box");
+        assert!(sent(&mut ui, m::MEMORY_LIST, json!({"workspace_id": "ws_relay", "include_old": true})), "{look:?}");
+        // Typing in the search asks the host once it pauses; Return asks at once.
+        click(&mut ui, "memory-search-field");
+        ui.update(|s, _| s.mem.search.replace_text("apns"));
+        ui.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        ui.frame(0.016);
+        assert!(sent(&mut ui, m::MEMORY_LIST, json!({"workspace_id": "ws_relay", "query": "apns", "include_old": true})), "{look:?}");
+        // Another workspace shows its own.
+        click(&mut ui, "memory-ws-ws_demo");
+        assert!(sent(&mut ui, m::MEMORY_PROPOSALS, json!({"workspace_id": "ws_demo"})), "{look:?}");
+        assert!(state(&mut ui, &|s| s.mem.ws.as_deref() == Some("ws_demo")));
+        assert!(ui.find("proposal-prop_demo").is_some());
+    }
+    // In a session: the chip opens the workspace's memory; Undo deletes the save.
+    let mut ui = open("memory-session", Look::Gnome);
+    click(&mut ui, "memory-undo-mem_staging");
+    assert!(sent(&mut ui, m::MEMORY_DELETE, json!({"memory_id": "mem_staging"})));
+    click(&mut ui, "memory-chip-2");
+    assert!(state(&mut ui, &|s| s.screen == Screen::Memory && s.mem.ws.as_deref() == Some("ws_relay")));
+    std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}
+
 /// The terminals follow what the host says: output lands on the right screen, a shell you
 /// left closes its tab, and the last tab closing hides the panel.
 #[test]
