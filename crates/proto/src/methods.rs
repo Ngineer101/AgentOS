@@ -32,6 +32,12 @@ pub const SESSION_END: &str = "session.end";
 pub const SESSION_ARCHIVE: &str = "session.archive";
 /// Show an archived session in the session list again.
 pub const SESSION_UNARCHIVE: &str = "session.unarchive";
+/// Start an ended or failed session again with its conversation (protocol
+/// 20): a `SessionRef`, returns the session, now `starting`. An archived one
+/// is unarchived first. Refused when its agent never started (there is no
+/// conversation to pick up) or its workspace is gone; a session that is
+/// already live is returned as it is.
+pub const SESSION_RESUME: &str = "session.resume";
 /// Give a session a title of its own (or clear it, back to the host's).
 pub const SESSION_RENAME: &str = "session.rename";
 /// Pin or unpin a session (protocol 8): `SessionPinParams`, returns the session.
@@ -344,7 +350,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_LIST
         | MEMORY_PROPOSALS => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
-        | SESSION_UNARCHIVE | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
+        | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
         // What the session's agent can already read out in the conversation.
         | SESSION_CHANGES | SESSION_FILES | SESSION_FILE_READ
@@ -464,6 +470,7 @@ mod tests {
             PROJECT_CREATE,
             SESSION_ARCHIVE,
             SESSION_UNARCHIVE,
+            SESSION_RESUME,
             WORKSPACE_SET_DEFAULT_AGENT,
             SESSION_SET_CONFIG,
             SESSION_SIDE_ASK,

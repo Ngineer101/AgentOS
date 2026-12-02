@@ -357,6 +357,47 @@ impl SessionManager {
         Ok(s)
     }
 
+    /// Start an ended or failed session again, with the conversation its
+    /// agent kept (`session/load`, as after a host restart). An archived one
+    /// is unarchived first, which brings its worktree back from its branch.
+    /// A session that is live already is returned as it is, so two devices
+    /// asking at once both get it.
+    pub async fn resume(self: &Arc<Self>, session_id: &str) -> Result<Session, RpcError> {
+        let s = self.get(session_id)?;
+        if !s.state.is_terminal() {
+            return Ok(s);
+        }
+        if self.handle(session_id).is_some() {
+            // Ended for everyone, with its agent still saying what was worth
+            // keeping (or stopping).
+            return Err(RpcError::invalid_state(
+                "the session is still finishing; try again in a moment",
+            ));
+        }
+        if s.acp_session_id.is_none() {
+            return Err(RpcError::invalid_state(
+                "the session stopped before its agent started, so there is no conversation to resume; start a new session",
+            ));
+        }
+        let ws = self
+            .ctx
+            .store
+            .workspace_get(&s.workspace_id)
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            .ok_or_else(|| RpcError::invalid_state("the session's workspace was removed"))?;
+        if s.archived_at.is_some() {
+            self.set_archived(session_id, false).await?;
+        }
+        // `starting` here, not when the actor gets to it: whoever asked sees
+        // it at once, and a second request finds the session live.
+        let s = self
+            .ctx
+            .set_state(session_id, SessionState::Starting, Some("resuming"), None)
+            .map_err(|e| RpcError::invalid_state(e.to_string()))?;
+        self.spawn_actor(s.clone(), ws, true);
+        Ok(s)
+    }
+
     /// Give a session a title of its own, or clear it (`None` or blank).
     pub fn rename(&self, session_id: &str, title: Option<&str>) -> Result<Session, RpcError> {
         self.get(session_id)?;

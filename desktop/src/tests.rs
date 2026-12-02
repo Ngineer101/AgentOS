@@ -5643,3 +5643,213 @@ fn an_empty_key_is_not_sent() {
     assert_eq!(app.gateway_editing, Some(ModelGatewayKind::Vercel), "still asking for it");
     assert!(app.error.as_deref().is_some_and(|e| e.contains("Vercel AI Gateway")), "{:?}", app.error);
 }
+
+/// A message of yours is drawn as Markdown (a list, bold, code), with the line break you typed
+/// kept and a `<tag>` outside code still there; its bubble is no wider than its words. A reply's
+/// tables and sections each have a Copy button, in the table's corner and level with the
+/// heading, that puts their Markdown on the clipboard and says so.
+#[test]
+fn messages_draw_as_markdown_and_tables_and_sections_copy_as_markdown() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 1400.0), rune::Env::default());
+        let clipboard = rune::clipboard::memory();
+        ui.use_clipboard(&clipboard);
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session-markdown").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        for _ in 0..3 {
+            ui.frame(0.016);
+        }
+        let els = ui.elements();
+        let at = format!("{look:?}");
+        let under = |key: &str| {
+            let row = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{at}: no {key}"));
+            let prefix = format!("{}/", row.path);
+            (row.clone(), els.iter().filter(|e| e.path.starts_with(&prefix)).cloned().collect::<Vec<_>>())
+        };
+
+        // Your message.
+        let (row, mine) = under("ev-2");
+        let texts: Vec<String> = mine.iter().filter_map(|e| e.text.clone()).map(|t| t.replace(['\u{2066}', '\u{2069}', '\u{202f}'], "")).collect();
+        assert_eq!(texts.iter().filter(|t| *t == "•").count(), 2, "{at}: the list isn't a list: {texts:?}");
+        assert!(texts.iter().any(|t| t == "How do I check the fix, and how much faster is it?\nI need:"), "{at}: bold or the line break went wrong: {texts:?}");
+        assert!(texts.iter().any(|t| t == "the commands for cargo"), "{at}: {texts:?}");
+        assert!(texts.iter().any(|t| t == "timings as a table, not in a <details> block"), "{at}: the tag is gone: {texts:?}");
+        let words = mine.iter().find(|e| e.key.as_deref() == Some("words")).unwrap();
+        assert!(words.rect[2] < 500.0 && words.rect[0] + words.rect[2] <= row.rect[0] + row.rect[2] + 0.5, "{at}: the bubble {:?} doesn't hug its words at the right of {:?}", words.rect, row.rect);
+
+        // The reply: a button per table and per section, where its block is.
+        let (reply, theirs) = under("ev-3");
+        let find = |key: &str| theirs.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{at}: no {key}")).clone();
+        let right = reply.rect[0] + reply.rect[2];
+        for (button, block, label) in [("copy-section-0", "section-0", "Copy section as Markdown"), ("copy-table-1", "table-1", "Copy table as Markdown"), ("copy-section-2", "section-2", "Copy section as Markdown")] {
+            let (b, x) = (find(button), find(block));
+            assert_eq!((b.role, b.label.as_deref()), ("button", Some(label)), "{at}");
+            assert!(b.rect[1] >= x.rect[1] - 3.0 && b.rect[1] + b.rect[3] <= x.rect[1] + x.rect[3].max(24.0) + 3.0, "{at}: {button} {:?} isn't at the top of {block} {:?}", b.rect, x.rect);
+            assert!(b.rect[0] + b.rect[2] <= right + 0.5 && b.rect[0] + b.rect[2] >= right - 7.0, "{at}: {button} {:?} isn't at the right edge {right}", b.rect);
+        }
+        // The code block keeps the one it had.
+        assert_eq!(theirs.iter().filter(|e| e.label.as_deref() == Some("Copy code")).count(), 1, "{at}");
+
+        let mut press = |ui: &mut rune::Runtime<model::App>, key: &str| {
+            let b = find(key);
+            let (x, y) = (b.rect[0] + b.rect[2] / 2.0, b.rect[1] + b.rect[3] / 2.0);
+            ui.pointer_move(x, y);
+            ui.frame(0.016);
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            ui.frame(0.016);
+            let said = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let s2 = said.clone();
+            ui.update_if(move |s, _| {
+                *s2.borrow_mut() = s.notice.take().or_else(|| s.toasts.last().map(|t| t.text.clone()));
+                false
+            });
+            let said = said.borrow().clone();
+            (clipboard.text().map(|t| t.to_string()).unwrap_or_default(), said)
+        };
+        let (table, said) = press(&mut ui, "copy-table-1");
+        assert!(table.starts_with("| Test | File | Before |") && table.lines().count() == 5 && table.ends_with("restarts_host_binary_between_turns_twice |"), "{at}: {table:?}");
+        assert_eq!(table.lines().nth(1), Some("| --- | --- | ---: | ---: | --- | --- | --- |"), "{at}");
+        assert_eq!(said.as_deref(), Some("Copied table as Markdown"), "{at}");
+        let (section, said) = press(&mut ui, "copy-section-0");
+        assert!(section.starts_with("## Timings\n\nHere is where each test spends its time:\n\n| Test |") && section.ends_with(&table) && !section.contains("## Next"), "{at}: {section:?}");
+        assert_eq!(said.as_deref(), Some("Copied section as Markdown"), "{at}");
+        let (section, _) = press(&mut ui, "copy-section-2");
+        assert_eq!(section, "## Next\n\nNothing else is slow.", "{at}");
+    }
+    std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}
+
+/// An archived session being read has Resume next to Unarchive, and so does its row in
+/// Settings; an ended or failed one has it where the message box was. It asks the host to
+/// start the session again (`session.resume`) and opens it; the host's `session.changed`
+/// then puts it back in the list, live. Not on a host too old to do it, and not for a
+/// session whose agent never started.
+#[test]
+fn an_archived_or_ended_session_can_be_resumed() {
+    use agenthost_proto::methods::{N_SESSION_CHANGED, SESSION_RESUME};
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let has = |ui: &rune::Runtime<model::App>, key: &str| ui.elements().iter().any(|e| e.key.as_deref() == Some(key));
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let b = ui.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+        let (x, y) = (b.rect[0] + b.rect[2] / 2.0, b.rect[1] + b.rect[3] / 2.0);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+    };
+    let scene = |name: &'static str, protocol: u32| {
+        let mut ui = crate::app().headless_runtime((1280.0, 900.0), rune::Env::default());
+        let (fake, _from_host, to_host) = bridge::Bridge::fake();
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == name).unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.info.as_mut().unwrap().protocol_version = protocol;
+            s.bridge = Some(fake);
+            s.conn = model::Conn::Connected;
+        });
+        for _ in 0..3 {
+            ui.frame(0.016);
+        }
+        (ui, to_host)
+    };
+    let resumes = |to_host: &mut tokio::sync::mpsc::UnboundedReceiver<bridge::ToHost>| {
+        let mut ids = vec![];
+        while let Ok(cmd) = to_host.try_recv() {
+            if let bridge::ToHost::Call { method, params, .. } = cmd {
+                if method == SESSION_RESUME {
+                    ids.push(params["session_id"].as_str().unwrap().to_string());
+                }
+            }
+        }
+        ids
+    };
+
+    // An older host: read only, as before.
+    let (ui, _to_host) = scene("archived-open", 19);
+    assert!(has(&ui, "unarchive") && !has(&ui, "resume"));
+
+    // The archived session's banner.
+    let (mut ui, mut to_host) = scene("archived-open", 20);
+    assert!(has(&ui, "unarchive") && !has(&ui, "prompt"));
+    click(&mut ui, "resume");
+    assert_eq!(resumes(&mut to_host), ["ses_a1"]);
+    // The host says it is starting, out of the archive: it is a session in the list again,
+    // and once idle it has its message box.
+    ui.update(|s, _| {
+        let mut x = s.session("ses_a1").unwrap().clone();
+        x.archived_at = None;
+        for (state, reason) in [(SessionState::Starting, Some("resuming")), (SessionState::Idle, None)] {
+            x.state = state;
+            x.state_reason = reason.map(String::from);
+            s.apply(bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification { jsonrpc: "2.0".into(), method: N_SESSION_CHANGED.into(), params: serde_json::to_value(&x).unwrap() }));
+        }
+        assert!(s.archived.iter().all(|a| a.session_id != "ses_a1") && s.sessions.iter().any(|a| a.session_id == "ses_a1"));
+        assert_eq!(s.screen, model::Screen::Session("ses_a1".into()));
+    });
+    for _ in 0..3 {
+        ui.frame(0.016);
+    }
+    assert!(has(&ui, "prompt") && !has(&ui, "archived-banner") && !has(&ui, "resume"));
+
+    // Its row in Settings: Resume closes Settings and opens the session.
+    let (mut ui, mut to_host) = scene("settings-archived", 20);
+    click(&mut ui, "resume-ses_a2");
+    assert_eq!(resumes(&mut to_host), ["ses_a2"]);
+    ui.update(|s, _| {
+        assert_eq!(s.screen, model::Screen::Session("ses_a2".into()));
+        assert!(s.settings.is_none());
+    });
+
+    // A failed session (and an ended one) where the message box was.
+    let (mut ui, mut to_host) = scene("failed", 20);
+    assert!(!has(&ui, "prompt"));
+    click(&mut ui, "resume");
+    assert_eq!(resumes(&mut to_host), ["ses_5"]);
+    // One whose agent never started has no conversation to pick up.
+    let (mut ui, _to_host) = scene("failed", 20);
+    ui.update(|s, _| s.sessions.iter_mut().find(|x| x.session_id == "ses_5").unwrap().acp_session_id = None);
+    ui.frame(0.016);
+    assert!(!has(&ui, "resume"));
+    std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}
+
+/// The message box styles Markdown as it is typed: code between backticks is drawn monospaced
+/// (wider, for a row of `i`s) and bold text bold (wider too), while half-written Markdown is
+/// drawn as plain text; and the text itself, which is what gets sent, is never changed.
+#[test]
+fn the_message_box_styles_markdown_as_you_type() {
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [crate::look::Look::Mac, crate::look::Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 900.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session-markdown").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        let mut width = |ui: &mut rune::Runtime<model::App>, text: &'static str| {
+            ui.update(move |s, _| s.prompt.replace_text(text));
+            for _ in 0..3 {
+                ui.frame(0.016);
+            }
+            let field = ui.elements().into_iter().find(|e| e.key.as_deref() == Some("prompt")).expect("the message box");
+            assert_eq!(field.text.as_deref(), Some(text), "{look:?}: the text was changed");
+            field.text_size.expect("laid out")[0]
+        };
+        let (open, code) = (width(&mut ui, "`iiiiiiiiiiiiiiiiiiiiiiii"), width(&mut ui, "`iiiiiiiiiiiiiiiiiiiiiiii`"));
+        assert!(code > open * 1.4, "{look:?}: code isn't monospaced ({code} against {open} unstyled)");
+        let (open, bold) = (width(&mut ui, "**mmmm wwww mmmm wwww mmmm"), width(&mut ui, "**mmmm wwww mmmm wwww mmmm**"));
+        let marks = open - width(&mut ui, "mmmm wwww mmmm wwww mmmm");
+        assert!(bold > open + marks + 2.0, "{look:?}: bold isn't bold ({bold} against {open} unstyled plus {marks} of marks)");
+        // Several lines, with a fence left open: laid out, and still what was typed.
+        width(&mut ui, "# Plan\n> quoted **x**\n- [x] `done`\n```sh\ncargo test");
+    }
+    std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}

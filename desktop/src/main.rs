@@ -10,6 +10,8 @@ mod demo;
 mod files;
 mod icons;
 mod look;
+mod mdcopy;
+mod mdlive;
 mod memory;
 mod model;
 mod notes;

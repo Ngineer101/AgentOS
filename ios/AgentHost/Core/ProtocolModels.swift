@@ -22,6 +22,10 @@ enum RPC {
     /// Hide a session from the list (ending it first if live), and back.
     static let sessionArchive = "session.archive"
     static let sessionUnarchive = "session.unarchive"
+    /// Start an ended, failed or archived session again with its
+    /// conversation (protocol 20); an archived one is unarchived first.
+    static let sessionResume = "session.resume"
+    static let resumeProtocolVersion: UInt32 = 20
     /// Give a session a title of its own (`title` nil or blank clears it).
     static let sessionRename = "session.rename"
     /// `MAX_SESSION_TITLE` in `crates/proto`: the longest title, in characters.
@@ -179,6 +183,9 @@ struct SessionInfo: Codable, Identifiable, Hashable {
     /// When it was archived (hidden from the list); archived sessions have
     /// ended. Absent on older hosts.
     var archivedAt: Int64? = nil
+    /// The agent's own id for the conversation: nil when the agent never
+    /// started, and then there is nothing for `session.resume` to pick up.
+    var acpSessionId: String? = nil
     /// The session's own git worktree (sessions in a git workspace each work
     /// on a branch of their own). Absent on older hosts.
     var worktree: SessionWorktree? = nil
@@ -223,6 +230,7 @@ struct SessionInfo: Codable, Identifiable, Hashable {
         case updatedAt = "updated_at"
         case lastSeq = "last_seq"
         case archivedAt = "archived_at"
+        case acpSessionId = "acp_session_id"
         case worktree
         case configOptions = "config_options"
         case sideQuestions = "side_questions"

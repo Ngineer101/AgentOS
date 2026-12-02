@@ -1146,11 +1146,12 @@ fn status_strips(s: &App, t: &Theme) -> El {
     if let Some(x) = s.current().filter(|x| x.archived_at.is_some()) {
         let id = x.session_id.clone();
         let when = x.archived_at.map(|ts| format!(" {} ago", short_age(ts, s.look))).filter(|w| w != " now ago").unwrap_or_default();
-        c = c.child(
-            strip(msg(format!("Archived{when} · Read only")), Color::WHITE.alpha(0.06))
-                .key("archived-banner")
-                .child(t.small_button("Unarchive", move |s| s.unarchive(&id)).key("unarchive")),
-        );
+        let mut banner = strip(msg(format!("Archived{when} · Read only")), Color::WHITE.alpha(0.06)).key("archived-banner");
+        if s.can_resume(x) {
+            let id = id.clone();
+            banner = banner.child(t.small_button("Resume", move |s| s.resume_session(&id)).key("resume").help("Unarchive it and carry on where it stopped"));
+        }
+        c = c.child(banner.child(t.small_button("Unarchive", move |s| s.unarchive(&id)).key("unarchive")));
     }
     c
 }

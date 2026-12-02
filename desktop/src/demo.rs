@@ -716,22 +716,28 @@ fn long_words(s: &mut App) {
 /// The code in [`markdown`]'s reply, as its Copy button puts it on the clipboard.
 pub(crate) const MARKDOWN_CODE: &str = "cargo test -p agenthost-host --test resume\ncargo test -p agenthost-desktop";
 
-/// ses_1 with a reply that has a code block to copy and a table wider than the column.
+/// What [`markdown`]'s reply answers: a message of yours with Markdown in it.
+pub(crate) const MARKDOWN_PROMPT: &str = "How do I check the **fix**, and how much faster is it?\nI need:\n- the commands for `cargo`\n- timings as a table, not in a <details> block";
+
+/// ses_1 with a message of yours written in Markdown, and a reply that has a code block to
+/// copy, a table wider than the column, and two sections.
 fn markdown(s: &mut App) {
     session(s);
     let sid = "ses_1";
     let reply = format!(
         "Run these to check it:\n\n```sh\n{MARKDOWN_CODE}\n```\n\n\
+         ## Timings\n\n\
          Here is where each test spends its time:\n\n\
          | Test | File | Before | After | Runner | Commit | Notes |\n\
          | --- | --- | ---: | ---: | --- | --- | --- |\n\
          | resume_after_restart | crates/host/tests/resume.rs | 4.81 s | 0.92 s | ubuntu-24.04-arm64-large | 9f86d081884c7d65 | waits_for_first_event_instead_of_polling |\n\
          | resume_keeps_the_worktree | crates/host/tests/resume.rs | 3.10 s | 0.88 s | macos-15-xlarge-arm64 | 2b0b822cd15d6c15 | worktree_reused_from_previous_session_state |\n\
-         | sessions_survive_update | crates/host/tests/update.rs | 6.02 s | 1.40 s | ubuntu-24.04-arm64-large | b0f00a08a3bf4f1b | restarts_host_binary_between_turns_twice |\n"
+         | sessions_survive_update | crates/host/tests/update.rs | 6.02 s | 1.40 s | ubuntu-24.04-arm64-large | b0f00a08a3bf4f1b | restarts_host_binary_between_turns_twice |\n\n\
+         ## Next\n\nNothing else is slow.\n"
     );
     let rows = vec![
         (0, EventType::SessionState, json!({"state": "created"})),
-        (1_000, EventType::Prompt, json!({"text": "How do I check the fix, and how much faster is it?"})),
+        (1_000, EventType::Prompt, json!({"text": MARKDOWN_PROMPT})),
         (9_000, EventType::AgentMessage, json!({"text": reply})),
     ];
     let events: Vec<Event> = rows.into_iter().enumerate().map(|(i, (at, kind, p))| ev(sid, i as i64 + 1, at, kind, p)).collect();

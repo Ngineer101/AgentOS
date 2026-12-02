@@ -2540,7 +2540,8 @@ fn archived(s: &App, t: &Theme) -> El {
             let a = short_age(ts, s.look);
             if a == "now" { "Archived just now".to_string() } else { format!("Archived {a} ago") }
         });
-        let (open, unarchive) = (x.session_id.clone(), x.session_id.clone());
+        let (open, unarchive, resume) = (x.session_id.clone(), x.session_id.clone(), x.session_id.clone());
+        let resumable = s.can_resume(x);
         rows.push(
             row()
                 .key(format!("archived-{}", x.session_id))
@@ -2561,6 +2562,7 @@ fn archived(s: &App, t: &Theme) -> El {
                     s.close_overlays();
                     s.open_session(&open);
                 }))
+                .children(resumable.then(|| t.small_button("Resume", move |s| s.resume_session(&resume)).key(format!("resume-{}", x.session_id)).help("Unarchive it and carry on where it stopped")))
                 .child(t.small_button("Unarchive", move |s| s.unarchive(&unarchive)).key(format!("unarchive-{}", x.session_id))),
         );
     }
@@ -2575,5 +2577,5 @@ fn archived(s: &App, t: &Theme) -> El {
         .gap(if mac { 6.0 } else { 10.0 })
         .child(row().w_full().gap(8.0).center_y().child(t.section_title(if mac { "Archived sessions" } else { "Archived Sessions" })).child(el().grow(1.0)).child(search))
         .child(t.group(rows, if mac { 12.0 } else { 0.0 }))
-        .child(footnote(t, "Archived sessions keep their transcript; open one to read it. They can't be deleted: the event log is append-only."))
+        .child(footnote(t, "Archived sessions keep their transcript; open one to read it, or resume it to carry on where it stopped. They can't be deleted: the event log is append-only."))
 }

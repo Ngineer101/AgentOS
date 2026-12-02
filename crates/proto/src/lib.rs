@@ -62,7 +62,9 @@ pub use types::*;
 /// OpenCode use with a key only the host holds.
 /// 19: workspace memory (`memory.*`, `Workspace::memory`, `memory` in the
 /// `session.state` event that starts a session's first turn).
-pub const PROTOCOL_VERSION: u32 = 19;
+/// 20: an ended, failed or archived session can be started again with its
+/// conversation (`session.resume`).
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

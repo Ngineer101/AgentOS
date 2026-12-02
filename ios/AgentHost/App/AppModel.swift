@@ -1158,6 +1158,41 @@ final class AppModel: ObservableObject {
         upsert(s)
     }
 
+    /// Whether a session can be started again: it is over (ended, failed
+    /// or archived), its agent has a conversation to pick up, and the host
+    /// knows how (protocol 20).
+    func canResume(_ s: SessionInfo) -> Bool {
+        guard SessionStateName.isTerminal(s.state) else { return false }
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return s.acpSessionId != nil
+            && (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.resumeProtocolVersion
+    }
+
+    /// Start an ended, failed or archived session again with its
+    /// conversation. The host takes it out of the archive; it is back in
+    /// the list, starting, and followed like any open session.
+    func resume(_ sessionId: String) async throws {
+        #if DEBUG
+        if isDemo, var s = session(sessionId) {
+            s.archivedAt = nil
+            s.state = SessionStateName.idle
+            s.stateReason = nil
+            upsert(s)
+            return
+        }
+        #endif
+        let s: SessionInfo = try await call(RPC.sessionResume, ["session_id": sessionId])
+        upsert(s)
+        // An archived session was read once, not followed: follow it now.
+        watched.insert(sessionId)
+        if transcripts[sessionId] == nil {
+            transcripts[sessionId] = Transcript(sessionId: sessionId)
+        }
+        await subscribe(sessionId)
+    }
+
     /// Make a login the default for new sessions in a workspace (`agent` nil
     /// clears it; `profileId` nil or the agent's name: its default login).
     func setDefaultLogin(workspaceId: String, agent: String?, profileId: String?) async throws {

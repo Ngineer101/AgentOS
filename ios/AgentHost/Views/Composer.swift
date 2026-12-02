@@ -1388,14 +1388,61 @@ final class PastingTextView: UITextView {
         return t.count == p.count || t[t.index(t.startIndex, offsetBy: p.count)].isWhitespace
     }
 
-    /// The token in the tint colour and semibold; the rest as typed.
+    /// A font of the body's size with these traits (bold, italic), or the
+    /// body font when the system has none.
+    private func bodyFont(_ base: UIFont, _ traits: UIFontDescriptor.SymbolicTraits) -> UIFont {
+        guard !traits.isEmpty, let d = base.fontDescriptor.withSymbolicTraits(traits) else { return base }
+        return UIFont(descriptor: d, size: base.pointSize)
+    }
+
+    /// Markdown drawn as it is typed (see `MarkdownLive`): bold and italic
+    /// as such, code monospaced on a faint ground, struck-through text
+    /// struck through, quotes and Markdown's own marks dimmed, a link's
+    /// words in the tint colour. Only attributes change, never the text.
+    private func styleMarkdown(_ storage: NSTextStorage, base: UIFont) {
+        let full = NSRange(location: 0, length: storage.length)
+        storage.removeAttribute(.backgroundColor, range: full)
+        storage.removeAttribute(.strikethroughStyle, range: full)
+        for (range, style) in MarkdownLive.runs(storage.string) where NSMaxRange(range) <= storage.length {
+            var attrs: [NSAttributedString.Key: Any] = [:]
+            if style.contains(.code) || style.contains(.block) {
+                let weight: UIFont.Weight = style.contains(.bold) ? .semibold : .regular
+                attrs[.font] = UIFont.monospacedSystemFont(ofSize: (base.pointSize * 0.92).rounded(), weight: weight)
+            } else {
+                var traits: UIFontDescriptor.SymbolicTraits = []
+                if style.contains(.bold) { traits.insert(.traitBold) }
+                if style.contains(.italic) { traits.insert(.traitItalic) }
+                if !traits.isEmpty { attrs[.font] = bodyFont(base, traits) }
+            }
+            if style.contains(.code) && !style.contains(.mark) {
+                attrs[.backgroundColor] = UIColor.tertiarySystemFill
+            }
+            if style.contains(.strike) && !style.contains(.mark) {
+                attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            }
+            if style.contains(.mark) {
+                attrs[.foregroundColor] = UIColor.tertiaryLabel
+            } else if style.contains(.link) {
+                attrs[.foregroundColor] = tintColor ?? .systemBlue
+            } else if style.contains(.quote) || style.contains(.strike) {
+                attrs[.foregroundColor] = UIColor.secondaryLabel
+            }
+            if !attrs.isEmpty { storage.addAttributes(attrs, range: range) }
+        }
+    }
+
+    /// The text restyled after each change: Markdown as typed, and the
+    /// token in the tint colour and semibold. What is typed next starts
+    /// plain.
     func styleToken() {
         guard markedTextRange == nil else { return }
-        let base = font ?? UIFont.preferredFont(forTextStyle: .body)
+        // Not `font`: with styled text that is the first character's.
+        let base = UIFont.preferredFont(forTextStyle: .body)
         let storage = textStorage
         let full = NSRange(location: 0, length: storage.length)
         storage.beginEditing()
         storage.addAttributes([.font: base, .foregroundColor: UIColor.label], range: full)
+        styleMarkdown(storage, base: base)
         if startsWithToken, let p = tokenPrefix {
             let bold = UIFont.systemFont(ofSize: base.pointSize, weight: .semibold)
             storage.addAttributes([.font: bold, .foregroundColor: tintColor ?? .systemBlue],

@@ -45,18 +45,163 @@ struct MarkdownTable: Equatable {
     var header: [String]
     /// Every row has exactly `header.count` cells.
     var rows: [[String]]
+
+    /// The table written as Markdown again (what its Copy button copies):
+    /// one line per row, cells as they were written, columns aligned as
+    /// they were.
+    var markdown: String {
+        func line(_ cells: [String]) -> String {
+            "| " + cells.joined(separator: " | ") + " |"
+        }
+        var rule: [String] = []
+        for c in header.indices {
+            switch c < alignments.count ? alignments[c] : .none {
+            case .left: rule.append(":---")
+            case .center: rule.append(":---:")
+            case .right: rule.append("---:")
+            case .none: rule.append("---")
+            }
+        }
+        return ([line(header), line(rule)] + rows.map(line)).joined(separator: "\n")
+    }
+}
+
+/// A parsed reply: its blocks, and for each heading among them (by its index
+/// in `blocks`) its section as Markdown, which is what the heading's Copy
+/// button copies: the heading and everything under it, up to the next
+/// heading of its level or above.
+struct MarkdownDocument: Equatable {
+    var blocks: [MarkdownBlock]
+    var sections: [Int: String] = [:]
 }
 
 enum MarkdownParser {
     /// Parse `text` into blocks. With `streaming`, inline markers left open
     /// at the very end (`**`, `~~`, a code span) are closed so the partial
     /// reply does not flash raw syntax.
-    static func parse(_ text: String, streaming: Bool = false) -> [MarkdownBlock] {
-        var blocks = parseBlocks(splitLines(text))
+    ///
+    /// With `hardBreaks`, a line break inside a paragraph stays a line break
+    /// (a message someone typed) instead of becoming a space.
+    static func parse(_ text: String, streaming: Bool = false, hardBreaks: Bool = false) -> [MarkdownBlock] {
+        var blocks = parseBlocks(splitLines(text), hard: hardBreaks)
         if streaming, !blocks.isEmpty {
             closeLast(&blocks)
         }
         return blocks
+    }
+
+    /// `parse`, with each heading's section (see `MarkdownDocument`). A
+    /// section that the end of a reply still streaming in may add to has
+    /// none yet.
+    static func document(_ text: String, streaming: Bool = false) -> MarkdownDocument {
+        let lines = splitLines(text)
+        var starts: [Int] = []
+        var blocks = parseBlocks(lines, hard: false, starts: &starts)
+        var heads: [(block: Int, level: Int)] = []
+        for (i, b) in blocks.enumerated() {
+            if case let .heading(level, _) = b { heads.append((i, level)) }
+        }
+        var sections: [Int: String] = [:]
+        for (n, h) in heads.enumerated() where h.block < starts.count {
+            var end = lines.count
+            var open = true
+            for next in heads[(n + 1)...] where next.level <= h.level && next.block < starts.count {
+                end = starts[next.block]
+                open = false
+                break
+            }
+            if streaming && open { continue }
+            var body = Array(lines[starts[h.block]..<max(end, starts[h.block])])
+            while let last = body.last, isBlank(last) { body.removeLast() }
+            sections[h.block] = body.joined(separator: "\n")
+        }
+        if streaming, !blocks.isEmpty {
+            closeLast(&blocks)
+        }
+        return MarkdownDocument(blocks: blocks, sections: sections)
+    }
+
+    /// A message someone typed, for drawing as Markdown with every word
+    /// still there. `<div>`, `</b>` or `<!-- x -->` in running text is HTML
+    /// to Markdown, which may draw nothing for it; here the `<` is escaped,
+    /// so the tag shows as typed. Code (fenced, or between backticks) and
+    /// `<https://…>` links are left as they are.
+    static func keepTags(_ text: String) -> String {
+        guard text.contains("<") else { return text }
+        var out: [String] = []
+        var open: Fence?
+        let lines = text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
+        for raw in lines {
+            let line = String(raw)
+            if let f = open {
+                if isFenceClose(line, f) { open = nil }
+                out.append(line)
+            } else if let f = fenceOpen(line) {
+                open = f
+                out.append(line)
+            } else {
+                out.append(escapeTags(line))
+            }
+        }
+        return out.joined(separator: "\n")
+    }
+
+    private static func escapeTags(_ line: String) -> String {
+        guard line.contains("<") else { return line }
+        let c = Array(line)
+        var out = ""
+        // The run of backticks that opened the code span we are in.
+        var ticks = 0
+        var i = 0
+        while i < c.count {
+            if c[i] == "`" {
+                var n = 0
+                while i + n < c.count, c[i + n] == "`" { n += 1 }
+                out += String(repeating: "`", count: n)
+                if ticks == 0 {
+                    // A span only if the same run closes it later in the line.
+                    if hasRun(c, from: i + n, of: n) { ticks = n }
+                } else if ticks == n {
+                    ticks = 0
+                }
+                i += n
+                continue
+            }
+            if c[i] == "<", ticks == 0, i + 1 < c.count, isTagStart(c[i + 1]), !isAutolink(c, i) {
+                out += "\\<"
+            } else {
+                out.append(c[i])
+            }
+            i += 1
+        }
+        return out
+    }
+
+    private static func isTagStart(_ ch: Character) -> Bool {
+        (ch.isASCII && ch.isLetter) || ch == "/" || ch == "!" || ch == "?"
+    }
+
+    /// `<https://example.com>` or `<me@example.com>` at `at`.
+    private static func isAutolink(_ c: [Character], _ at: Int) -> Bool {
+        guard let close = c[(at + 1)...].firstIndex(of: ">") else { return false }
+        let inside = String(c[(at + 1)..<close])
+        if inside.contains(where: { $0 == " " || $0 == "\t" }) { return false }
+        return inside.contains("://") || inside.contains("@") || inside.hasPrefix("mailto:")
+    }
+
+    /// Whether `c` has a run of exactly `n` backticks at or after `from`.
+    private static func hasRun(_ c: [Character], from: Int, of n: Int) -> Bool {
+        var i = from
+        while i < c.count {
+            if c[i] == "`" {
+                let start = i
+                while i < c.count, c[i] == "`" { i += 1 }
+                if i - start == n { return true }
+            } else {
+                i += 1
+            }
+        }
+        return false
     }
 
     /// Agent text is untrusted: only web and mail links may be opened.
@@ -333,17 +478,28 @@ enum MarkdownParser {
 
     // MARK: - Block parsing
 
-    private static func parseBlocks(_ lines: [String]) -> [MarkdownBlock] {
+    private static func parseBlocks(_ lines: [String], hard: Bool) -> [MarkdownBlock] {
+        var starts: [Int] = []
+        return parseBlocks(lines, hard: hard, starts: &starts)
+    }
+
+    /// `starts` gets, for each block returned, the index of the line it
+    /// starts on. `hard`: line breaks inside paragraphs are kept.
+    private static func parseBlocks(_ lines: [String], hard: Bool, starts: inout [Int]) -> [MarkdownBlock] {
         var out: [MarkdownBlock] = []
+        var blockStarts: [Int] = []
         var para: [String] = []
+        var paraStart = 0
         var i = 0
 
         func flush() {
             if !para.isEmpty {
-                out.append(.paragraph(joinParagraph(para)))
+                out.append(.paragraph(joinParagraph(para, hard: hard)))
+                blockStarts.append(paraStart)
                 para.removeAll()
             }
         }
+        defer { starts = blockStarts }
 
         while i < lines.count {
             let line = lines[i]
@@ -354,43 +510,51 @@ enum MarkdownParser {
             }
             if let fence = fenceOpen(line) {
                 flush()
+                blockStarts.append(i)
                 i = parseFence(lines, i, fence, into: &out)
                 continue
             }
             if let h = heading(line) {
                 flush()
                 out.append(.heading(level: h.0, text: h.1))
+                blockStarts.append(i)
                 i += 1
                 continue
             }
             if !para.isEmpty, let level = setextLevel(line) {
-                let text = joinParagraph(para)
+                let text = joinParagraph(para, hard: hard)
                 para.removeAll()
                 out.append(.heading(level: level, text: text))
+                blockStarts.append(paraStart)
                 i += 1
                 continue
             }
             if isRule(line) {
                 flush()
                 out.append(.rule)
+                blockStarts.append(i)
                 i += 1
                 continue
             }
             if isQuote(line) {
                 flush()
-                i = parseQuote(lines, i, into: &out)
+                blockStarts.append(i)
+                i = parseQuote(lines, i, hard: hard, into: &out)
                 continue
             }
             if let m = listMarker(line), para.isEmpty || listCanInterrupt(m) {
                 flush()
-                i = parseList(lines, i, m, into: &out)
+                blockStarts.append(i)
+                i = parseList(lines, i, m, hard: hard, into: &out)
                 continue
             }
             if let aligns = tableStart(lines, i) {
                 flush()
+                blockStarts.append(i)
                 i = parseTable(lines, i, aligns, into: &out)
                 continue
             }
+            if para.isEmpty { paraStart = i }
             para.append(line)
             i += 1
         }
@@ -398,7 +562,7 @@ enum MarkdownParser {
         return out
     }
 
-    private static func joinParagraph(_ lines: [String]) -> String {
+    private static func joinParagraph(_ lines: [String], hard keepBreaks: Bool) -> String {
         var s = ""
         for (k, raw) in lines.enumerated() {
             var line = String(trimmedLeading(raw))
@@ -413,7 +577,7 @@ enum MarkdownParser {
             }
             s += line
             if k < lines.count - 1 {
-                s += hard ? "\n" : " "
+                s += hard || keepBreaks ? "\n" : " "
             }
         }
         return s
@@ -446,7 +610,7 @@ enum MarkdownParser {
         return j
     }
 
-    private static func parseQuote(_ lines: [String], _ start: Int,
+    private static func parseQuote(_ lines: [String], _ start: Int, hard: Bool,
                                    into out: inout [MarkdownBlock]) -> Int {
         var inner: [String] = []
         var j = start
@@ -464,11 +628,11 @@ enum MarkdownParser {
             }
             j += 1
         }
-        out.append(.quote(parseBlocks(inner)))
+        out.append(.quote(parseBlocks(inner, hard: hard)))
         return j
     }
 
-    private static func parseList(_ lines: [String], _ start: Int, _ first: ListMarker,
+    private static func parseList(_ lines: [String], _ start: Int, _ first: ListMarker, hard: Bool,
                                   into out: inout [MarkdownBlock]) -> Int {
         var items: [MarkdownListItem] = []
         var marker = first
@@ -488,7 +652,7 @@ enum MarkdownParser {
                     body[0] = String(head.dropFirst(3).drop { $0 == " " })
                 }
             }
-            items.append(MarkdownListItem(task: task, blocks: parseBlocks(body)))
+            items.append(MarkdownListItem(task: task, blocks: parseBlocks(body, hard: hard)))
         }
 
         while j < lines.count {

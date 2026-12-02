@@ -4,34 +4,107 @@ import SwiftUI
 /// blocks, quotes, rules and tables, with inline emphasis, code and links.
 /// `streaming` tolerates a reply that is still arriving (an open code fence,
 /// an unclosed `**`). Links open only for http, https and mailto.
+///
+/// A finished reply's tables and sections each have a Copy button (above the
+/// table, beside the heading) that copies them as Markdown.
+///
+/// `own` is for a message you sent: the line breaks you typed are kept,
+/// a `<tag>` outside code still shows, the view is only as wide as its
+/// words (it sits in a bubble), and there is nothing to copy but code.
 struct MarkdownView: View, Equatable {
     let text: String
     var streaming = false
+    var own = false
 
     nonisolated static func == (lhs: MarkdownView, rhs: MarkdownView) -> Bool {
-        lhs.text == rhs.text && lhs.streaming == rhs.streaming
+        lhs.text == rhs.text && lhs.streaming == rhs.streaming && lhs.own == rhs.own
+    }
+
+    private var document: MarkdownDocument {
+        if own {
+            return MarkdownDocument(blocks: MarkdownParser.parse(MarkdownParser.keepTags(text), hardBreaks: true))
+        }
+        return MarkdownParser.document(text, streaming: streaming)
     }
 
     var body: some View {
-        MarkdownBlocksView(blocks: MarkdownParser.parse(text, streaming: streaming), depth: 0)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let doc = document
+        MarkdownBlocksView(blocks: doc.blocks, depth: 0, sections: doc.sections)
+            .frame(maxWidth: own ? nil : .infinity, alignment: .leading)
             .textSelection(.enabled)
+            .environment(\.markdownCopyable, !own && !streaming)
             .environment(\.openURL, OpenURLAction { url in
                 MarkdownParser.isAllowedLink(url) ? .systemAction : .discarded
             })
     }
 }
 
+/// Whether tables (at any depth) show their Copy button: in a finished reply.
+private struct MarkdownCopyableKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var markdownCopyable: Bool {
+        get { self[MarkdownCopyableKey.self] }
+        set { self[MarkdownCopyableKey.self] = newValue }
+    }
+}
+
 /// A sequence of blocks, stacked. `depth` is the list nesting level.
+/// `sections`: the Markdown of the section each heading among them starts,
+/// by the heading's index (the top level of a reply only).
 struct MarkdownBlocksView: View {
     let blocks: [MarkdownBlock]
     let depth: Int
+    var sections: [Int: String] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(blocks.indices, id: \.self) { i in
-                MarkdownBlockView(block: blocks[i], depth: depth)
+                MarkdownBlockView(block: blocks[i], depth: depth, section: sections[i])
             }
+        }
+    }
+}
+
+/// Copies a table or a section as Markdown; a checkmark and "Copied" for a
+/// moment after. As a code block's Copy button.
+struct MarkdownCopyButton: View {
+    let text: String
+    /// "Copy Table as Markdown".
+    let label: String
+
+    @State private var copies = 0
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            copies += 1
+        } label: {
+            if copied {
+                Label("Copied", systemImage: "checkmark")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+            } else {
+                Image(systemName: "doc.on.doc")
+                    .font(.footnote)
+                    .frame(width: 44)
+            }
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .accessibilityLabel(copied ? "Copied" : label)
+        .sensoryFeedback(.success, trigger: copies)
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            copied = true
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copied = false }
         }
     }
 }
@@ -39,11 +112,13 @@ struct MarkdownBlocksView: View {
 struct MarkdownBlockView: View {
     let block: MarkdownBlock
     let depth: Int
+    /// For a heading: its section as Markdown, to copy.
+    var section: String? = nil
 
     var body: some View {
         switch block {
         case let .heading(level, text):
-            MarkdownHeading(level: level, text: text)
+            MarkdownHeading(level: level, text: text, section: section)
         case let .paragraph(text):
             InlineMarkdownText(source: text)
         case let .code(language, code, closed):
@@ -95,8 +170,25 @@ struct InlineMarkdownText: View {
 struct MarkdownHeading: View {
     let level: Int
     let text: String
+    /// Its section as Markdown: a Copy button for it at the trailing edge,
+    /// in a finished reply.
+    var section: String? = nil
+
+    @Environment(\.markdownCopyable) private var copyable
 
     var body: some View {
+        if let section, copyable {
+            HStack(alignment: .center, spacing: 4) {
+                title
+                Spacer(minLength: 0)
+                MarkdownCopyButton(text: section, label: "Copy Section as Markdown")
+            }
+        } else {
+            title
+        }
+    }
+
+    private var title: some View {
         InlineMarkdownText(source: text)
             .font(headingFont)
             .padding(.top, level <= 2 ? 4 : 0)
@@ -184,6 +276,8 @@ struct MarkdownListItemView: View {
 struct MarkdownTableView: View {
     let table: MarkdownTable
 
+    @Environment(\.markdownCopyable) private var copyable
+
     /// The viewport's width, the grid's, and how far the grid has scrolled.
     @State private var viewport: CGFloat = 0
     @State private var content: CGFloat = 0
@@ -196,6 +290,16 @@ struct MarkdownTableView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if copyable {
+                // Over the table's trailing corner (or the viewport's, for a
+                // table wider than it), so it never covers a cell.
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    MarkdownCopyButton(text: table.markdown, label: "Copy Table as Markdown")
+                }
+                .frame(maxWidth: content > 0 ? content : .infinity)
+                .padding(.bottom, -6)
+            }
             ScrollView(.horizontal) {
                 grid
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { r in

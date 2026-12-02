@@ -1202,6 +1202,30 @@ impl App {
         self.act("Unarchive session", m::SESSION_UNARCHIVE, json!({"session_id": id}), Refresh::Archived);
     }
 
+    /// The host can start an ended session again (protocol 20).
+    pub fn host_can_resume(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 20)
+    }
+
+    /// Whether `x` can be started again: over (ended, failed or archived), with a conversation
+    /// its agent can pick up, on a host that knows how.
+    pub fn can_resume(&self, x: &Session) -> bool {
+        self.host_can_resume() && x.state.is_terminal() && x.acp_session_id.is_some() && !self.archiving.contains(&x.session_id)
+    }
+
+    /// Start an ended, failed or archived session again with its conversation, and open it:
+    /// the host takes it out of the archive, and its `session.changed` puts it back in the
+    /// list, starting. The message box takes the keyboard once it is there.
+    pub fn resume_session(&mut self, id: &str) {
+        let Some(x) = self.session(id) else { return };
+        if !self.can_resume(x) {
+            return;
+        }
+        self.close_overlays();
+        self.open_session(id);
+        self.act("Resume session", m::SESSION_RESUME, json!({"session_id": id}), Refresh::Archived);
+    }
+
     /// Open the New session sheet, preselecting Quick tasks for a quick task, else the last
     /// choice (or the first folder); and the workspace's default login, else the last login
     /// (or the first one that's ready).

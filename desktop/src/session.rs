@@ -28,6 +28,70 @@ pub fn humanize(tool: &str) -> String {
 /// pointer is over the table. Without it a wide table still scrolls, with no bar.
 /// Each finished code block has a Copy button in its top right corner.
 pub(crate) fn reply(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: &Kit) -> El {
+    reply_markdown(src, streaming, width, t, k).build(k)
+}
+
+/// A small square Copy button for a corner of what it copies.
+fn copy_chip(label: &str, t: &Theme) -> El {
+    row()
+        .size(24.0, 24.0)
+        .center()
+        .radius(t.btn_radius)
+        .fill(t.window)
+        .border(if t.mac() { 0.5 } else { 1.0 }, t.card_border)
+        .role("button")
+        .label(label.to_string())
+        .help("Copy")
+        .focusable(true)
+        .hover(Color::WHITE.alpha(0.08))
+        .press(Color::WHITE.alpha(0.14))
+        .child(icon(&ic::COPY, 13.0).color(t.text2))
+}
+
+/// A finished reply in the transcript, keyed `key`: [`reply`], and while the pointer is over
+/// it (or the keyboard is in it) a Copy button at the right of each table and each heading,
+/// which copies the table, or the heading's whole section, as the Markdown it was written in
+/// (see [`crate::mdcopy`]).
+///
+/// The buttons float over the reply, each at the top of its block as last laid out, so the
+/// reply itself draws exactly as [`reply`] draws it.
+pub(crate) fn reply_with_copy(key: &str, src: &str, width: Option<f32>, t: &Theme, k: &Kit) -> El {
+    use crate::mdcopy::Kind;
+    let parts = crate::mdcopy::parts(src);
+    if parts.is_empty() {
+        return reply(src, false, width, t, k).key(key);
+    }
+    let name = |kind: Kind, i: usize| format!("{}{i}", if kind == Kind::Table { "table-" } else { "section-" });
+    let md = reply_markdown(src, false, width, t, k).block_keys(parts.iter().enumerate().map(|(i, p)| (p.at, name(p.kind, i)))).build(k).key("md");
+    let own = rune::memo::layout(key);
+    let mut c = col().key(key).w_full().hover_group().child(md);
+    for (i, p) in parts.into_iter().enumerate() {
+        let name = name(p.kind, i);
+        let (Some(own), Some(r)) = (own, rune::memo::layout(&format!("{key}/md/{name}"))) else { continue };
+        let (label, said, top, right) = match p.kind {
+            // In the table's top right corner, as a code block's is.
+            Kind::Table => ("Copy table as Markdown", "Copied table as Markdown", 6.0, 6.0),
+            // Level with the heading's first line.
+            Kind::Section => ("Copy section as Markdown", "Copied section as Markdown", ((r[3].min(30.0) - 24.0) / 2.0).max(0.0), 0.0),
+        };
+        let source = p.source;
+        c = c.child(
+            copy_chip(label, t)
+                .key(format!("copy-{name}"))
+                .help(label)
+                .group_opacity(0.0, 1.0)
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    tx.copy(source.clone());
+                    s.notice = Some(said.into());
+                })
+                .pin(None, Some((r[1] - own[1] + top).round()), Some(right), None),
+        );
+    }
+    c
+}
+
+/// [`reply`], before it is built.
+fn reply_markdown(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: &Kit) -> Markdown {
     let mut st = MarkdownStyle::from_kit(k)
         .text(t.text)
         .body_font(TextStyle::new(t.fs_msg, 400.0).lh((t.fs_msg * 1.6).round()))
@@ -38,7 +102,7 @@ pub(crate) fn reply(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k
     if let Some(w) = width {
         st = st.text_width(w);
     }
-    let (fill, ring, ink, radius, mac) = (t.window, t.card_border, t.text2, t.btn_radius, t.mac());
+    let chip = copy_chip("Copy code", t);
     Markdown::new(src)
         .style(st)
         .selectable(true)
@@ -52,22 +116,7 @@ pub(crate) fn reply(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k
                 return card;
             }
             let code = c.source.to_string();
-            let copy = row()
-                .key("copy")
-                .size(24.0, 24.0)
-                .center()
-                .radius(radius)
-                .fill(fill)
-                .border(if mac { 0.5 } else { 1.0 }, ring)
-                .role("button")
-                .label("Copy code")
-                .help("Copy")
-                .focusable(true)
-                .hover(Color::WHITE.alpha(0.08))
-                .press(Color::WHITE.alpha(0.14))
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| copy_code(s, &code, tx))
-                .child(icon(&ic::COPY, 13.0).color(ink))
-                .pin(None, Some(6.0), Some(6.0), None);
+            let copy = chip.clone().key("copy").on_press_tx(move |s: &mut App, tx: &mut Tx| copy_code(s, &code, tx)).pin(None, Some(6.0), Some(6.0), None);
             col().key(format!("code-{}", c.index)).w_full().child(card).child(copy)
         })
         .on_link(|s: &mut App, url: &str| {
@@ -75,7 +124,6 @@ pub(crate) fn reply(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k
                 s.open_queue.push(url.to_string());
             }
         })
-        .build(k)
 }
 
 /// Put a code block's text on the clipboard and say so.
@@ -136,8 +184,8 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
             continue;
         }
         let moved = match (fates.begun_by(e), fates.not_sent_by(e)) {
-            (Some(p), _) => Some(prompt_row(s, p, None, t).key(format!("ev-{}", p.seq))),
-            (_, Some((p, again))) => Some(prompt_row(s, p, Some(not_sent_line(id, p.seq, again, t)), t).key(format!("ev-{}", p.seq))),
+            (Some(p), _) => Some(prompt_row(s, p, None, t, k).key(format!("ev-{}", p.seq))),
+            (_, Some((p, again))) => Some(prompt_row(s, p, Some(not_sent_line(id, p.seq, again, t)), t, k).key(format!("ev-{}", p.seq))),
             _ => None,
         };
         if let Some(r) = moved {
@@ -190,10 +238,10 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
     let queued = working || sess.queue_paused;
     for p in &waiting {
         let under = queued.then(|| queued_line(id, p.seq, s.can_prompt(), t));
-        lines = lines.child(prompt_row(s, p, under, t).key(format!("ev-{}", p.seq)));
+        lines = lines.child(prompt_row(s, p, under, t, k).key(format!("ev-{}", p.seq)));
     }
     for p in pending {
-        lines = lines.child(row().w_full().key(format!("pending-{}", p.prompt_id)).child(el().grow(1.0)).child(prompt_column(s, &p.payload, t)));
+        lines = lines.child(row().w_full().key(format!("pending-{}", p.prompt_id)).child(el().grow(1.0)).child(prompt_column(s, &p.payload, t, k)));
     }
     if let (false, None, Some(label)) = (working, live, quiet) {
         lines = lines.child(working_row(label, t).key("working"));
@@ -259,8 +307,17 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
         );
     }
     if sess.state.is_terminal() {
-        let msg = format!("This session has {}. Start another with {}.", if sess.state == SessionState::Failed { "failed" } else { "ended" }, keys(s.look, Cmd::NewSession));
-        return column(t, area.child(row().w_full().justify_center().py(12.0).child(t.small(msg))));
+        let how = if sess.state == SessionState::Failed { "failed" } else { "ended" };
+        let mut line = row().w_full().justify_center().center_y().gap(10.0).py(12.0);
+        if s.can_resume(sess) {
+            let sid = id.to_string();
+            line = line
+                .child(t.small(format!("This session has {how}. Resume it to carry on, or start another with {}.", keys(s.look, Cmd::NewSession))))
+                .child(t.small_button("Resume", move |s| s.resume_session(&sid)).key("resume").help("Start its agent again with this conversation"));
+        } else {
+            line = line.child(t.small(format!("This session has {how}. Start another with {}.", keys(s.look, Cmd::NewSession))));
+        }
+        return column(t, area.child(line));
     }
     if let Some(v) = voice_offer(s, t) {
         area = area.child(v);
@@ -274,6 +331,8 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
         .w_full()
         .color(t.text)
         .placeholder(if matches!(s.mic, Mic::Recording(_)) { "Listening…".to_string() } else { format!("Reply to {agent}…") }, if mac { t.text3 } else { t.text2 })
+        // Markdown shows as you type it, its marks dimmed; the text itself is untouched.
+        .spans(live_spans(&s.prompt.text, t))
         .caret(t.text, t.accent.alpha(0.35))
         // Focused with the caret below what the box shows (a long message), it scrolls to it.
         .reveal_caret_on_focus(true)
@@ -912,12 +971,68 @@ pub(crate) fn str_of(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
+/// The message box's text styled as the Markdown it is (see [`crate::mdlive`]): bold and
+/// italic as such, code monospaced on a faint ground, quotes and Markdown's own marks dimmed,
+/// a link's words in the accent colour. Struck-through text is dimmed: a field can't strike.
+pub(crate) fn live_spans(src: &str, t: &Theme) -> Vec<rune::Span> {
+    use crate::mdlive::Style;
+    crate::mdlive::runs(src)
+        .into_iter()
+        .map(|(r, st)| {
+            let mut sp = rune::Span::new(r.start, r.end);
+            if st.has(Style::BOLD) {
+                sp = sp.weight(650.0);
+            }
+            if st.has(Style::ITALIC) {
+                sp = sp.italic();
+            }
+            if st.has(Style::CODE) || st.has(Style::BLOCK) {
+                sp = sp.mono();
+            }
+            if st.has(Style::CODE) && !st.has(Style::MARK) {
+                sp = sp.bg(Color::WHITE.alpha(if t.mac() { 0.08 } else { 0.10 }), 1.0);
+            }
+            if st.has(Style::MARK) {
+                sp = sp.color(t.text3);
+            } else if st.has(Style::LINK) {
+                sp = sp.color(t.accent_text);
+            } else if st.has(Style::QUOTE) || st.has(Style::STRIKE) {
+                sp = sp.color(t.text2);
+            }
+            sp
+        })
+        .collect()
+}
+
+/// A message of yours as Markdown, the way a reply draws it: lists, `code`, fenced blocks,
+/// emphasis, links, quotes (what Reply puts in front of a passage). A line break you typed
+/// stays a line break, and a wide table or a long line of code wraps inside the bubble.
+pub(crate) fn prompt_text(src: &str, t: &Theme, k: &Kit) -> El {
+    let st = MarkdownStyle::from_kit(k)
+        .text(t.text)
+        .body_font(TextStyle::new(t.fs, 400.0).lh((t.fs * 1.45).round()))
+        .inline_code_bg(Color::WHITE.alpha(if t.mac() { 0.10 } else { 0.12 }))
+        .code_block(Color::BLACK.alpha(0.22), t.card_border)
+        .code_block_font(TextStyle::new(t.fs_mono, 400.0).mono().lh((t.fs_mono * 1.5).round()));
+    Markdown::new(crate::mdcopy::keep_tags(src))
+        .style(st)
+        .selectable(true)
+        .hard_breaks(true)
+        .wrap_anywhere(true)
+        .on_link(|s: &mut App, url: &str| {
+            if is_web_link(url) {
+                s.open_queue.push(url.to_string());
+            }
+        })
+        .build(k)
+}
+
 /// A prompt bubble's text and attached file names (images too, unless they show as pictures).
-fn prompt_body(p: &Value, with_images: bool, t: &Theme) -> Vec<El> {
+fn prompt_body(p: &Value, with_images: bool, t: &Theme, k: &Kit) -> Vec<El> {
     let mut v = vec![];
     let tx = p["text"].as_str().unwrap_or("");
     if !tx.is_empty() {
-        v.push(text(tx.to_string()).font(TextStyle::new(t.fs, 400.0).lh((t.fs * 1.45).round())).color(t.text).wrap_anywhere().selectable(true));
+        v.push(prompt_text(tx, t, k).key("words"));
     }
     let is_image = |a: &Value| a["mime"].as_str().is_some_and(|m| m.starts_with("image/"));
     for a in p["attachments"].as_array().into_iter().flatten().filter(|a| with_images || !is_image(a)) {
@@ -936,9 +1051,9 @@ fn prompt_body(p: &Value, with_images: bool, t: &Theme) -> Vec<El> {
 
 /// The user's message: its pictures, then the bubble with its words and other files
 /// (no bubble for pictures alone), right-aligned.
-fn prompt_column(s: &App, p: &Value, t: &Theme) -> El {
+fn prompt_column(s: &App, p: &Value, t: &Theme, k: &Kit) -> El {
     let pictures = s.host_keeps_images().then(|| image_strip(s, p, t)).flatten();
-    let body = prompt_body(p, pictures.is_none(), t);
+    let body = prompt_body(p, pictures.is_none(), t, k);
     let mut c = col().items_end().gap(6.0).max_w(520.0);
     if let Some(strip) = pictures {
         c = c.child(strip);
@@ -1090,10 +1205,10 @@ pub(crate) fn pre(t: &Theme, body: String) -> El {
 /// A message of yours, at the right. `under`: a line below it saying it is queued or was
 /// not sent, with what can be done about that; the message is then dimmed, as not (yet)
 /// with the agent.
-fn prompt_row(s: &App, e: &Event, under: Option<El>, t: &Theme) -> El {
+fn prompt_row(s: &App, e: &Event, under: Option<El>, t: &Theme, k: &Kit) -> El {
     let p = &e.payload;
     let device = agenthost_proto::device_display_name(&str_of(&p["device"])).to_string();
-    let mut bubble = prompt_column(s, p, t);
+    let mut bubble = prompt_column(s, p, t, k);
     if under.is_some() {
         bubble = bubble.opacity(0.55);
     }
@@ -1154,8 +1269,9 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
     let mac = t.mac();
     let p = &e.payload;
     Some(match e.kind {
-        EventType::Prompt => prompt_row(s, e, None, t),
-        EventType::AgentMessage => reply(p["text"].as_str().unwrap_or(""), false, text_width("transcript-rows"), t, k),
+        EventType::Prompt => prompt_row(s, e, None, t, k),
+        // (Its key is the row's: `screen` and `activity` give it the same one again.)
+        EventType::AgentMessage => reply_with_copy(&format!("ev-{}", e.seq), p["text"].as_str().unwrap_or(""), text_width("transcript-rows"), t, k),
         EventType::AgentThought => {
             let key = format!("th-{}", e.seq);
             let open = s.expanded.contains(&key);

@@ -374,11 +374,13 @@ impl SessionState {
     ///
     /// `created -> starting -> idle <-> running -> ended`, with
     /// `waiting_approval` inside `running` and `failed` reachable from any
-    /// non-terminal state. A resumed session goes back through `starting`.
+    /// non-terminal state. A resumed session goes back through `starting`,
+    /// and so does an ended or failed one that is started again
+    /// (`session.resume`): that is the only way out of a terminal state.
     pub fn can_transition_to(&self, next: SessionState) -> bool {
         use SessionState::*;
         if self.is_terminal() {
-            return false;
+            return next == Starting;
         }
         if next == Failed {
             return true;
@@ -1878,7 +1880,11 @@ mod tests {
             assert!(s.can_transition_to(Failed));
         }
         assert!(!Ended.can_transition_to(Idle));
-        assert!(!Failed.can_transition_to(Starting));
+        // Only `session.resume` leaves a terminal state, through `starting`.
+        assert!(Ended.can_transition_to(Starting));
+        assert!(Failed.can_transition_to(Starting));
+        assert!(!Failed.can_transition_to(Running));
+        assert!(!Ended.can_transition_to(Failed));
         assert!(!Created.can_transition_to(Running));
         assert!(!Idle.can_transition_to(WaitingApproval));
     }

@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Settings → Archived Sessions: sessions hidden from the list. Tap one to
-/// read its transcript; swipe to unarchive. They can't be deleted (the
-/// host's event log is append-only).
+/// read its transcript; swipe to unarchive, or the other way to resume it
+/// (back in the list and live again, with its conversation). They can't be
+/// deleted (the host's event log is append-only).
 struct ArchivedSessionsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var search = ""
@@ -39,7 +40,24 @@ struct ArchivedSessionsView: View {
                         }
                         .tint(.accentColor)
                     }
+                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        if model.canResume(s) {
+                            Button {
+                                resume(s)
+                            } label: {
+                                Label("Resume", systemImage: "play.fill")
+                            }
+                            .tint(.green)
+                        }
+                    }
                     .contextMenu {
+                        if model.canResume(s) {
+                            Button {
+                                resume(s)
+                            } label: {
+                                Label("Resume", systemImage: "play")
+                            }
+                        }
                         Button {
                             unarchive(s)
                         } label: {
@@ -49,7 +67,7 @@ struct ArchivedSessionsView: View {
                 }
             } footer: {
                 if !(model.archivedSessions ?? []).isEmpty && search.isEmpty {
-                    Text("Archived sessions have ended. Unarchive one to show it in the list again.")
+                    Text("Archived sessions have ended. Unarchive one to show it in the list again, or resume it to carry on where it stopped.")
                 }
             }
         }
@@ -80,6 +98,17 @@ struct ArchivedSessionsView: View {
         }
         .task { await model.refreshArchived() }
         .refreshable { await model.refreshArchived() }
+    }
+
+    private func resume(_ s: SessionInfo) {
+        Task {
+            do {
+                try await model.resume(s.sessionId)
+                error = nil
+            } catch {
+                self.error = userMessage(for: error)
+            }
+        }
     }
 
     private func unarchive(_ s: SessionInfo) {

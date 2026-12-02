@@ -1005,6 +1005,10 @@ enum SessionCmd {
     Unarchive {
         session: String,
     },
+    /// Start an ended, failed or archived session again with its conversation.
+    Resume {
+        session: String,
+    },
     /// Show the agent's settings for a session (model, effort, …), or change one.
     Config {
         session: String,
@@ -1702,6 +1706,10 @@ async fn run(cli: Cli) -> Result<()> {
             }
             SessionCmd::Unarchive { session } => {
                 c.request(m::SESSION_UNARCHIVE, json!({"session_id": session}))
+                    .await?;
+            }
+            SessionCmd::Resume { session } => {
+                c.request(m::SESSION_RESUME, json!({"session_id": session}))
                     .await?;
             }
             SessionCmd::Config {

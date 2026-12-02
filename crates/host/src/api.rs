@@ -488,6 +488,10 @@ impl Conn {
                 let r: SessionRef = params(p)?;
                 to_value(h.sessions.set_archived(&r.session_id, false).await?)
             }
+            m::SESSION_RESUME => {
+                let r: SessionRef = params(p)?;
+                to_value(h.sessions.resume(&r.session_id).await?)
+            }
             m::WORKSPACE_SET_DEFAULT_AGENT => {
                 let dp: WorkspaceDefaultAgentParams = params(p)?;
                 to_value(workspace_set_default_agent(&h, dp)?)

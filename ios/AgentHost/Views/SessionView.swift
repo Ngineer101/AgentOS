@@ -53,6 +53,8 @@ private struct SessionScreen: View {
     @State private var renameText = ""
     /// The subagent whose sheet is open.
     @State private var subagentShown: SubagentRef?
+    /// `session.resume` is on its way: one request at a time.
+    @State private var resuming = false
 
     private var session: SessionInfo? { model.session(sessionId) }
     private var rows: [TranscriptRow] { buildRows(model.transcripts[sessionId]?.events ?? []) }
@@ -61,6 +63,8 @@ private struct SessionScreen: View {
     private var queued: [QueuedPrompt] { queuedPrompts(model.transcripts[sessionId]?.events ?? []) }
     private var isQueueHeld: Bool { session?.isQueueHeld ?? false }
     private var isArchived: Bool { session?.isArchived ?? false }
+    /// Over (ended, failed or archived) and able to start again where it stopped.
+    private var canResume: Bool { session.map { model.canResume($0) } ?? false }
     private var isTerminal: Bool { SessionStateName.isTerminal(session?.state ?? "") }
     private var isBusy: Bool { SessionStateName.isBusy(session?.state ?? "") }
     private var canPrompt: Bool { model.link.isOnline && !isTerminal }
@@ -212,6 +216,14 @@ private struct SessionScreen: View {
                     }
                     .disabled(!model.link.isOnline || !isBusy)
                     Divider()
+                    if canResume {
+                        Button {
+                            resume()
+                        } label: {
+                            Label("Resume", systemImage: "play")
+                        }
+                        .disabled(!model.link.isOnline || resuming)
+                    }
                     if isArchived {
                         Button {
                             Task { await run { try await model.unarchive(sessionId) } }
@@ -332,17 +344,70 @@ private struct SessionScreen: View {
             Text("Archived — read only")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Button {
-                Task { await run { try await model.unarchive(sessionId) } }
-            } label: {
-                Label("Unarchive", systemImage: "tray.and.arrow.up")
+            if canResume {
+                // Resume carries on where it stopped; Unarchive only puts it
+                // back in the list.
+                resumeButton
+                Button {
+                    Task { await run { try await model.unarchive(sessionId) } }
+                } label: {
+                    Label("Unarchive", systemImage: "tray.and.arrow.up")
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .disabled(!model.link.isOnline)
+            } else {
+                Button {
+                    Task { await run { try await model.unarchive(sessionId) } }
+                } label: {
+                    Label("Unarchive", systemImage: "tray.and.arrow.up")
+                }
+                .buttonStyle(CapsuleButtonStyle(fill: .accentColor, height: 50))
+                .disabled(!model.link.isOnline)
             }
-            .buttonStyle(CapsuleButtonStyle(fill: .accentColor, height: 50))
-            .disabled(!model.link.isOnline)
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 6)
+    }
+
+    /// In place of the message box of a session that has ended or failed:
+    /// start it again with its conversation.
+    private var endedBar: some View {
+        VStack(spacing: 8) {
+            if let err = actionError {
+                Text(err)
+                    .font(.footnote)
+                    .foregroundStyle(Palette.red)
+            }
+            Text(session?.state == SessionStateName.failed ? "This session failed" : "This session has ended")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            resumeButton
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+    }
+
+    private var resumeButton: some View {
+        Button {
+            resume()
+        } label: {
+            Label(resuming ? "Resuming…" : "Resume", systemImage: "play.fill")
+        }
+        .buttonStyle(CapsuleButtonStyle(fill: .accentColor, height: 50))
+        .disabled(!model.link.isOnline || resuming)
+    }
+
+    /// Ask the host to start the session again; once it has, the session is
+    /// live and this bar gives way to the message box.
+    private func resume() {
+        guard !resuming else { return }
+        resuming = true
+        Task {
+            await run { try await model.resume(sessionId) }
+            resuming = false
+        }
     }
 
     private var promptBar: some View {
@@ -565,6 +630,8 @@ private struct SessionScreen: View {
     private var bottomBar: some View {
         if isArchived {
             archivedBar
+        } else if isTerminal && canResume {
+            endedBar
         } else {
             promptBar
         }
@@ -1064,9 +1131,11 @@ struct PromptBubble: View {
     let text: String
     var pending = false
 
+    /// Drawn as Markdown, as replies are: lists, `code`, emphasis and
+    /// links you typed, with your line breaks kept.
     var body: some View {
-        Text(text)
-            .textSelection(.enabled)
+        MarkdownView(text: text, own: true)
+            .equatable()
             .foregroundStyle(pending ? Color.secondary : Color.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

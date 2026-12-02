@@ -203,3 +203,93 @@ async fn an_archived_sessions_worktree_goes_after_its_memory_review() {
     }
     assert!(host.sessions.handle(&s.session_id).is_none());
 }
+
+fn events(host: &Host, sid: &str) -> Vec<Event> {
+    host.ctx.store.events_after(sid, 0, 10_000).unwrap()
+}
+
+/// Send a message and wait for the turn it starts to end.
+async fn turn(host: &Host, sid: &str, id: &str, text: &str) {
+    let ended = |host: &Host| events(host, sid).iter().filter(|e| e.kind == EventType::TurnEnd).count();
+    let before = ended(host);
+    host.sessions
+        .prompt(SessionPromptParams { session_id: sid.into(), prompt_id: id.into(), text: text.into(), attachments: vec![] }, "test")
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + T;
+    while ended(host) == before {
+        assert!(tokio::time::Instant::now() < deadline, "the turn never ended");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    wait_state(host, sid, SessionState::Idle).await;
+}
+
+/// An archived session can be started again (`session.resume`): it leaves the
+/// archive, its worktree comes back from its branch, its agent loads the same
+/// conversation without the log saying it all twice, and it takes messages.
+#[tokio::test]
+async fn an_archived_session_is_resumed_with_its_conversation() {
+    let dir = tempdir();
+    let (host, ws, _work, _) = open(dir.path());
+    let s = host.sessions.create(new_session(&ws), Some("test")).await.unwrap();
+    let sid = s.session_id.as_str();
+    let idle = wait_state(&host, sid, SessionState::Idle).await;
+    let (wt, acp) = (idle.worktree.clone().unwrap(), idle.acp_session_id.clone().expect("the agent's session"));
+    turn(&host, sid, "p1", "hello").await;
+
+    // Live already: returned as it is.
+    assert_eq!(host.sessions.resume(sid).await.unwrap().state, SessionState::Idle);
+
+    let archived = host.sessions.set_archived(sid, true).await.unwrap();
+    assert_eq!(archived.state, SessionState::Ended);
+    assert!(archived.archived_at.is_some());
+    let deadline = tokio::time::Instant::now() + T;
+    while host.sessions.handle(sid).is_some() || Path::new(&wt.path).exists() {
+        assert!(tokio::time::Instant::now() < deadline, "the archived session's agent or worktree never went");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    // Ended sessions take no messages.
+    assert!(host.sessions.prompt(SessionPromptParams { session_id: sid.into(), prompt_id: "p-no".into(), text: "anyone?".into(), attachments: vec![] }, "test").is_err());
+    let said = |host: &Host| events(host, sid).iter().filter(|e| matches!(e.kind, EventType::Prompt | EventType::AgentMessage)).count();
+    let before = said(&host);
+
+    let resumed = host.sessions.resume(sid).await.unwrap();
+    assert_eq!((resumed.state, resumed.state_reason.as_deref(), resumed.archived_at), (SessionState::Starting, Some("resuming"), None));
+    let idle = wait_state(&host, sid, SessionState::Idle).await;
+    assert_eq!(idle.acp_session_id.as_deref(), Some(acp.as_str()), "the same conversation");
+    assert_eq!(idle.worktree, Some(wt.clone()));
+    assert_eq!(git(Path::new(&wt.path), &["rev-parse", "--abbrev-ref", "HEAD"]), wt.branch);
+    assert_eq!(said(&host), before, "what the agent replayed as it loaded went into the log again");
+
+    turn(&host, sid, "p2", "and again").await;
+    assert!(said(&host) > before);
+    host.sessions.end(sid).await.unwrap();
+}
+
+/// An ended session that was never archived resumes too; one whose agent
+/// never started has no conversation to pick up, and says so.
+#[tokio::test]
+async fn resuming_needs_a_conversation_to_pick_up() {
+    let dir = tempdir();
+    let (host, ws, work, _) = open(dir.path());
+    let s = host.sessions.create(new_session(&ws), Some("test")).await.unwrap();
+    wait_state(&host, &s.session_id, SessionState::Idle).await;
+    host.sessions.end(&s.session_id).await.unwrap();
+    wait_state(&host, &s.session_id, SessionState::Ended).await;
+    let deadline = tokio::time::Instant::now() + T;
+    while host.sessions.handle(&s.session_id).is_some() {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    host.sessions.resume(&s.session_id).await.unwrap();
+    wait_state(&host, &s.session_id, SessionState::Idle).await;
+    host.sessions.end(&s.session_id).await.unwrap();
+
+    // Failed before its agent started (no worktree could be made).
+    let _ = std::fs::remove_dir_all(work.join(".git/worktrees"));
+    std::fs::write(work.join(".git/worktrees"), "").unwrap();
+    let f = host.sessions.create(new_session(&ws), Some("test")).await.unwrap();
+    wait_state(&host, &f.session_id, SessionState::Failed).await;
+    let e = host.sessions.resume(&f.session_id).await.unwrap_err();
+    assert!(e.message.contains("no conversation to resume"), "{}", e.message);
+    assert!(host.sessions.resume("ses_missing").await.is_err());
+}
