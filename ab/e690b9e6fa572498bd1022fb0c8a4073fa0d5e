@@ -1,0 +1,113 @@
+README.md
+  s_8a4c74f4cd96bc::t_1f14badf82a056 144
+crates/cli/src/main.rs
+  s_8a4c74f4cd96bc::t_569052263d6ee1 112-114,378-523,1295
+crates/fake-agent/src/main.rs
+  s_8a4c74f4cd96bc::t_d312b2c6029753 21,400-410
+crates/host/src/api.rs
+  s_8a4c74f4cd96bc::t_47c8259c3e9fe6 213-215,666-677,1064,1148-1153
+crates/host/src/bus.rs
+  s_8a4c74f4cd96bc::t_cf0616292ad74d 7,33-34
+crates/host/src/ctx.rs
+  s_8a4c74f4cd96bc::t_62229abe441c55 39-40
+crates/host/src/host.rs
+  s_8a4c74f4cd96bc::t_35a806347ebfb4 75,117
+crates/host/src/lib.rs
+  s_8a4c74f4cd96bc::t_7eecf3aba97123 23-24
+crates/host/src/mcp.rs
+  s_8a4c74f4cd96bc::t_e075b59ce86c33 256-257,600-611,615-617,740-742
+crates/host/src/mcp/memory_tools.rs
+  s_8a4c74f4cd96bc::t_7a0f6d62fe52da 1-211
+crates/host/src/memories.rs
+  s_8a4c74f4cd96bc::t_f7118bb86aea5b 1-629
+crates/host/src/memory_review.rs
+  s_8a4c74f4cd96bc::t_66acac189a9558 1-433
+crates/host/src/session.rs
+  s_8a4c74f4cd96bc::t_eb8fb8318612b4 311,315-333,608-610,612-615,1017-1021,1027-1036,1161-1162,1275-1286,1298,1638-1639,2366-2372,2387,2391-2532,2745-2749,2787-2789,3069-3076
+crates/host/src/store.rs
+  s_8a4c74f4cd96bc::t_83975f2a26b0c6 178-226,429-430,464-467,470,653,664-665,675,686-687,721,727-728,1682-1724,1989-2132,2162
+crates/host/tests/attachments_core.rs
+  s_8a4c74f4cd96bc::t_c3d4f236ac770f 32
+crates/host/tests/automations_core.rs
+  s_8a4c74f4cd96bc::t_a34d1a0366e40f 35
+crates/host/tests/browser_core.rs
+  s_8a4c74f4cd96bc::t_8785c2d6496d7e 47
+crates/host/tests/browser_window.rs
+  s_8a4c74f4cd96bc::t_be790ae88e88e1 50
+crates/host/tests/m3_escape.rs
+  s_8a4c74f4cd96bc::t_545b3f8e57de96 446-452
+crates/host/tests/memory_core.rs
+  s_8a4c74f4cd96bc::t_fa92ef6ffc344a 1-356
+crates/host/tests/memory_tools.rs
+  s_8a4c74f4cd96bc::t_fa3af37f11d096 1-100
+crates/host/tests/notes_core.rs
+  s_8a4c74f4cd96bc::t_7f700ff4a78a70 28
+crates/host/tests/queue_core.rs
+  s_8a4c74f4cd96bc::t_6a35e28cbe9c77 33
+crates/host/tests/session_start_core.rs
+  s_8a4c74f4cd96bc::t_647541f2b8fb34 62,171-205
+crates/host/tests/skills_core.rs
+  s_8a4c74f4cd96bc::t_af5df4debaa320 53
+crates/proto/src/lib.rs
+  s_8a4c74f4cd96bc::t_ca371aa2e476be 12,27,63-65
+crates/proto/src/memory.rs
+  s_8a4c74f4cd96bc::t_70b1fe52314895 1-312
+crates/proto/src/methods.rs
+  s_8a4c74f4cd96bc::t_9cc5d3142b772f 200-211,287-289,344-345,364,493-499
+crates/proto/src/types.rs
+  s_8a4c74f4cd96bc::t_c40a54d4c36366 313-315,969-974
+desktop/src/bridge.rs
+  s_8a4c74f4cd96bc::t_58276862f98982 125-126
+desktop/src/demo.rs
+  s_8a4c74f4cd96bc::t_91c15c620485df 89,102,115,128,419-519,1873-1924
+desktop/src/icons.rs
+  s_8a4c74f4cd96bc::t_4e0af2d51305b9 80
+desktop/src/main.rs
+  s_8a4c74f4cd96bc::t_037ceb49ead002 13,99-101
+desktop/src/memory.rs
+  s_8a4c74f4cd96bc::t_2093044778c5eb 1-1014
+desktop/src/model.rs
+  s_8a4c74f4cd96bc::t_3e033d18b12634 19-20,455-456,850-851,1038,1277,1284,1687,2604,2624,2792,3566,3589,3603,3732-3736
+desktop/src/session.rs
+  s_8a4c74f4cd96bc::t_cd5cccb1ade6fc 158-159,1106-1107,1435-1436,1439-1441
+desktop/src/settings.rs
+  s_8a4c74f4cd96bc::t_457b504f2f9bae 1280-1313
+desktop/src/tests.rs
+  s_8a4c74f4cd96bc::t_7a796a01d0b353 2657-2906
+desktop/src/toast.rs
+  s_8a4c74f4cd96bc::t_43b458982267b3 31
+desktop/src/view.rs
+  s_8a4c74f4cd96bc::t_37a4b7be9ed6a3 68-70,294,618-620,625,666-678,859,878,1325,1363,1368-1370
+docs/status.md
+  s_8a4c74f4cd96bc::t_e55f576b98c1a9 54
+docs/usage.md
+  s_8a4c74f4cd96bc::t_5d54601b373b76 218-254
+docs/workspace-memory.md
+  s_8a4c74f4cd96bc::t_94ed32bf18fd19 1-332
+ios/AgentHost/App/AppModel+Memory.swift
+  s_8a4c74f4cd96bc::t_accd123f181993 1-167
+ios/AgentHost/App/AppModel.swift
+  s_8a4c74f4cd96bc::t_b34ee85408d547 162-167,599-600,837-839,1233-1234
+ios/AgentHost/Core/MemoryModels.swift
+  s_8a4c74f4cd96bc::t_019a2e373e2dc2 1-225
+ios/AgentHost/Views/MemoryView.swift
+  s_8a4c74f4cd96bc::t_3bb5e8d12b80c4 1-715
+ios/AgentHost/Views/SessionsView.swift
+  s_8a4c74f4cd96bc::t_91a4a62690d091 15-16,103-109,217-218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "abe690b9e6fa572498bd1022fb0c8a4073fa0d5e",
+  "prompts": {},
+  "sessions": {
+    "s_8a4c74f4cd96bc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_8a4c74f4cd96bc",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
