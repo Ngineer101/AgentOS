@@ -1,0 +1,69 @@
+crates/cli/src/main.rs
+  s_d1a2a9c2e0c1d4::t_41235e7852a462 1008-1011,1711-1714
+crates/host/src/api.rs
+  s_d1a2a9c2e0c1d4::t_c3fda13bb7bb49 491-494
+crates/host/src/session.rs
+  s_d1a2a9c2e0c1d4::t_920fe6c3e70be9 360-400
+crates/host/tests/session_start_core.rs
+  s_d1a2a9c2e0c1d4::t_3bd0a5cf6a214d 206-295
+crates/proto/src/lib.rs
+  s_d1a2a9c2e0c1d4::t_e870899333d56e 65-67
+crates/proto/src/methods.rs
+  s_d1a2a9c2e0c1d4::t_eb863219a0a62f 35-40,353,473
+crates/proto/src/types.rs
+  s_d1a2a9c2e0c1d4::t_cf3da180223409 377-379,383,1883-1887
+desktop/src/demo.rs
+  s_d1a2a9c2e0c1d4::t_c36dda6fb19bf1 719-723,729,735-736,740
+desktop/src/main.rs
+  s_d1a2a9c2e0c1d4::t_ff0988f470a648 13-14
+desktop/src/mdcopy.rs
+  s_d1a2a9c2e0c1d4::t_017baa71ce0224 1-305
+desktop/src/mdlive.rs
+  s_d1a2a9c2e0c1d4::t_b5f641c150f63f 1-300
+desktop/src/model.rs
+  s_d1a2a9c2e0c1d4::t_aa6bc58c08d5af 1205-1228
+desktop/src/session.rs
+  s_d1a2a9c2e0c1d4::t_eed51b30fc2114 31-94,105,119,187-188,241,244,310-320,334-335,974-1029,1031,1035,1054,1056,1208,1211,1272-1274
+desktop/src/settings.rs
+  s_d1a2a9c2e0c1d4::t_323b83a20c023d 2543-2544,2565,2580
+desktop/src/tests.rs
+  s_d1a2a9c2e0c1d4::t_b33befec028c2f 5646-5855
+desktop/src/view.rs
+  s_d1a2a9c2e0c1d4::t_c7f464f7b73fd4 1149-1154
+docs/status.md
+  s_d1a2a9c2e0c1d4::t_9ce760dd48e857 35
+ios/AgentHost/App/AppModel.swift
+  s_d1a2a9c2e0c1d4::t_20fb7de3c5dbd3 1161-1195
+ios/AgentHost/Core/MarkdownBlocks.swift
+  s_d1a2a9c2e0c1d4::t_eccea1e9be3b30 48-75,82-86,93-206,481-488,490,492,497-498,502,513,520,525,528,535,541-542,547-548,553,557,565,580,613,631,635,655
+ios/AgentHost/Core/MarkdownLive.swift
+  s_d1a2a9c2e0c1d4::t_4c067ad2dde7b8 1-263
+ios/AgentHost/Core/ProtocolModels.swift
+  s_d1a2a9c2e0c1d4::t_6ed52161b19090 25-28,186-188,233
+ios/AgentHost/Views/ArchivedSessionsView.swift
+  s_d1a2a9c2e0c1d4::t_fe8a508418cce9 4-6,43-52,54-60,70,103-113
+ios/AgentHost/Views/Composer.swift
+  s_d1a2a9c2e0c1d4::t_c808399e6ba093 1391-1436,1439-1440,1445
+ios/AgentHost/Views/MarkdownView.swift
+  s_d1a2a9c2e0c1d4::t_be1c1b882df634 7-13,17,20-27,31-33,35,42-53,55-56,60,65,71-111,115-116,121,173-177,180-191,279-280,293-302
+ios/AgentHost/Views/SessionView.swift
+  s_d1a2a9c2e0c1d4::t_02fcc85dea3983 56-57,66-67,219-226,347-380,382-385,392-412,633-634,1134-1135,1137-1138
+ios/README.md
+  s_d1a2a9c2e0c1d4::t_d87f81fb209493 139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f4adb2504bf74ac407998999abe967d5228f3dc6",
+  "prompts": {},
+  "sessions": {
+    "s_d1a2a9c2e0c1d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_d1a2a9c2e0c1d4",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
