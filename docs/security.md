@@ -116,6 +116,23 @@ system ships) is turned off for Codex but not hidden from it.
   under Settings → Connectors); shells, interpreters and build tools always
   ask.
 
+## Model gateway keys
+
+A model gateway's API key (Vercel AI Gateway) is held like a connector's
+credential: in the host's secret store, never in the database, never in a
+sandbox. OpenCode is configured with a placeholder key and a base URL on the
+MCP gateway's internal name (`mcp.agenthost.internal/s/<session token>/ai/…`),
+which only the session's egress proxy routes. The host checks the session
+token, that the session's agent is one the gateway serves, and that the path
+is one of the gateway's model APIs (`/v1/`, `/v3/ai/`, `/v4/ai/` for Vercel;
+no `..` or encoded slashes), then drops the agent's own `Authorization`,
+`x-api-key` and cookie headers, adds the real key and forwards the request to
+the gateway's fixed address, streaming the answer back without its cookies.
+The gateway's real host is not on the sandbox's allow list. Setting or
+removing a key needs the admin capability, so a paired phone cannot. What a
+gateway can't stop: a session can spend on the key as freely as on any
+agent's own login, so set a budget on the key at the gateway if you want one.
+
 ## Signing an agent in from a phone
 
 A paired phone may start an agent's sign-in (`agent.login_start`), hand over

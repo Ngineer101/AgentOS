@@ -20,6 +20,7 @@ pub mod hostcmd;
 pub mod installer;
 pub mod login;
 pub mod mcp;
+pub mod model_gateways;
 pub mod mp4;
 pub mod notes;
 pub mod presence;

@@ -34,6 +34,8 @@ pub struct Ctx {
     pub stopping: AtomicBool,
     /// Whether you are at a desktop app, which keeps notifications off phones.
     pub presence: crate::presence::Presence,
+    /// Model gateways and their keys (see [`crate::model_gateways`]).
+    pub models: Arc<crate::model_gateways::ModelGateways>,
 }
 
 impl Ctx {

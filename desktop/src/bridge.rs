@@ -18,6 +18,8 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tag {
     HostInfo,
+    /// `model_gateway.list`.
+    ModelGateways,
     /// `agent.login_start`: the sign-in, with its page.
     AgentLogin,
     /// `agent.login_code`.
@@ -137,6 +139,8 @@ pub enum Refresh {
     Archived,
     Automations,
     Notes,
+    /// `model_gateway.list`, and `host.info` (a gateway can make an agent ready).
+    ModelGateways,
 }
 
 pub enum ToHost {

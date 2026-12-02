@@ -99,6 +99,15 @@ pub const AGENT_LOGIN_CODE: &str = "agent.login_code";
 /// Give a sign-in up: an `AgentLoginRef`.
 pub const AGENT_LOGIN_CANCEL: &str = "agent.login_cancel";
 
+/// Model gateways (protocol 18; see [`crate::model_gateway`]). The list
+/// never carries a key.
+pub const MODEL_GATEWAY_LIST: &str = "model_gateway.list";
+/// Set a gateway up or replace its key: `ModelGatewaySetParams`, returns the
+/// `ModelGateway`.
+pub const MODEL_GATEWAY_SET: &str = "model_gateway.set";
+/// `ModelGatewayRef`.
+pub const MODEL_GATEWAY_REMOVE: &str = "model_gateway.remove";
+
 pub const DEVICE_LIST: &str = "device.list";
 pub const DEVICE_PAIR_START: &str = "device.pair_start";
 pub const DEVICE_PAIR_CONFIRM: &str = "device.pair_confirm";
@@ -317,7 +326,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         HELLO | HOST_INFO | WORKSPACE_LIST | CONNECTOR_LIST | DEVICE_LIST | SESSION_LIST
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
-        | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST => Read,
+        | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -346,6 +355,8 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | DEVICE_PAIR_START | DEVICE_PAIR_CONFIRM | DEVICE_RENAME | DEVICE_REVOKE
         // A profile's folder becomes writable inside every session that uses it.
         | AGENT_PROFILE_ADD | AGENT_PROFILE_REMOVE
+        // A key that bills you, used by every session of the agents it serves.
+        | MODEL_GATEWAY_SET | MODEL_GATEWAY_REMOVE
         | PROJECT_SET_ROOTS
         // What agents are told to do, in every session that gets the skill.
         | SKILL_READ | SKILL_APPROVE | SKILL_UPDATE | SKILL_REVOKE
@@ -381,6 +392,8 @@ mod tests {
             DEVICE_REVOKE,
             AGENT_PROFILE_ADD,
             AGENT_PROFILE_REMOVE,
+            MODEL_GATEWAY_SET,
+            MODEL_GATEWAY_REMOVE,
             PROJECT_SET_ROOTS,
             SKILL_APPROVE,
             SKILL_UPDATE,
@@ -429,6 +442,7 @@ mod tests {
             VOICE_STREAM_APPEND,
             VOICE_STREAM_FINISH,
             AGENT_PROFILE_LIST,
+            MODEL_GATEWAY_LIST,
             PROJECT_BROWSE,
             PROJECT_CREATE,
             SESSION_ARCHIVE,

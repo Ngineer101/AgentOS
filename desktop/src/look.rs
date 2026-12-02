@@ -560,6 +560,8 @@ impl Theme {
             Some(f) => input.on_submit(move |s: &mut App, tx: &mut Tx| f(s, tx)),
             None => input,
         };
+        // A key or password: drawn as dots, never copied out.
+        let input = if edit.is_secure() { input.secure() } else { input };
         let h = if self.mac() { 22.0 } else { 34.0 };
         let mut b = row().h(h).w_full().px(if self.mac() { 7.0 } else { 10.0 }).center_y().radius(self.btn_radius).fill(self.field).child(input);
         if self.mac() {

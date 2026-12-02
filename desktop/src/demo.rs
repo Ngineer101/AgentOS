@@ -1231,6 +1231,22 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         s.settings = Some(Tab::Agents);
         s.sel_agent = Some("prof_work".into());
     }),
+    // A host with model gateways: Vercel's key set.
+    ("settings-agents-gateways", |s| {
+        base(s);
+        if let Some(i) = &mut s.info {
+            i.protocol_version = 18;
+        }
+        s.settings = Some(Tab::Agents);
+        s.model_gateways = vec![ModelGateway {
+            kind: ModelGatewayKind::Vercel,
+            display_name: "Vercel AI Gateway".into(),
+            key_hint: "…9f2c".into(),
+            agents: vec![AgentKind::Opencode],
+            created_at: now() - 86_400_000,
+            updated_at: now() - 86_400_000,
+        }];
+    }),
     ("settings-agents-add", |s| {
         base(s);
         s.settings = Some(Tab::Agents);

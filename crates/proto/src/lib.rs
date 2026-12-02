@@ -10,6 +10,7 @@ pub mod hookseal;
 pub mod jsonrpc;
 pub mod login;
 pub mod methods;
+pub mod model_gateway;
 pub mod note;
 pub mod skill;
 pub mod screen;
@@ -22,6 +23,7 @@ pub use jsonrpc::{Message, Notification, Request, Response, RpcError};
 pub use automation::*;
 pub use browser::*;
 pub use login::*;
+pub use model_gateway::*;
 pub use note::*;
 pub use skill::*;
 pub use files::*;
@@ -54,7 +56,9 @@ pub use types::*;
 /// 16: skills (`skill.*`, `Workspace::skills`).
 /// 17: sign an agent in from any device (`agent.login_*`,
 /// `AgentStatus.sign_in`).
-pub const PROTOCOL_VERSION: u32 = 17;
+/// 18: model gateways (`model_gateway.*`), whose models agents such as
+/// OpenCode use with a key only the host holds.
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

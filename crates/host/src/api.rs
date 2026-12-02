@@ -322,6 +322,19 @@ impl Conn {
             m::PROJECT_CREATE => to_value(crate::projects::create(&h, params(p)?)?),
             m::PROJECT_SET_ROOTS => to_value(crate::projects::set_roots(&h, params(p)?)?),
 
+            m::MODEL_GATEWAY_LIST => to_value(h.ctx.models.list()),
+            m::MODEL_GATEWAY_SET => {
+                let gw = h.ctx.models.set(params(p)?)?;
+                h.ctx.audit.log("model_gateway.set", json!({"kind": gw.kind}));
+                to_value(gw)
+            }
+            m::MODEL_GATEWAY_REMOVE => {
+                let r: ModelGatewayRef = params(p)?;
+                h.ctx.models.remove(r.kind)?;
+                h.ctx.audit.log("model_gateway.removed", json!({"kind": r.kind}));
+                Ok(json!({"removed": true}))
+            }
+
             m::AGENT_PROFILE_LIST => to_value(h.ctx.store.profile_list().map_err(internal)?),
             m::AGENT_PROFILE_ADD => to_value(crate::profiles::add(&h, params(p)?)?),
             m::AGENT_PROFILE_REMOVE => {

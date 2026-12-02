@@ -436,7 +436,7 @@ impl Gateway {
                     let io = hyper_util::rt::TokioIo::new(stream);
                     let svc = hyper::service::service_fn(move |req| {
                         let g = g.clone();
-                        async move { Ok::<_, std::convert::Infallible>(g.serve(req).await) }
+                        async move { Ok::<_, std::convert::Infallible>(g.route(req).await) }
                     });
                     let _ = hyper::server::conn::http1::Builder::new()
                         .serve_connection(io, svc)
@@ -475,6 +475,28 @@ impl Gateway {
     // -----------------------------------------------------------------------
     // Agent-facing MCP server
     // -----------------------------------------------------------------------
+
+    /// A session's model gateway requests (`/s/<token>/ai/…`, see
+    /// [`crate::model_gateways`]), else its MCP requests.
+    async fn route(self: &Arc<Self>, req: Request<hyper::body::Incoming>) -> Response<crate::model_gateways::Body> {
+        let target = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
+        if let Some((token, kind, rest)) = crate::model_gateways::split_route(&target) {
+            use crate::model_gateways::error;
+            let session = self.regs.lock().unwrap().get(token).map(|r| r.session_id.clone());
+            let Some(session_id) = session else {
+                return error(StatusCode::NOT_FOUND, "unknown session");
+            };
+            let Some(kind) = ModelGatewayKind::parse(kind) else {
+                return error(StatusCode::NOT_FOUND, "no such model gateway");
+            };
+            let agent = match self.ctx.store.session_get(&session_id) {
+                Ok(Some(s)) => s.agent,
+                _ => return error(StatusCode::NOT_FOUND, "unknown session"),
+            };
+            return self.ctx.models.forward(agent, kind, rest, req).await;
+        }
+        self.serve(req).await.map(|b| b.map_err(|e| match e {}).boxed_unsync())
+    }
 
     async fn serve(self: &Arc<Self>, req: Request<hyper::body::Incoming>) -> Response<Full<Bytes>> {
         let resp = |status: StatusCode, body: Value| {

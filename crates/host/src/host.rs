@@ -101,6 +101,7 @@ impl Host {
         let uploads = crate::uploads::Uploads::open(&cfg.data_dir)?;
         let bus = Bus::new();
         let voice = crate::voice::Voice::new(&cfg.data_dir, bus.clone());
+        let models = crate::model_gateways::ModelGateways::new(store.clone(), secrets.clone())?;
         let ctx = Arc::new(Ctx {
             cfg,
             store,
@@ -112,6 +113,7 @@ impl Host {
             voice,
             stopping: Default::default(),
             presence: Default::default(),
+            models,
         });
         let sessions = SessionManager::new(ctx.clone());
         let screen = crate::screen::Screen::new(ctx.clone());
@@ -154,6 +156,9 @@ impl Host {
             for p in profiles.iter().filter(|p| p.agent == kind) {
                 out.push(crate::agents::status_for(kind, Some(p), &self.ctx.cfg));
             }
+        }
+        for s in &mut out {
+            self.ctx.models.adjust_status(s);
         }
         out
     }

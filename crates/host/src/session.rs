@@ -993,6 +993,9 @@ struct Actor {
     title_asked: bool,
     /// The title being asked for.
     title_ask: Option<TitleAsk>,
+    /// This start's MCP gateway address (`…/s/<token>/mcp`), registered
+    /// before the agent's config is written: model gateways use it too.
+    gateway_url: Option<String>,
 }
 
 /// Asking the agent for a title, in a conversation of its own that no client
@@ -1119,6 +1122,7 @@ impl Actor {
             can_close: false,
             title_asked: false,
             title_ask: None,
+            gateway_url: None,
         }
     }
 
@@ -1272,11 +1276,12 @@ impl Actor {
         if let Some(problem) = &self.spec.profile_problem {
             return Err(StartFailure::new(problem.clone(), Value::Null));
         }
-        let status = agents::status_for(
+        let mut status = agents::status_for(
             self.session.agent,
             self.spec.profile.as_ref(),
             &self.ctx.cfg,
         );
+        self.ctx.models.adjust_status(&mut status);
         if !status.installed || (status.problem.is_some() && status.logged_in) {
             return Err(StartFailure::new(
                 status
@@ -1294,11 +1299,23 @@ impl Actor {
         }
 
         crate::config::create_private_dir(&self.temp_dir)?;
+        self.gateway_url = self.ctx.gateway.get().and_then(|g| {
+            g.register_session(&self.session.session_id, &self.workspace.workspace_id)
+        });
         if let Some((rel, content)) = self.spec.host_xdg_config {
             // Readable inside the sandbox, not writable: a sibling of the temp folder.
             let dir = self.temp_dir.with_extension("cfg");
             let file = dir.join(rel);
             std::fs::create_dir_all(file.parent().unwrap())?;
+            let mut content = content.to_string();
+            // The model gateways that serve this agent, reached through the
+            // MCP gateway's address (which the host holds the keys behind).
+            let models = self.ctx.models.for_agent(self.spec.kind);
+            if let Some(base) = self.gateway_url.as_deref().and_then(|u| u.strip_suffix("/mcp")) {
+                if self.spec.kind == AgentKind::Opencode && !models.is_empty() {
+                    content = crate::model_gateways::opencode_config(&content, base, &models);
+                }
+            }
             std::fs::write(&file, content)?;
             self.spec
                 .env
@@ -1660,9 +1677,7 @@ impl Actor {
     }
 
     fn mcp_servers(&self) -> Value {
-        match self.ctx.gateway.get().and_then(|g| {
-            g.register_session(&self.session.session_id, &self.workspace.workspace_id)
-        }) {
+        match self.gateway_url.clone() {
             Some(mut url) => {
                 if self.spec.direct_gateway {
                     if let Some(a) = &self.agent {

@@ -98,6 +98,31 @@ agenthost run ~/code/myproject claude:work "Summarise this repo"
 A profile's folder is writable only to sessions that use it and hidden from
 every other session, like the other agents' logins.
 
+## Open models through a gateway
+
+To use open models (Kimi, GLM, Qwen, DeepSeek and others) as coding agents,
+give the host a [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) API
+key. OpenCode is the harness: its sessions then list the gateway's models
+under `vercel/…` in the model menu, and OpenCode needs no login of its own.
+
+- **Desktop app:** Settings → Agents → Model Gateways → **Add Key**.
+- **Command line** (the key is read from stdin, not your shell history):
+
+```sh
+agenthost gateway set vercel        # paste the key, press Enter
+agenthost gateway list
+agenthost run ~/code/myproject opencode "Summarise this repo"
+agenthost gateway rm vercel
+```
+
+The key stays on the host's computer, in its secret store. Sessions are given
+a placeholder; the host adds the real key to each model request on its way
+out, so neither the agent nor anything it runs can read it. Only the desktop
+app at the computer (or the CLI) can set or remove it; a phone sees that a
+gateway is set up, not the key. A replaced or removed key applies at once,
+running sessions included; a session started before the gateway was set up
+needs starting again to list its models.
+
 ## Signing an agent in from your phone
 
 An agent's login runs out now and then, and its own login command wants a

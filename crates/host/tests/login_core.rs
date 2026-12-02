@@ -120,7 +120,7 @@ async fn a_phone_signs_an_agent_in() {
     let info: HostInfo = serde_json::from_value(phone.call(m::HOST_INFO, Value::Null).await.unwrap()).unwrap();
     let fake = info.agents.iter().find(|a| a.agent == AgentKind::Fake).unwrap();
     assert!(fake.sign_in);
-    assert_eq!(info.protocol_version, 17);
+    assert!(info.protocol_version >= 17);
 
     let login = phone.start().await;
     assert_eq!(login.state, AgentLoginState::Waiting);

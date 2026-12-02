@@ -703,6 +703,11 @@ pub struct App {
     pub profile_dir: TextEdit,
     /// The sign-in of an agent started from this app, while it waits.
     pub agent_login: Option<AgentLogin>,
+    /// Model gateways set up on the host; empty for a host without them.
+    pub model_gateways: Vec<ModelGateway>,
+    /// The gateway whose key is being typed in Settings.
+    pub gateway_editing: Option<ModelGatewayKind>,
+    pub gateway_key: TextEdit,
     /// The code its page showed, being typed or pasted.
     pub login_code: TextEdit,
     /// Folders the phone may create projects in (`project.browse`).
@@ -950,6 +955,9 @@ pub fn init() -> App {
         new_agent: None,
         profile_agent: None,
         profile_name: TextEdit::new(""),
+        model_gateways: vec![],
+        gateway_editing: None,
+        gateway_key: TextEdit::new("").secure(),
         profile_dir: TextEdit::new(""),
         agent_login: None,
         login_code: TextEdit::new(""),
@@ -1234,7 +1242,8 @@ impl App {
         self.close_overlays();
         self.settings = Some(tab);
         match tab {
-            Tab::General | Tab::Agents => self.refresh(Refresh::HostInfo),
+            Tab::General => self.refresh(Refresh::HostInfo),
+            Tab::Agents => self.refresh(Refresh::ModelGateways),
             Tab::Workspaces => {
                 self.refresh(Refresh::Skills);
                 for w in self.workspaces.iter().filter(|w| w.kind != WorkspaceKind::Scratch) {
@@ -1711,6 +1720,7 @@ impl App {
         self.adding_profile = false;
         self.adding_connector = false;
         self.adding_workspace = false;
+        self.edit_gateway_key(None);
     }
 
     /// Add a folder as a workspace; from the New session sheet it's then selected.
@@ -1828,7 +1838,38 @@ impl App {
             Refresh::Archived => self.call(Tag::Archived, m::SESSION_LIST, json!({"archived": true})),
             Refresh::Automations => self.call(Tag::Automations, m::AUTOMATION_LIST, json!({})),
             Refresh::Notes => self.call(Tag::Notes, m::NOTE_LIST, json!({})),
+            Refresh::ModelGateways => {
+                self.call(Tag::HostInfo, m::HOST_INFO, json!({}));
+                if self.host_has_model_gateways() {
+                    self.call(Tag::ModelGateways, m::MODEL_GATEWAY_LIST, json!({}));
+                }
+            }
         }
+    }
+
+    /// Whether the host can keep a model gateway's key (protocol 18).
+    pub fn host_has_model_gateways(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 18)
+    }
+
+    /// Keep the key typed for the gateway being edited. The field is
+    /// cleared at once: the key is not kept in the app.
+    pub fn save_gateway_key(&mut self) {
+        let Some(kind) = self.gateway_editing else { return };
+        let key = self.gateway_key.text.trim().to_string();
+        if key.is_empty() {
+            self.error = Some(format!("Paste your {} API key first.", kind.display_name()));
+            return;
+        }
+        self.act("Save the key", m::MODEL_GATEWAY_SET, json!({"kind": kind, "api_key": key}), Refresh::ModelGateways);
+        self.gateway_key = TextEdit::new("").secure();
+        self.gateway_editing = None;
+    }
+
+    pub fn edit_gateway_key(&mut self, kind: Option<ModelGatewayKind>) {
+        self.gateway_key = TextEdit::new("").secure();
+        self.gateway_key.focused = kind.is_some();
+        self.gateway_editing = kind;
     }
 
     /// Whether the host keeps a list of skills (protocol 16).
@@ -2548,7 +2589,17 @@ impl App {
                 self.subscribed.clear();
             }
             FromHost::Reply { tag, result } => match (tag, result) {
-                (Tag::HostInfo, Ok(v)) => self.info = parse(v),
+                (Tag::HostInfo, Ok(v)) => {
+                    let had = self.host_has_model_gateways();
+                    self.info = parse(v);
+                    // Settings asked before it knew the host has them.
+                    if !had && self.host_has_model_gateways() && self.settings == Some(Tab::Agents) {
+                        self.call(Tag::ModelGateways, m::MODEL_GATEWAY_LIST, json!({}));
+                    }
+                }
+                (Tag::ModelGateways, Ok(v)) => self.model_gateways = parse(v).unwrap_or_default(),
+                // An older host: nothing to show.
+                (Tag::ModelGateways, Err(_)) => self.model_gateways.clear(),
                 (Tag::Voice, Ok(v)) => self.voice = parse(v),
                 // An older host without voice: no microphone button.
                 (Tag::Voice, Err(_)) => self.voice = None,

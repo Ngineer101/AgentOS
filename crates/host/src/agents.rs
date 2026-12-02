@@ -12,6 +12,8 @@ use std::sync::Mutex;
 pub const CODEX_ACP_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.6.0";
 pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.107.0";
 pub const SANDBOX_RUNTIME_PACKAGE: &str = "@anthropic-ai/sandbox-runtime@0.0.83";
+/// `AgentStatus.problem` of an installed agent with no login (and nothing else wrong).
+pub const NOT_LOGGED_IN: &str = "not logged in";
 /// Oldest OpenCode with a working `opencode acp`.
 pub const OPENCODE_MIN_MAJOR: u32 = 2;
 
@@ -747,7 +749,7 @@ pub fn status_for(kind: AgentKind, profile: Option<&AgentProfile>, cfg: &HostCon
     }
     let logged_in = s.credential_paths.iter().all(|p| p.exists());
     if problem.is_none() && !logged_in {
-        problem = Some("not logged in".into());
+        problem = Some(NOT_LOGGED_IN.into());
         fix = Some(s.login_fix.clone());
     }
     // A missing config folder can't hold a login; anything else can be signed in to.

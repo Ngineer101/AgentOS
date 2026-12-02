@@ -47,6 +47,10 @@ enum Cmd {
     /// Agent logins: add a profile per subscription (its own config folder).
     #[command(subcommand)]
     Agent(AgentCmd),
+    /// Model gateways (Vercel AI Gateway): open models for OpenCode, with a
+    /// key only the host holds.
+    #[command(subcommand)]
+    Gateway(GatewayCmd),
     /// Manage sessions.
     #[command(subcommand, alias = "s")]
     Session(SessionCmd),
@@ -149,6 +153,20 @@ enum AgentCmd {
     },
     /// Remove a profile (agent:name or its id). Its folder is left as it is.
     Rm { profile: String },
+}
+
+#[derive(Subcommand)]
+enum GatewayCmd {
+    /// The gateways set up, with the last characters of each key.
+    List,
+    /// Set a gateway up, or replace its key. The key is read from stdin
+    /// (paste it, then press Enter), so it stays out of your shell history.
+    Set {
+        /// vercel.
+        kind: String,
+    },
+    /// Remove a gateway and its key.
+    Rm { kind: String },
 }
 
 #[derive(Subcommand)]
@@ -1189,6 +1207,51 @@ async fn run(cli: Cli) -> Result<()> {
                 }
             }
         },
+        Cmd::Gateway(g) => {
+            let kind = |k: &str| {
+                ModelGatewayKind::parse(k).ok_or_else(|| {
+                    let all: Vec<&str> = ModelGatewayKind::ALL.iter().map(|k| k.as_str()).collect();
+                    anyhow!("unknown gateway {k:?}; use {}", all.join(", "))
+                })
+            };
+            match g {
+                GatewayCmd::List => {
+                    let list: Vec<ModelGateway> = c.call(m::MODEL_GATEWAY_LIST, json!({})).await?;
+                    if json_out {
+                        print_json(&serde_json::to_value(&list)?);
+                    } else if list.is_empty() {
+                        println!("No model gateways. Set one up with: agenthost gateway set vercel");
+                    } else {
+                        for g in list {
+                            let agents: Vec<&str> = g.agents.iter().map(|a| a.display_name()).collect();
+                            println!("{} ({})  key {}  for {}", g.display_name, g.kind.as_str(), g.key_hint, agents.join(", "));
+                        }
+                    }
+                }
+                GatewayCmd::Set { kind: k } => {
+                    let k = kind(&k)?;
+                    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                        eprintln!("Paste your {} API key ({}), then press Enter:", k.display_name(), k.key_page());
+                    }
+                    let mut key = String::new();
+                    std::io::stdin().read_line(&mut key)?;
+                    let g: ModelGateway = c.call(m::MODEL_GATEWAY_SET, json!({"kind": k, "api_key": key.trim()})).await?;
+                    if json_out {
+                        print_json(&serde_json::to_value(&g)?);
+                    } else {
+                        let agents: Vec<&str> = g.agents.iter().map(|a| a.display_name()).collect();
+                        println!("Saved the {} key {}. New {} sessions get its models.", g.display_name, g.key_hint, agents.join(", "));
+                    }
+                }
+                GatewayCmd::Rm { kind: k } => {
+                    let k = kind(&k)?;
+                    let _: serde_json::Value = c.call(m::MODEL_GATEWAY_REMOVE, json!({"kind": k})).await?;
+                    if !json_out {
+                        println!("Removed {} and its key", k.display_name());
+                    }
+                }
+            }
+        }
         Cmd::Agent(a) => match a {
             AgentCmd::List => {
                 let info: HostInfo = c.call(m::HOST_INFO, json!({})).await?;

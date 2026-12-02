@@ -641,7 +641,73 @@ fn agents(s: &App, t: &Theme) -> El {
     } else if let Some(a) = sel {
         c = c.child(agent_detail(s, a, t));
     }
+    if let Some(g) = model_gateways(s, t) {
+        c = c.child(g);
+    }
     c
+}
+
+/// Model gateways: one row per kind the host knows, with its key set,
+/// replaced or removed here (admin only). `None` for a host without them.
+fn model_gateways(s: &App, t: &Theme) -> Option<El> {
+    if !s.host_has_model_gateways() {
+        return None;
+    }
+    let field_w = if t.mac() { 260.0 } else { 300.0 };
+    let mut rows = vec![];
+    for kind in ModelGatewayKind::ALL {
+        let set = s.model_gateways.iter().find(|g| g.kind == kind);
+        let agents = kind.agents().iter().map(|a| a.display_name()).collect::<Vec<_>>().join(", ");
+        let detail = match set {
+            Some(g) => format!("Key {} · models for {agents}", g.key_hint),
+            None => format!("Not set up · would serve {agents}"),
+        };
+        let editing = s.gateway_editing == Some(kind);
+        let trailing = if !s.admin {
+            el()
+        } else if editing {
+            row()
+                .w(field_w)
+                .gap(6.0)
+                .center_y()
+                .child(row().grow(1.0).min_w(0.0).child(t.field_submit(&s.gateway_key, "API key", |s| &mut s.gateway_key, |s: &mut App, _: &mut Tx| s.save_gateway_key()).key(format!("gateway-key-{}", kind.as_str()))))
+                .child(t.small_button("Save", |s| s.save_gateway_key()).key(format!("gateway-save-{}", kind.as_str())))
+                .child(t.small_button("Cancel", |s| s.edit_gateway_key(None)))
+        } else {
+            let page = kind.key_page();
+            let mut r = row().gap(8.0).center_y();
+            if set.is_none() {
+                r = r.child(t.small_button_tx("Get a Key", move |s, tx| {
+                    if tx.open_url(page).is_err() {
+                        s.error = Some(format!("Could not open the browser. The key page is {page}"));
+                    }
+                }));
+            }
+            r = r.child(
+                t.small_button(if set.is_some() { "Replace Key" } else { "Add Key" }, move |s| s.edit_gateway_key(Some(kind)))
+                    .key(format!("gateway-edit-{}", kind.as_str())),
+            );
+            if set.is_some() {
+                r = r.child(
+                    t.small_button("Remove", move |s| s.act("Remove the gateway", m::MODEL_GATEWAY_REMOVE, json!({"kind": kind}), Refresh::ModelGateways))
+                        .key(format!("gateway-remove-{}", kind.as_str())),
+                );
+            }
+            r
+        };
+        rows.push(form_row(t, kind.display_name(), Some(detail), trailing).key(format!("gateway-{}", kind.as_str())));
+    }
+    let note = "The key stays on the host's computer. Sessions reach the gateway through the host, which adds the key on the way out, so agents never see it. Pick a gateway model from a session's model menu.";
+    let mut c = col()
+        .key("model-gateways")
+        .w_full()
+        .gap(6.0)
+        .child(section(t, "Model Gateways", Some("Open models through one key".into()), t.group(rows, if t.mac() { 12.0 } else { 0.0 })))
+        .child(footnote(t, note));
+    if !s.admin {
+        c = c.child(local_only(t, "Gateways"));
+    }
+    Some(c)
 }
 
 fn capitalize(s: &str) -> String {
@@ -950,6 +1016,9 @@ fn gnome_agents(s: &App, info: &HostInfo, t: &Theme) -> El {
     }
     if s.adding_profile {
         c = c.child(profile_form(s, info, t));
+    }
+    if let Some(g) = model_gateways(s, t) {
+        c = c.child(g);
     }
     c.child(col().w_full().gap(12.0).child(t.section_title("Voice Input")).child(voice_box(s, t)))
 }

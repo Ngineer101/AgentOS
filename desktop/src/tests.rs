@@ -5327,3 +5327,69 @@ fn the_scroll_keys_leave_a_message_being_written_alone() {
         assert!(!app.far_from_top);
     }
 }
+
+/// Settings › Agents on a host with model gateways: the key can be replaced
+/// and removed; a host without them shows no such section.
+#[test]
+fn model_gateways_in_settings() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 2400.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "settings-agents-gateways").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        for k in ["model-gateways", "gateway-vercel", "gateway-edit-vercel", "gateway-remove-vercel"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        let texts: Vec<String> = ui.elements().into_iter().filter_map(|e| e.text.or(e.label)).collect();
+        assert!(texts.iter().any(|t| t.contains("…9f2c") && t.contains("OpenCode")), "{look:?}: {texts:?}");
+
+        // Replace Key opens a field for it.
+        let (x, y) = ui.find("gateway-edit-vercel").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("gateway-key-vercel").is_some(), "{look:?}: no key field");
+        assert!(ui.find("gateway-save-vercel").is_some(), "{look:?}");
+        ui.update(|s, _| s.gateway_key.replace_text("vck_typed_key"));
+        let (x, y) = ui.find("gateway-save-vercel").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("gateway-key-vercel").is_none(), "{look:?}: Save left the field open");
+        ui.update(move |s, _| {
+            assert_eq!(s.gateway_key.text, "", "{look:?}: the key is not kept in the app");
+            assert!(s.gateway_key.is_secure(), "{look:?}: the next key is typed as dots too");
+            assert!(s.gateway_editing.is_none(), "{look:?}");
+        });
+    }
+
+    // An older host: nothing about gateways.
+    let mut app = demo("settings-agents");
+    app.model_gateways.clear();
+    assert!(!app.host_has_model_gateways());
+    let mut ui = crate::app().headless_runtime((1280.0, 2400.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "settings-agents").unwrap().1;
+    ui.update(move |s, _| f(s));
+    ui.frame(0.016);
+    ui.frame(0.016);
+    assert!(ui.find("model-gateways").is_none());
+}
+
+#[test]
+fn an_empty_key_is_not_sent() {
+    let mut app = demo("settings-agents-gateways");
+    app.edit_gateway_key(Some(ModelGatewayKind::Vercel));
+    app.gateway_key.replace_text("   ");
+    app.save_gateway_key();
+    assert_eq!(app.gateway_editing, Some(ModelGatewayKind::Vercel), "still asking for it");
+    assert!(app.error.as_deref().is_some_and(|e| e.contains("Vercel AI Gateway")), "{:?}", app.error);
+}
