@@ -1,0 +1,43 @@
+desktop/README.md
+  s_c915e8405d7ac1::t_bfa455980d30a1 55-58
+desktop/src/automations.rs
+  s_c915e8405d7ac1::t_2191f6feede15a 149,152
+desktop/src/browser.rs
+  s_c915e8405d7ac1::t_a8c13122035216 192-201,225
+desktop/src/commands.rs
+  s_c915e8405d7ac1::t_138c1b55a2cc8d 793
+desktop/src/demo.rs
+  s_c915e8405d7ac1::t_517e87da6ec0ea 1628-1629
+desktop/src/memory.rs
+  s_c915e8405d7ac1::t_94f914c14df289 683-688,729,732
+desktop/src/model.rs
+  s_c915e8405d7ac1::t_7e3e31d8f8f743 834-835,1073,2108-2112
+desktop/src/notes.rs
+  s_c915e8405d7ac1::t_706b072127341e 249
+desktop/src/panel.rs
+  s_c915e8405d7ac1::t_b2344a00bcb04f 76
+desktop/src/session.rs
+  s_c915e8405d7ac1::t_a7e3aa5d7b4e57 1222-1226,1228-1235,1239-1245,1247-1264,1267-1273
+desktop/src/terminal.rs
+  s_c915e8405d7ac1::t_a21eb8cd8fb39e 123-124,134-138,146-155
+desktop/src/tests.rs
+  s_c915e8405d7ac1::t_51b07a8f89c8c1 5674-5675,5682-5684,5690-5711,6241-6267
+desktop/src/view.rs
+  s_c915e8405d7ac1::t_fde8c512c35045 218,227-228,1351-1353
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "daa48d56e7e8f08e5ade8eda7c95b2a4b1ad9ef0",
+  "prompts": {},
+  "sessions": {
+    "s_c915e8405d7ac1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_c915e8405d7ac1",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
