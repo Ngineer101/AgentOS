@@ -6048,3 +6048,166 @@ fn long_transcript_commit_time() {
 
 /// What a streaming commit may cost in a debug build before `long_transcript_commit_time` fails.
 const COMMIT_BUDGET_MS: f64 = 150.0;
+
+// ---- the command palette and the keyboard -------------------------------------------------
+
+#[test]
+fn the_palette_ranks_what_is_typed() {
+    use crate::palette::score;
+    assert!(score("", "New Session", "").is_some(), "nothing typed: everything");
+    assert!(score("zzz", "New Session", "start").is_none());
+    assert!(score("new", "New Session", "") > score("new", "Start a New Note", ""), "starting the title beats a word inside it");
+    assert!(score("sess", "New Session", "") > score("sess", "Possessive", ""), "a word's start beats the middle of one");
+    assert!(score("cancel", "Stop the Turn", "cancel interrupt").is_some(), "found by another word for it");
+    assert!(score("stop", "Stop the Turn", "cancel") > score("stop", "Archive Session", "stop end"), "the title beats the other words");
+    assert!(score("nws", "New Session", "").is_some(), "letters in order");
+    assert!(score("new ses", "New Session", "").is_some() && score("new zzz", "New Session", "").is_none(), "every word must be found");
+}
+
+/// ⌘K / Ctrl+K opens the palette over anything, typing narrows it, the arrows pick, Return
+/// runs, and each command says its keys. What can't be done now isn't listed.
+#[test]
+fn the_palette_finds_and_runs_commands_and_sessions() {
+    use crate::look::Look;
+    use crate::palette::{found, Target};
+    let press = |ui: &mut rune::Runtime<model::App>, key: rune::Key, mods: rune::Mods| {
+        ui.key(rune::KeyEvent { key, mods });
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let typed = |ui: &mut rune::Runtime<model::App>, text: &str| {
+        for c in text.chars() {
+            ui.key(rune::KeyEvent { key: rune::Key::Text(c.to_string()), mods: rune::Mods::default() });
+            ui.frame(0.016);
+        }
+        ui.frame(0.016);
+    };
+    let read = |ui: &mut rune::Runtime<model::App>, f: &dyn Fn(&model::App) -> bool| {
+        let r = std::rc::Rc::new(std::cell::Cell::new(false));
+        let r2 = r.clone();
+        ui.update_if(|s, _| {
+            r2.set(f(s));
+            false
+        });
+        r.get()
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 900.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "sidebar").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("palette").is_none());
+        let k = if look.mac() { rune::Mods { logo: true, ..Default::default() } } else { rune::Mods { ctrl: true, ..Default::default() } };
+        press(&mut ui, rune::Key::Text("k".into()), k);
+        assert!(read(&mut ui, &|s| s.palette.open), "{look:?}: the palette's key opens it");
+        assert!(ui.find("palette").is_some() && ui.find("palette-input").is_some() && ui.find("palette-row-0").is_some(), "{look:?}");
+        // Nothing typed: other sessions first, then the commands that can run now.
+        assert!(read(&mut ui, &|s| {
+            let list = found(s);
+            matches!(list[0].target, Target::Session(_))
+                && list.iter().any(|i| i.target == Target::Cmd(Cmd::NewSession) && !i.keys.is_empty())
+                && !list.iter().any(|i| i.target == Target::Session("ses_1".into()))
+        }), "{look:?}: sessions other than the open one, and commands with their keys");
+        // Typed, the best match is first and picked; Return runs it.
+        typed(&mut ui, "shortc");
+        assert!(read(&mut ui, &|s| s.palette.query.text == "shortc" && found(s).first().is_some_and(|i| i.target == Target::Cmd(Cmd::Shortcuts))), "{look:?}: typing goes to the palette's field");
+        press(&mut ui, rune::Key::Enter, rune::Mods::default());
+        assert!(read(&mut ui, &|s| !s.palette.open && s.shortcuts_open), "{look:?}: Return runs the picked command and closes the palette");
+        assert!(ui.find("palette").is_none() && ui.find("shortcuts-window").is_some(), "{look:?}");
+        press(&mut ui, rune::Key::Escape, rune::Mods::default());
+        // A session by name; ↓ then ↑ comes back to the first.
+        press(&mut ui, rune::Key::Text("k".into()), k);
+        typed(&mut ui, "rate-limit");
+        press(&mut ui, rune::Key::Down, rune::Mods::default());
+        press(&mut ui, rune::Key::Up, rune::Mods::default());
+        press(&mut ui, rune::Key::Enter, rune::Mods::default());
+        assert!(read(&mut ui, &|s| s.screen == Screen::Session("ses_s1".into())), "{look:?}: a session found by its title opens");
+        // Nothing found says so; Escape closes without doing anything.
+        press(&mut ui, rune::Key::Text("k".into()), k);
+        typed(&mut ui, "qqqqzz");
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let seen2 = seen.clone();
+        ui.update_if(move |s, _| {
+            *seen2.borrow_mut() = format!("open={} query={:?} prompt={:?} found={}", s.palette.open, s.palette.query.text, s.prompt.text, found(s).len());
+            false
+        });
+        assert!(ui.find("palette-none").is_some() && ui.find("palette-row-0").is_none(), "{look:?}: {}", seen.borrow());
+        press(&mut ui, rune::Key::Escape, rune::Mods::default());
+        assert!(read(&mut ui, &|s| !s.palette.open && s.screen == Screen::Session("ses_s1".into())), "{look:?}");
+    }
+}
+
+/// Every command the palette lists has a title, and its keys (if any) parse; the shortcuts
+/// window shows all of its sections.
+#[test]
+fn every_palette_command_is_named_and_the_shortcuts_window_shows_every_section() {
+    use crate::look::Look;
+    for look in [Look::Mac, Look::Gnome] {
+        let mut app = demo("session");
+        app.look = look;
+        for cmd in commands::ALL {
+            assert!(!commands::title(&app, cmd).is_empty(), "{cmd:?}");
+        }
+        let sections = crate::sheet::shortcut_sections(&app);
+        let mut ui = crate::app().headless_runtime((1280.0, 1400.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+        ui.update(move |s, tx| {
+            f(s);
+            s.look = look;
+            commands::run(s, Cmd::Shortcuts, tx);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        let shown: Vec<String> = ui.elements().into_iter().filter_map(|e| e.text).collect();
+        for (title, _) in &sections {
+            assert!(shown.iter().any(|t| t == title), "{look:?}: the {title} section isn't in the window");
+        }
+        assert!(shown.iter().any(|t| t.starts_with("Command palette")), "{look:?}");
+    }
+}
+
+/// ⌥↑ / Ctrl+↑ picks the latest message; the arrows move, Return opens a row's steps, C
+/// copies, R quotes it in the message box, and typing anything else carries on writing.
+#[test]
+fn messages_can_be_picked_copied_and_replied_to_with_the_keyboard() {
+    let mut app = demo("session");
+    app.approvals.clear();
+    let mut tx = rune::Tx::default();
+    let key = |k: rune::Key| rune::KeyEvent { key: k, mods: rune::Mods::default() };
+    assert!(app.msg_sel.is_none());
+    commands::run(&mut app, Cmd::PrevMessage, &mut tx);
+    let last = app.msg_sel.clone().expect("the latest message is picked");
+    commands::run(&mut app, Cmd::PrevMessage, &mut tx);
+    let before = app.msg_sel.clone().unwrap();
+    assert_ne!(before, last, "and then the one before it");
+    assert!(crate::session::message_key(&mut app, &key(rune::Key::Down), &mut tx));
+    assert_eq!(app.msg_sel.as_ref(), Some(&last));
+    // Up to the first row with steps: Return opens them.
+    let mut opened = false;
+    for _ in 0..20 {
+        let had = app.expanded.len();
+        assert!(crate::session::message_key(&mut app, &key(rune::Key::Enter), &mut tx));
+        if app.expanded.len() != had {
+            opened = true;
+            break;
+        }
+        crate::session::message_key(&mut app, &key(rune::Key::Up), &mut tx);
+    }
+    assert!(opened, "a row of steps opens with Return");
+    // The agent's reply: R quotes it and lets go.
+    app.msg_sel = Some("row-ev-11".into());
+    assert!(crate::session::message_key(&mut app, &key(rune::Key::Text("r".into())), &mut tx));
+    assert!(app.msg_sel.is_none() && app.prompt.text.starts_with("> The test passes locally."), "{:?}", app.prompt.text);
+    // Any other key lets go and is typed.
+    app.msg_sel = Some("row-ev-11".into());
+    assert!(!crate::session::message_key(&mut app, &key(rune::Key::Text("x".into())), &mut tx));
+    assert!(app.msg_sel.is_none());
+    // Escape lets go and keeps the key.
+    app.msg_sel = Some("row-ev-11".into());
+    assert!(crate::session::message_key(&mut app, &key(rune::Key::Escape), &mut tx));
+    assert!(app.msg_sel.is_none());
+}

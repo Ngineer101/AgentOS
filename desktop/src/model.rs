@@ -788,6 +788,10 @@ pub struct App {
     pub(crate) config_undo: HashMap<(String, String), String>,
     /// Titles as they were before a rename the host hasn't answered for.
     pub(crate) rename_undo: HashMap<String, Option<String>>,
+    /// The command palette (⌘K / Ctrl+K).
+    pub palette: crate::palette::Palette,
+    /// The transcript row picked with the keyboard, by its key (see `session::message_key`).
+    pub msg_sel: Option<String>,
     pub(crate) images_scan: Option<(String, usize, usize)>,
     /// The sessions whose images are kept, newest first, each with its images' ids.
     pub(crate) images_recent: Vec<(String, Vec<String>)>,
@@ -1011,6 +1015,8 @@ pub fn init() -> App {
         config_sent: vec![],
         config_undo: HashMap::new(),
         rename_undo: HashMap::new(),
+        palette: Default::default(),
+        msg_sel: None,
         images_scan: None,
         images_recent: vec![],
         image_cache: None,
@@ -1361,6 +1367,7 @@ impl App {
 
     /// Close the sheet, Settings, the shortcuts window and any menu.
     pub fn close_overlays(&mut self) {
+        self.palette.open = false;
         self.new_open = false;
         self.settings = None;
         self.shortcuts_open = false;
@@ -2083,6 +2090,7 @@ impl App {
         self.menu = None;
         self.viewing = None;
         self.chat_selection = None;
+        self.msg_sel = None;
         self.far_from_top = false;
         if self.session_rename.as_deref() != Some(id) {
             self.session_rename = None;

@@ -412,8 +412,14 @@ impl App {
     pub fn terminal_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let mac = self.look.mac();
         // The key that shows and hides the terminal works from inside it too.
-        if crate::commands::matches(self.look, Cmd::ToggleTerminal, ev, tx) {
-            return false;
+        // So do the palette, the key back to the message box, and the panel's tab keys: with
+        // those, everything else is reachable without the shell losing its own keys.
+        if [Cmd::ToggleTerminal, Cmd::Palette, Cmd::FocusComposer, Cmd::NextPanelTab, Cmd::PrevPanelTab, Cmd::NewTab, Cmd::CloseTab].into_iter().any(|c| crate::commands::matches(self.look, c, ev, tx)) {
+            // Ctrl+K itself stays the shell's (kill to the end of the line); Ctrl+Shift+K opens the palette there.
+            let shells = !mac && ev.mods.ctrl && !ev.mods.shift && ev.is_command('k');
+            if !shells {
+                return false;
+            }
         }
         // Copy and paste: ⌘C / ⌘V, or Ctrl+Shift+C / Ctrl+Shift+V (Ctrl+C is the shell's).
         let chord = if mac { ev.mods.logo && !ev.mods.ctrl && !ev.mods.alt } else { ev.mods.ctrl && ev.mods.shift && !ev.mods.alt };

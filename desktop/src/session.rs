@@ -371,6 +371,125 @@ fn transcript_row(s: &App, id: &str, what: &Row, t: &Theme, k: &Kit) -> El {
     }
 }
 
+/// Whether a row can be picked with the keyboard: the messages and the agent's steps, not the
+/// lines that only say what state things are in.
+fn pickable(what: &Row) -> bool {
+    matches!(what, Row::Moved { .. } | Row::Activity(_) | Row::Event { .. } | Row::Waiting { .. })
+}
+
+/// The text of a picked row, to copy or to quote: a message as it was written, a step's
+/// command and what it printed.
+fn row_text(events: &[Event], what: &Row) -> Option<String> {
+    let said = |i: usize| events.get(i).and_then(|e| e.payload["text"].as_str()).map(str::to_string);
+    let step = |at: usize, result: Option<usize>| {
+        let e = events.get(at)?;
+        if e.kind != EventType::ToolCall {
+            return said(at);
+        }
+        let name = str_of(&e.payload["name"]);
+        let out = result.and_then(|r| events.get(r)).and_then(|r| r.payload["output"].as_str()).unwrap_or("");
+        Some(if out.is_empty() { name } else { format!("{name}\n{out}") })
+    };
+    match what {
+        Row::Moved { prompt, .. } | Row::Waiting { prompt, .. } => said(*prompt),
+        Row::Event { at, result, .. } => step(*at, *result),
+        Row::Activity(run) => Some(run.iter().filter_map(|(at, _, r)| step(*at, *r)).collect::<Vec<_>>().join("\n\n")),
+        _ => None,
+    }
+    .filter(|t| !t.trim().is_empty())
+}
+
+/// What Return opens and closes on a picked row: its steps, its thought, its output.
+fn row_toggle(events: &[Event], what: &Row) -> Option<String> {
+    match what {
+        Row::Activity(run) => run.first().and_then(|(at, ..)| events.get(*at)).map(|e| format!("act-{}", e.seq)),
+        Row::Event { at, .. } => events.get(*at).and_then(|e| match e.kind {
+            EventType::AgentThought => Some(format!("th-{}", e.seq)),
+            EventType::ToolCall => e.payload["tool_call_id"].as_str().map(str::to_string),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
+/// ⌥↑ ⌥↓ (Ctrl+↑ Ctrl+↓): pick the message before or after the picked one, starting from
+/// the latest. The picked row is ringed and scrolled into view, and takes the keys
+/// [`message_key`] lists; the message box keeps the caret, so typing carries on from there.
+pub fn move_message(s: &mut App, next: bool, tx: &mut Tx) {
+    let Screen::Session(id) = s.screen.clone() else { return };
+    let Some(sess) = s.session(&id) else { return };
+    let keys: Vec<String> = plan(s, sess, &id).into_iter().filter(|(_, r)| pickable(r)).map(|(k, _)| k).collect();
+    if keys.is_empty() {
+        return;
+    }
+    let at = s.msg_sel.as_ref().and_then(|k| keys.iter().position(|x| x == k));
+    let to = match (at, next) {
+        (None, _) => keys.len() - 1,
+        (Some(i), true) => (i + 1).min(keys.len() - 1),
+        (Some(i), false) => i.saturating_sub(1),
+    };
+    s.msg_sel = Some(keys[to].clone());
+    tx.scroll_into_view(keys[to].clone());
+}
+
+/// A key while a message is picked: ↑ ↓ move, Return opens or closes its steps, C copies it,
+/// R quotes it in the message box, Escape lets go. Anything else lets go too and is typed.
+pub fn message_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    use rune::Key;
+    if ev.mods != rune::Mods::default() {
+        return false;
+    }
+    let (Some(sel), Screen::Session(id)) = (s.msg_sel.clone(), s.screen.clone()) else { return false };
+    let picked = s.session(&id).and_then(|sess| plan(s, sess, &id).into_iter().find(|(k, _)| *k == sel)).map(|(_, r)| r);
+    let events: &[Event] = s.transcripts.get(&id).map(|t| t.events.as_slice()).unwrap_or(&[]);
+    let letter = |c: char| matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case(&c.to_string()));
+    match &ev.key {
+        Key::Escape => s.msg_sel = None,
+        Key::Up => move_message(s, false, tx),
+        Key::Down => move_message(s, true, tx),
+        Key::Enter => {
+            if let Some(k) = picked.as_ref().and_then(|r| row_toggle(events, r)) {
+                if !s.expanded.remove(&k) {
+                    s.expanded.insert(k);
+                }
+            }
+        }
+        _ if letter('c') => match picked.as_ref().and_then(|r| row_text(events, r)) {
+            Some(text) => {
+                tx.copy(text);
+                s.notice = Some("Copied".into());
+            }
+            None => s.notice = Some("Nothing to copy here.".into()),
+        },
+        _ if letter('r') => {
+            if let Some(text) = picked.as_ref().and_then(|r| row_text(events, r)) {
+                s.chat_selection = Some(text);
+                s.msg_sel = None;
+                s.reply_to_selection(tx);
+            }
+        }
+        // Typing carries on in the message box.
+        _ => {
+            s.msg_sel = None;
+            return false;
+        }
+    }
+    true
+}
+
+/// The ring round the row picked with the keyboard, and under it the keys it takes.
+fn picked_row(inner: El, toggles: bool, t: &Theme) -> El {
+    let mac = t.mac();
+    let ring = if mac { rune::Shadow { spread: 3.0, color: t.accent.alpha(0.55), ..Default::default() } } else { rune::Shadow { spread: 2.0, color: t.accent_text.alpha(0.75), ..Default::default() } };
+    let hint = |keys: &str, what: &str| row().gap(5.0).center_y().child(crate::palette::keycaps(t, keys)).child(text(what.to_string()).font(t.font_small()).color(t.text3));
+    let mut keys = row().key("message-keys").w_full().justify_end().gap(14.0).pt(8.0);
+    if toggles {
+        keys = keys.child(hint(if mac { "↩" } else { "Enter" }, "Open"));
+    }
+    keys = keys.child(hint("C", "Copy")).child(hint("R", "Reply")).child(hint("↑↓", "Move")).child(hint(if mac { "esc" } else { "Esc" }, "Done"));
+    col().w_full().child(col().key("message-picked").w_full().radius(t.card_radius).box_shadow(ring).child(inner)).child(keys)
+}
+
 /// A transcript row's height before it has been laid out: about a short reply's.
 const ROW_ESTIMATE: f32 = 72.0;
 
@@ -394,7 +513,16 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
             ROW_ESTIMATE,
             move |_: &App, i| std::borrow::Cow::Owned(keys.get(i).map(|(k, _)| k.clone()).unwrap_or_default()),
             move |s: &App, i| match built.get(i) {
-                Some((_, what)) => col().w_full().pb(gap).child(transcript_row(s, &sid, what, &theme, &kit)),
+                Some((key, what)) => {
+                    let inner = transcript_row(s, &sid, what, &theme, &kit);
+                    let inner = if s.msg_sel.as_deref() == Some(key.as_str()) {
+                        let events = s.transcripts.get(&sid).map(|t| t.events.as_slice()).unwrap_or(&[]);
+                        picked_row(inner, row_toggle(events, what).is_some(), &theme)
+                    } else {
+                        inner
+                    };
+                    col().w_full().pb(gap).child(inner)
+                }
                 None => el(),
             },
         )
@@ -492,6 +620,10 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
         .on_input_paste(|s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| s.host_has_media() && s.paste_into_composer(content))
         // Window shortcuts that a field would otherwise type (Alt+A on Linux).
         .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+            // A message picked with the keyboard takes the keys that act on it first.
+            if s.msg_sel.is_some() && message_key(s, ev, tx) {
+                return true;
+            }
             // ↑ in an empty composer brings back your last message to edit.
             if ev.key == rune::Key::Up && ev.mods == rune::Mods::default() && s.prompt.text.is_empty() {
                 return s.recall_last_prompt();
@@ -510,7 +642,7 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
                 s.close_agent();
                 return true;
             }
-            (ev.mods.alt || ev.mods.cmd || ev.mods.ctrl) && crate::commands::on_key(s, ev, tx)
+            (ev.mods.alt || ev.mods.cmd || ev.mods.ctrl || ev.mods.logo) && crate::commands::on_key(s, ev, tx)
         });
     // One rounded container: files, the text, then the controls. Where the work lands (the
     // workspace and branch) is the header's subtitle, not the composer's.

@@ -71,6 +71,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(v) = crate::session::image_viewer(s, &t) {
         root = root.child(v);
     }
+    if let Some(p) = crate::palette::layer(s, &t) {
+        root = root.child(p);
+    }
     // Over everything, sheets too: a failure in Settings shows where you are.
     if let Some(toasts) = crate::toast::layer(s, &t) {
         root = root.child(toasts);

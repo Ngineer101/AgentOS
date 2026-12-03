@@ -4,7 +4,7 @@
 
 use crate::model::App;
 use rune::color::hex;
-use rune::{col, el, icon, row, text, Color, El, Icon, TextStyle, Tx};
+use rune::{col, el, icon, row, text, Color, El, Icon, Shadow, TextStyle, Tx};
 use rune_kit::Kit;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,6 +46,8 @@ fn black(a: f32) -> Color {
 #[derive(Clone)]
 pub struct Theme {
     pub look: Look,
+    /// The fill of what floats over the window, a little see-through for the blur behind.
+    pub float_fill: Color,
     pub window: Color,
     pub sidebar_top: Color,
     pub sidebar_bottom: Color,
@@ -122,6 +124,7 @@ impl Theme {
         match look {
             Look::Mac => Theme {
                 look,
+                float_fill: c("#2c2c2e").alpha(0.88),
                 window: c("#1e1e1e"),
                 sidebar_top: c("#3a3842").alpha(0.92),
                 sidebar_bottom: c("#2c2a32").alpha(0.92),
@@ -173,6 +176,7 @@ impl Theme {
             },
             Look::Gnome => Theme {
                 look,
+                float_fill: c("#36363a").alpha(0.92),
                 window: c("#1d1d20"),
                 sidebar_top: c("#2e2e32"),
                 sidebar_bottom: c("#2e2e32"),
@@ -363,6 +367,29 @@ impl Theme {
             .child(text(t.to_string()).font(TextStyle::new(12.0, 400.0)).color(if danger { self.danger } else { self.text }))
     }
     /// A borderless icon button (toolbar, composer).
+    /// The shadows of something `level` up from the window, as the "Desktop v4" design has
+    /// them: 1 a card or a raised button, 2 the composer, a tooltip, a pill, 3 a menu, a
+    /// popover, a toast, 4 a sheet, a dialog, the palette. Each is a tight shadow for the
+    /// edge and a wide one for the height, as light from above casts.
+    pub fn elevate(&self, e: El, level: u8) -> El {
+        let top = |a: f32| Shadow { y: 1.0, color: white(a), inset: true, ..Shadow::default() };
+        match level {
+            0 => e,
+            1 => e.shadow(1.0, 2.0, black(0.30)).box_shadow(top(if self.mac() { 0.06 } else { 0.05 })),
+            2 => e.shadow(1.0, 2.0, black(0.35)).shadow(6.0, 20.0, black(0.28)).box_shadow(top(0.08)),
+            3 => e.shadow(2.0, 6.0, black(0.35)).shadow(12.0, 32.0, black(0.45)).box_shadow(top(0.08)),
+            _ => e.shadow(4.0, 12.0, black(0.35)).shadow(24.0, 64.0, black(0.55)).box_shadow(top(0.08)),
+        }
+    }
+
+    /// Something that floats over the window (a menu, a popover, a sheet, the palette): the
+    /// frosted fill, a hairline ring and [`Self::elevate`]'s shadows.
+    pub fn floating(&self, e: El, level: u8) -> El {
+        let mac = self.mac();
+        let e = e.fill(self.float_fill).border(if mac { 0.5 } else { 1.0 }, white(if mac { 0.15 } else { 0.08 })).backdrop_blur(if level >= 4 { 30.0 } else { 24.0 });
+        self.elevate(e, level)
+    }
+
     pub fn icon_button(&self, i: &'static Icon, size: f32, label: &str, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
         self.icon_button_tinted(i, size, label, if self.mac() { self.text2 } else { self.text }, f)
     }

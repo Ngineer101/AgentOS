@@ -15,6 +15,7 @@ mod mdlive;
 mod memory;
 mod model;
 mod notes;
+mod palette;
 mod panel;
 mod prefs;
 mod session;
@@ -66,7 +67,8 @@ fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     // host to keep believing it and to notice within the minute that you have stopped.
     s.tell_presence(rune::last_input(), std::time::Instant::now());
     // A terminal you asked for wins over the composer of the session it opened in.
-    let prompt = s.take_prompt_focus();
+    // Not from under the palette: the message box gets the keyboard back when it closes.
+    let prompt = !s.palette.open && s.take_prompt_focus();
     if s.take_terminal_focus() {
         tx.focus("term-view", false);
     } else if prompt {
