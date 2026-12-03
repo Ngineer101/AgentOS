@@ -150,7 +150,8 @@ pub(crate) fn text_width(key: &str) -> Option<f32> {
 
 /// The readable column, centred.
 fn column(t: &Theme, inner: El) -> El {
-    row().w_full().px(20.0).justify_center().child(inner.w_full().max_w(t.column))
+    // Room at the sides for the transcript's lines ([`to_top_button`]) in a narrow window.
+    row().w_full().px(28.0).justify_center().child(inner.w_full().max_w(t.column))
 }
 
 /// One row of the transcript, as [`plan`] lays the session's events out: which events it
@@ -1249,7 +1250,7 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
             .help_side(rune::Side::Right)
             .hover_group()
             .on_press_tx(move |s: &mut App, tx: &mut Tx| f(s, tx))
-            .child(el().w(14.0).h(2.0).radius(1.0).fill(Color::WHITE.alpha(0.28)).group_color(Color::WHITE).group_opacity(0.55, 1.0));
+            .child(el().w(12.0).h(2.0).radius(1.0).fill(Color::WHITE.alpha(0.28)).group_color(Color::WHITE).group_opacity(0.55, 1.0));
         t.help_keys(hit, &keys)
     };
     let mut c = col().key("transcript-nav").gap(0.0).role("navigation").label("Places in this conversation");
@@ -1261,7 +1262,7 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
     }
     c = c.child(line("to-bottom".into(), "Latest message".into(), crate::commands::label(s.look, crate::commands::Cmd::ScrollBottom), Box::new(|s, tx| s.scroll_transcript(false, tx))));
     let h = 12.0 * (between + 2) as f32;
-    Some(c.pin(Some((vp[0] + 3.0).round()), Some((vp[1] + (vp[3] - h) / 2.0).round()), None, None))
+    Some(c.pin(Some((vp[0] + NAV_LEFT).round()), Some((vp[1] + (vp[3] - h) / 2.0).round()), None, None))
 }
 
 /// A session has the lines once you have sent this many messages, and five of them from
@@ -1269,7 +1270,9 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
 const NAV_FROM: usize = 3;
 const NAV_LONG: usize = 12;
 /// The width of a line's place to press: the margin beside the messages.
-const NAV_W: f32 = 18.0;
+const NAV_W: f32 = 14.0;
+/// How far the lines stand from the transcript's leading edge (the sidebar's, when it shows).
+const NAV_LEFT: f32 = 12.0;
 
 // ---------------------------------------------------------------------------
 // Transcript rows
