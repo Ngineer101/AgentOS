@@ -1219,31 +1219,57 @@ pub fn reply_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
 
 /// Over the top of a transcript scrolled more than a screen down: a pill that takes it back
 /// to the first message (also ⌘↑ / Ctrl+Home).
+/// The transcript's way to its ends and its middle: a few short lines at its leading edge,
+/// in the margin so they cover nothing. The first goes to the first message and the last to
+/// the latest; those between go to your messages a quarter, half and three quarters of the way
+/// through (one in the middle for a short session, three for a long one). Each says where it
+/// goes in its tooltip.
 pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
-    if !s.far_from_top || s.menu.is_some() || !matches!(s.screen, crate::model::Screen::Session(_)) {
+    let crate::model::Screen::Session(id) = &s.screen else { return None };
+    if s.menu.is_some() {
+        return None;
+    }
+    let events: &[Event] = s.transcripts.get(id).map(|t| t.events.as_slice()).unwrap_or(&[]);
+    let prompts: Vec<&Event> = events.iter().filter(|e| e.kind == EventType::Prompt).collect();
+    // Worth having once there is somewhere to go.
+    if prompts.len() < NAV_FROM {
         return None;
     }
     let vp = cx.layout_with("transcript", |r| r)?;
-    let h = if t.mac() { 28.0 } else { 32.0 };
-    let w = h;
-    let x = vp[0] + (vp[2] - w) / 2.0;
-    let y = vp[1] + 10.0;
-    Some(
-        t.help_keys(t.floating(row(), 2).help("Scroll to the first message"), &crate::commands::label(s.look, crate::commands::Cmd::ScrollTop))
-            .key("to-top")
-            .size(w, h)
-            .center()
-            .radius(h / 2.0)
+    let between = if prompts.len() >= NAV_LONG { 3 } else { 1 };
+    let said = |e: &Event| clip(&one_line(e.payload["text"].as_str().unwrap_or("")), 60);
+    let line = |key: String, tip: String, keys: String, f: Box<dyn Fn(&mut App, &mut Tx)>| {
+        let hit = row()
+            .key(key)
+            .size(NAV_W, 12.0)
+            .center_y()
             .role("button")
-            .label("Scroll to top")
-            .hover(Color::WHITE.alpha(0.08))
-            .press(Color::WHITE.alpha(0.14))
-            .press_scale(crate::look::PRESS_SCALE)
-            .on_press_tx(|s: &mut App, tx: &mut Tx| s.scroll_transcript(true, tx))
-            .child(icon(&ic::ARROW_UP, 13.0).color(t.text))
-            .pin(Some(x.round()), Some(y.round()), None, None),
-    )
+            .label(tip.clone())
+            .help(tip)
+            .help_side(rune::Side::Right)
+            .hover_group()
+            .on_press_tx(move |s: &mut App, tx: &mut Tx| f(s, tx))
+            .child(el().w(14.0).h(2.0).radius(1.0).fill(Color::WHITE.alpha(0.28)).group_color(Color::WHITE).group_opacity(0.55, 1.0));
+        t.help_keys(hit, &keys)
+    };
+    let mut c = col().key("transcript-nav").gap(0.0).role("navigation").label("Places in this conversation");
+    c = c.child(line("to-top".into(), "First message".into(), crate::commands::label(s.look, crate::commands::Cmd::ScrollTop), Box::new(|s, tx| s.scroll_transcript(true, tx))));
+    for i in 1..=between {
+        let p = prompts[(prompts.len() - 1) * i / (between + 1)];
+        let key = format!("row-ev-{}", p.seq);
+        c = c.child(line(format!("nav-{i}"), said(p), String::new(), Box::new(move |_, tx| tx.scroll_into_view(key.clone()))));
+    }
+    c = c.child(line("to-bottom".into(), "Latest message".into(), crate::commands::label(s.look, crate::commands::Cmd::ScrollBottom), Box::new(|s, tx| s.scroll_transcript(false, tx))));
+    let h = 12.0 * (between + 2) as f32;
+    Some(c.pin(Some((vp[0] + 3.0).round()), Some((vp[1] + (vp[3] - h) / 2.0).round()), None, None))
 }
+
+/// A session has the lines once you have sent this many messages, and five of them from
+/// [`NAV_LONG`].
+const NAV_FROM: usize = 3;
+const NAV_LONG: usize = 12;
+/// The width of a line's place to press: the margin beside the messages.
+const NAV_W: f32 = 18.0;
 
 // ---------------------------------------------------------------------------
 // Transcript rows

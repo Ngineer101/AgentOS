@@ -790,7 +790,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 _ => s.show_panel(to),
             }
         }
-        Cmd::HidePanel => s.panel_open = false,
+        Cmd::HidePanel => s.hide_panel(),
         Cmd::NewTab => match s.panel_shown() {
             Some(PanelTab::Browser) if s.browser_allowed() => s.browser_new_tab(None),
             _ if s.terminal_allowed() => {

@@ -52,9 +52,10 @@ installed family (the look's own font fills in what it lacks).
   blocked hosts with "Allow for <workspace>", approvals inline with
   Deny ⌥⌘D / Approve ⌥⌘A (Alt+D / Alt+A). The toolbar has a status capsule
   (macOS) or the window an approval banner (GNOME), and a session menu.
-  Opening a session puts the keyboard in its composer. Scrolled more than a
-  screen up, a Top pill over the transcript goes back to the first message
-  (⌘↑ / Ctrl+Home; ⌘↓ / Ctrl+End to the latest, when the composer is empty). While the agent works
+  Opening a session puts the keyboard in its composer. Once you have sent a few messages, short lines in the transcript's
+  leading margin go to its first message, its latest and places between
+  (three lines, five in a long session; each says where in its tooltip;
+  ⌘↑ / Ctrl+Home and ⌘↓ / Ctrl+End for the ends, when the composer is empty). While the agent works
   the composer's send button stops the turn (⌘. / Ctrl+.). The composer
   attaches files (an image shows a small picture of itself, so pasted ones
   can be told apart), dictates, and shows its keys; ↑ in an

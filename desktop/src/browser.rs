@@ -189,6 +189,16 @@ impl App {
         self.admin && self.info.as_ref().is_none_or(|i| i.protocol_version >= 12)
     }
 
+    /// Where the browser panel is opened and closed: the open session, or the home screen
+    /// (""). Notes, Automations and Memory have no browser of their own.
+    pub fn browser_place(&self) -> Option<String> {
+        match &self.screen {
+            crate::model::Screen::Session(id) => Some(id.clone()),
+            crate::model::Screen::Home => Some(String::new()),
+            _ => None,
+        }
+    }
+
     /// The workspace whose browser the panel shows: the open session's, else the one picked
     /// for a new session, else Quick tasks.
     pub fn browser_ws(&self) -> String {
@@ -212,7 +222,7 @@ impl App {
     /// Show or hide the Browser tab.
     pub fn toggle_browser(&mut self) -> bool {
         if self.panel_shown() == Some(PanelTab::Browser) {
-            self.panel_open = false;
+            self.hide_panel();
             return false;
         }
         self.close_agent();

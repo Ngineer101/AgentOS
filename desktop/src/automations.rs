@@ -146,10 +146,10 @@ fn empty(t: &Theme) -> El {
         .child(icon(&ic::CLOCK, 40.0).color(t.text3))
         .child(text("No Automations").font(TextStyle::new(15.0, MEDIUM)).color(t.text))
         .child(
-            t.small("An automation is a session that starts by itself: on a schedule, when a webhook arrives (a Sentry alert, a GitHub event), or when you run it. Each run is a session you can open and ask follow-up questions in.")
+            t.small("A session that starts by itself: on a schedule or when a webhook arrives.")
                 .wrap_anywhere()
                 .align(rune::Align::Center)
-                .max_w(460.0),
+                .max_w(360.0),
         )
         .child(row().pt(6.0).child(t.button("New Automation", Btn::Primary, None, |s| s.new_automation()).key("empty-new-automation")))
 }

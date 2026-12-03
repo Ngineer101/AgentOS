@@ -246,7 +246,7 @@ fn editor(s: &App, t: &Theme) -> El {
             .gap(10.0)
             .child(icon(&ic::NOTE, 40.0).color(t.text3))
             .child(text("No Note Selected").font(TextStyle::new(15.0, MEDIUM)).color(t.text))
-            .child(t.small("A note keeps an idea or a todo with its workspace until it's ready: the first line is its title. Start a session from it when you are.").wrap_anywhere().align(rune::Align::Center).max_w(420.0))
+            .child(t.small("An idea or a todo, kept until you start a session from it.").wrap_anywhere().align(rune::Align::Center).max_w(360.0))
             .child(row().pt(6.0).child(t.button("New Note", Btn::Primary, None, |s| s.new_note(None)).key("empty-new-note")));
     }
     let dirty = s.note_dirty();

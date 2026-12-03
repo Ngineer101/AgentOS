@@ -679,8 +679,13 @@ fn detail(s: &App, t: &Theme) -> El {
             .child(t.group(rows, 0.0).key("memory-proposals"))
             .child(footnote(t, "Left by sessions when they ended. Nothing changes until you accept one."));
     }
-    c = c.child(el().h(4.0)).child(search_field(s, t));
     let on = s.mem.include_old;
+    // With nothing to search or filter yet, the screen is only its empty state, centred.
+    let bare = s.mem.loaded && !on && s.mem.search.text.trim().is_empty() && s.mem.list_error.is_none() && s.mem.editing != Some(Editing::New) && !s.mem.list.iter().any(|x| x.workspace_id == ws);
+    if bare {
+        return c.child(empty(t));
+    }
+    c = c.child(el().h(4.0)).child(search_field(s, t));
     c = c.child(row().key("memory-old").w_full().gap(8.0).center_y().child(t.checkbox(on, "Show replaced and retired", move |s: &mut App| s.set_memory_include_old(!on)).key("memory-old-box")).child(t.small("Show replaced and retired")));
     let mut rows = vec![];
     if s.mem.editing == Some(Editing::New) {
@@ -721,10 +726,10 @@ fn empty(t: &Theme) -> El {
         .child(icon(&ic::MEMORY, 40.0).color(t.text3))
         .child(text("No Memories Yet").font(TextStyle::new(15.0, MEDIUM)).color(t.text))
         .child(
-            t.small("Memory keeps what this project's sessions learn: decisions and why they were made, conventions, and traps to avoid. Agents save them as they work, sessions suggest some when they end, and you can write your own. Every agent here starts with them.")
+            t.small("What this project's sessions learn, for every agent to start with.")
                 .wrap_anywhere()
                 .align(rune::Align::Center)
-                .max_w(440.0),
+                .max_w(360.0),
         )
         .child(row().pt(6.0).child(t.button("New Memory", Btn::Primary, None, |s| s.new_memory()).key("empty-new-memory")))
 }

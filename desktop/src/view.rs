@@ -215,7 +215,7 @@ fn title_field(s: &App, x: &Session, t: &Theme, font: TextStyle) -> El {
         });
     let mut f = row()
         .key("title-rename")
-        .h(if mac { 20.0 } else { 28.0 })
+        .h(if mac { 20.0 } else { 24.0 })
         .w(if mac { 340.0 } else { 320.0 })
         .px(if mac { 6.0 } else { 8.0 })
         // The text stays where the title was.
@@ -224,7 +224,8 @@ fn title_field(s: &App, x: &Session, t: &Theme, font: TextStyle) -> El {
         .radius(t.btn_radius)
         .fill(t.field)
         .help("Return to rename, Escape to cancel. Leave it empty to use the workspace's name.")
-        .box_shadow(rune::Shadow { spread: 3.0, color: t.focus, ..Default::default() })
+        // The ring is drawn inside the field: the toolbar has no room around the title for one outside.
+        .box_shadow(rune::Shadow { spread: 1.5, color: t.accent.alpha(0.8), inset: true, ..Default::default() })
         .child(input);
     if mac {
         f = f.border(0.5, t.field_border);
@@ -1347,7 +1348,9 @@ fn menu_layer(s: &App, t: &Theme) -> El {
                 None,
                 Some(Item::new("Quit", keys(look, Cmd::Quit), |s, tx| run(s, Cmd::Quit, tx))),
             ];
-            let left = if s.sidebar_open { t.sidebar_w - 250.0 } else { 6.0 };
+            // Under its button at the sidebar's end; with a narrow sidebar it stays whole,
+            // reaching over the content rather than off the window's edge.
+            let left = if s.sidebar_open { (t.sidebar_w - 250.0).max(6.0) } else { 6.0 };
             layer = layer.child(menu_box(t, items, 244.0).pin(Some(left), Some(t.toolbar_h - 4.0), None, None));
         }
         Some(Menu::Row(id, x, y)) => {

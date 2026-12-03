@@ -5671,20 +5671,44 @@ fn a_reply_scrolls_the_composer_to_the_caret() {
     }
 }
 
-/// A long transcript scrolled up past a screen shows a Top button over it, which scrolls it
-/// back to the first message; ⌘↑ / Ctrl+Home does the same, and ⌘↓ / Ctrl+End goes back down.
+/// A long transcript has lines in its margin that go to its first message, its latest and
+/// places between; ⌘↑ / Ctrl+Home does the same, and ⌘↓ / Ctrl+End goes back down.
 #[test]
 fn the_top_button_scrolls_a_long_transcript_to_its_start() {
     let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     for look in [crate::look::Look::Mac, crate::look::Look::Gnome] {
         // A short window, so the demo transcript is many screens long.
         let mut ui = ui_scene("session", look, (1280.0, 420.0));
+        // One message: nowhere to go, so no lines.
+        assert!(ui.find("transcript-nav").is_none(), "{look:?}: a short session has no lines");
+        ui.update(|s, _| crate::demo::long_transcript(s, 20));
         for _ in 0..30 {
             ui.frame(0.016);
         }
         assert_eq!(ui.scroll_at_bottom("transcript"), Some(true), "{look:?}: opens at the latest");
         assert!(ui_state(&mut ui, |s| s.far_from_top), "{look:?}: far from the start");
-        assert!(ui.find("to-top").is_some(), "{look:?}: the Top button shows");
+        // A long session: the two ends and three places between, in the margin beside the text.
+        for k in ["to-top", "nav-1", "nav-2", "nav-3", "to-bottom"] {
+            assert!(ui.find(k).is_some(), "{look:?}: the {k} line shows");
+        }
+        let column = ui.elements().into_iter().find(|e| e.key.as_deref() == Some("transcript-rows")).unwrap().rect;
+        let nav = ui.elements().into_iter().find(|e| e.key.as_deref() == Some("transcript-nav")).unwrap().rect;
+        assert!(nav[0] + nav[2] <= column[0] + 0.5, "{look:?}: the lines sit beside the messages, not over them: {nav:?} {column:?}");
+        // A line between goes to that message.
+        let (x, y) = ui.find("nav-2").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        for _ in 0..120 {
+            ui.frame(0.016);
+        }
+        assert_eq!(ui.scroll_at_bottom("transcript"), Some(false), "{look:?}: the middle line left the end");
+        let (x, y) = ui.find("to-bottom").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        for _ in 0..120 {
+            ui.frame(0.016);
+        }
+        assert_eq!(ui.scroll_at_bottom("transcript"), Some(true), "{look:?}: the last line goes to the latest");
         let (x, y) = ui.find("to-top").unwrap();
         ui.pointer_down(x, y);
         ui.pointer_up(x, y);
@@ -5692,7 +5716,6 @@ fn the_top_button_scrolls_a_long_transcript_to_its_start() {
             ui.frame(0.016);
         }
         assert!(ui_state(&mut ui, |s| !s.far_from_top), "{look:?}: back at the start");
-        assert!(ui.find("to-top").is_none(), "{look:?}: the button goes at the top");
         assert_eq!(ui.scroll_at_bottom("transcript"), Some(false));
         // The keys: to the bottom, then the top again.
         ui.update(|s, tx| commands::run(s, Cmd::ScrollBottom, tx));
@@ -6214,4 +6237,31 @@ fn messages_can_be_picked_copied_and_replied_to_with_the_keyboard() {
     app.msg_sel = Some("row-ev-11".into());
     assert!(crate::session::message_key(&mut app, &key(rune::Key::Escape), &mut tx));
     assert!(app.msg_sel.is_none());
+}
+
+/// The browser panel is open in the session it was opened in: another session, or Notes,
+/// doesn't show an empty browser, and going back brings it back.
+#[test]
+fn the_browser_panel_belongs_to_the_session_it_was_opened_in() {
+    let mut app = demo("sidebar");
+    app.admin = true;
+    app.info.as_mut().unwrap().protocol_version = 12;
+    assert_eq!(app.screen, Screen::Session("ses_1".into()));
+    assert!(app.browser_allowed());
+    assert!(app.toggle_browser());
+    assert_eq!(app.panel_shown(), Some(model::PanelTab::Browser));
+    app.open_session("ses_s1");
+    assert_eq!(app.panel_shown(), None, "another session doesn't get it");
+    app.open_notes();
+    assert_eq!(app.panel_shown(), None, "nor does Notes");
+    // A terminal opened meanwhile doesn't stop it coming back.
+    app.open_session("ses_s1");
+    app.show_panel(model::PanelTab::Terminal);
+    app.open_session("ses_1");
+    assert_eq!(app.panel_shown(), Some(model::PanelTab::Browser), "back where it was opened");
+    // Hidden there, it stays hidden there.
+    assert!(!app.toggle_browser());
+    app.open_session("ses_s1");
+    app.open_session("ses_1");
+    assert_ne!(app.panel_shown(), Some(model::PanelTab::Browser));
 }

@@ -1625,6 +1625,8 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         s.web.attached = None;
         s.web.shown.set_tab(None);
         s.screen = Screen::Home;
+        // Opened here: the panel is open where it was opened, not everywhere.
+        s.show_panel(crate::model::PanelTab::Browser);
     }),
     // A host without Chromium says what to install.
     ("browser-missing", |s| {

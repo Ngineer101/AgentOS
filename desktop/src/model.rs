@@ -831,6 +831,8 @@ pub struct App {
     pub toasted_approvals: HashSet<String>,
     /// The right panel is showing, and which of its tabs: see [`App::panel_shown`].
     pub panel_open: bool,
+    /// Where the browser panel is open: session ids, and "" for the home screen.
+    pub browser_in: HashSet<String>,
     pub panel_tab: PanelTab,
     /// The panel's width with the terminal in it, once its edge has been dragged.
     pub panel_w: Option<f32>,
@@ -1068,6 +1070,7 @@ pub fn init() -> App {
         toasts_hovered: false,
         toasted_approvals: HashSet::new(),
         panel_open: false,
+        browser_in: HashSet::new(),
         panel_tab: PanelTab::Terminal,
         panel_w: None,
         side_w: None,
@@ -2101,6 +2104,11 @@ impl App {
         self.prompt_focus_wanted = true;
         if self.agent_open.as_ref().is_some_and(|(s, _)| s != id) {
             self.agent_open = None;
+        }
+        // Its browser comes back with it, if it was open here.
+        if self.browser_in.contains(id) && self.browser_allowed() && !self.agent_visible() {
+            self.panel_open = true;
+            self.panel_tab = PanelTab::Browser;
         }
         self.ensure_subscribed(id);
         self.files_sync();

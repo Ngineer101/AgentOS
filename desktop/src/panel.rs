@@ -73,7 +73,7 @@ pub fn pane(s: &App, shown: PanelTab, t: &Theme, k: &Kit) -> El {
         let count = if tab == PanelTab::Changes { s.changed_files().filter(|n| *n > 0) } else { None };
         bar = bar.child(tab_button(t, tab, tab == shown, count));
     }
-    let hide = t.icon_button(&ic::CLOSE, 10.0, &format!("Hide {}", shown.title()), |s: &mut App, _: &mut Tx| s.panel_open = false).key("panel-hide");
+    let hide = t.icon_button(&ic::CLOSE, 10.0, &format!("Hide {}", shown.title()), |s: &mut App, _: &mut Tx| s.hide_panel()).key("panel-hide");
     let header = if mac {
         row().key("panel-header").w_full().h(t.toolbar_h).pl(10.0).pr(10.0).center_y().fill(t.toolbar).border_sides([0.0, 0.0, 0.5, 0.0], Color::BLACK.alpha(0.6)).window_drag().child(bar).child(el().grow(1.0)).child(hide)
     } else {
