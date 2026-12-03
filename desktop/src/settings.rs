@@ -373,7 +373,7 @@ fn general(s: &App, t: &Theme) -> El {
         return c.child(t.small("Waiting for the host…"));
     };
     let rerun = if s.admin {
-        t.button("Re-run Checks", Btn::Default, None, |s| s.call(Tag::HostInfo, m::HOST_CHECK, json!({})))
+        t.icon_act(&ic::REFRESH, "Run the checks again", |s| s.call(Tag::HostInfo, m::HOST_CHECK, json!({})))
     } else {
         t.button_dimmed("Re-run Checks", Btn::Default, None)
     };
@@ -538,7 +538,7 @@ fn voice_box(s: &App, t: &Theme) -> El {
     } else if v.ready {
         text("Installed").font(TextStyle::new(if t.mac() { 12.0 } else { 13.0 }, 400.0)).color(t.ok)
     } else {
-        t.small_button("Download", |s| s.download_voice())
+        t.icon_act(&ic::DOWNLOAD, "Download the speech model", |s| s.download_voice())
     };
     let mut rows = vec![form_row(t, "Speech model", Some(detail), trailing)];
     if let (Some(e), None) = (&v.error, &v.progress) {
@@ -677,19 +677,19 @@ fn model_gateways(s: &App, t: &Theme) -> Option<El> {
             let page = kind.key_page();
             let mut r = row().gap(8.0).center_y();
             if set.is_none() {
-                r = r.child(t.small_button_tx("Get a Key", move |s, tx| {
+                r = r.child(t.icon_action(&ic::EXTERNAL, "Get a key: open the gateway's page", move |s, tx| {
                     if tx.open_url(page).is_err() {
                         s.error = Some(format!("Could not open the browser. The key page is {page}"));
                     }
                 }));
             }
             r = r.child(
-                t.small_button(if set.is_some() { "Replace Key" } else { "Add Key" }, move |s| s.edit_gateway_key(Some(kind)))
+                t.icon_act(&ic::KEY, if set.is_some() { "Replace Key" } else { "Add Key" }, move |s| s.edit_gateway_key(Some(kind)))
                     .key(format!("gateway-edit-{}", kind.as_str())),
             );
             if set.is_some() {
                 r = r.child(
-                    t.small_button("Remove", move |s| s.act("Remove the gateway", m::MODEL_GATEWAY_REMOVE, json!({"kind": kind}), Refresh::ModelGateways))
+                    t.icon_act_danger(&ic::TRASH, "Remove the key", move |s| s.act("Remove the gateway", m::MODEL_GATEWAY_REMOVE, json!({"kind": kind}), Refresh::ModelGateways))
                         .key(format!("gateway-remove-{}", kind.as_str())),
                 );
             }
@@ -728,7 +728,7 @@ fn agent_detail(s: &App, a: &AgentStatus, t: &Theme) -> El {
         // Over a paired connection the folder is on another computer; opening
         // it here would show the wrong thing, or nothing.
         let trailing = if s.admin {
-            let btn = t.small_button(if t.mac() { "Show in Finder" } else { "Open Folder" }, move |s| s.reveal(&dir));
+            let btn = t.icon_act(&ic::FOLDER, if t.mac() { "Show in Finder" } else { "Open Folder" }, move |s| s.reveal(&dir));
             row().gap(10.0).center_y().child(t.mono(tilde(d)).color(t.text2)).child(btn)
         } else {
             row().child(t.mono(tilde(d)).color(t.text2))
@@ -738,7 +738,7 @@ fn agent_detail(s: &App, a: &AgentStatus, t: &Theme) -> El {
     let login_state = if a.available { "Logged in".to_string() } else { capitalize(a.problem.as_deref().unwrap_or("not logged in")) };
     let fix = a.fix.clone();
     let login_btn = match fix {
-        Some(f) if !a.available => t.small_button_tx("Copy Login Command", move |s, tx| {
+        Some(f) if !a.available => t.icon_action(&ic::COPY, "Copy Login Command", move |s, tx| {
             tx.copy(f.clone());
             s.notice = Some(format!("Copied. Run it in a terminal: {f}"));
         }),
@@ -794,12 +794,12 @@ fn sign_in_panel(s: &App, info: &HostInfo, t: &Theme) -> Option<El> {
     if let Some(url) = l.url.clone() {
         let u = url.clone();
         links = links
-            .child(t.small_button_tx("Open Page", move |s, tx| {
+            .child(t.icon_action(&ic::EXTERNAL, "Open the sign-in page", move |s, tx| {
                 if tx.open_url(&u).is_err() {
                     s.error = Some("Could not open the browser. Copy the link instead.".into());
                 }
             }))
-            .child(t.small_button_tx("Copy Link", move |s, tx| {
+            .child(t.icon_action(&ic::LINK, "Copy the sign-in link", move |s, tx| {
                 tx.copy(url.clone());
                 s.notice = Some("Copied the sign-in link.".into());
             }));
@@ -967,7 +967,7 @@ fn gnome_agents(s: &App, info: &HostInfo, t: &Theme) -> El {
             }
             let login = if a.available { format!("Logged in · {live} live session{}", if live == 1 { "" } else { "s" }) } else { capitalize(a.problem.as_deref().unwrap_or("")) };
             let copy = match a.fix.clone() {
-                Some(f) => t.button_tx("Copy Login Command", Btn::Default, None, move |s, tx| {
+                Some(f) => t.icon_action(&ic::COPY, "Copy Login Command", move |s, tx| {
                     tx.copy(f.clone());
                     s.notice = Some(format!("Copied: {f}"));
                 }),
@@ -976,7 +976,7 @@ fn gnome_agents(s: &App, info: &HostInfo, t: &Theme) -> El {
             block = block.child(sub("Login", t.small(login), copy));
             if let Some(id) = a.profile_id.clone().filter(|_| s.admin) {
                 block = block.child(
-                    row().w_full().pl(58.0).py(10.0).border_sides([1.0, 0.0, 0.0, 0.0], Color::BLACK.alpha(0.25)).child(t.button("Remove Profile…", Btn::Destructive, None, move |s| {
+                    row().w_full().pl(58.0).py(10.0).border_sides([1.0, 0.0, 0.0, 0.0], Color::BLACK.alpha(0.25)).child(t.icon_act_danger(&ic::TRASH, "Remove Profile…", move |s| {
                         s.act("Remove profile", m::AGENT_PROFILE_REMOVE, json!({"profile_id": id}), Refresh::HostInfo);
                         s.sel_agent = None;
                     })),
@@ -1088,9 +1088,9 @@ fn workspaces(s: &App, t: &Theme, stacked: bool) -> El {
     } else if mac {
         left = left.child(t.plus_minus("Add Folder", |_, tx| pick_workspace_folder(tx), remove, ""));
     } else {
-        let mut bar = row().w_full().gap(6.0).padding(8.0).child(t.small_button_tx("Add Folder…", |_, tx| pick_workspace_folder(tx)));
+        let mut bar = row().w_full().gap(6.0).padding(8.0).child(t.icon_action(&ic::FOLDER_PLUS, "Add Folder…", |_, tx| pick_workspace_folder(tx)));
         if let Some(f) = remove {
-            bar = bar.child(t.small_button("Remove", move |s| f(s)));
+            bar = bar.child(t.icon_act(&ic::TRASH, "Remove the selected one", move |s| f(s)));
         }
         left = left.child(bar);
     }
@@ -1441,9 +1441,9 @@ fn project_roots(s: &App, t: &Theme) -> El {
     } else if mac {
         b = b.child(t.plus_minus("Add Project Folder", add, remove, ""));
     } else {
-        let mut bar = row().w_full().gap(6.0).padding(8.0).border_sides([1.0, 0.0, 0.0, 0.0], Color::BLACK.alpha(0.25)).child(t.small_button_tx("Add Folder…", add));
+        let mut bar = row().w_full().gap(6.0).padding(8.0).border_sides([1.0, 0.0, 0.0, 0.0], Color::BLACK.alpha(0.25)).child(t.icon_action(&ic::FOLDER_PLUS, "Add Folder…", add));
         if let Some(f) = remove {
-            bar = bar.child(t.small_button("Remove", move |s| f(s)));
+            bar = bar.child(t.icon_act(&ic::TRASH, "Remove the selected one", move |s| f(s)));
         }
         b = b.child(bar);
     }
@@ -1723,9 +1723,9 @@ fn connectors(s: &App, t: &Theme, stacked: bool) -> El {
     } else if mac {
         left = left.child(t.plus_minus("Add a Connector", start_add, remove, ""));
     } else {
-        let mut bar = row().w_full().gap(6.0).padding(8.0).child(t.small_button_tx("Add…", start_add));
+        let mut bar = row().w_full().gap(6.0).padding(8.0).child(t.icon_action(&ic::PLUS, "Add a connector…", start_add));
         if let Some(f) = remove {
-            bar = bar.child(t.small_button("Remove", move |s| f(s)));
+            bar = bar.child(t.icon_act(&ic::TRASH, "Remove the selected connector", move |s| f(s)));
         }
         left = left.child(bar);
     }
@@ -2075,7 +2075,7 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme) -> El {
             .child(conn_badge(t, c, if mac { 26.0 } else { 30.0 }));
         if s.admin {
             name = name.on_double_press(move |s: &mut App| s.start_rename(&idr));
-            title_row = title_row.child(name).child(t.small_button("Rename…", move |s| s.start_rename(&idb)).key("conn-rename"));
+            title_row = title_row.child(name).child(t.icon_act(&ic::PENCIL, "Rename…", move |s| s.start_rename(&idb)).key("conn-rename"));
         } else {
             title_row = title_row.child(name.disabled(true));
         }
@@ -2086,7 +2086,7 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme) -> El {
         match signing {
             Some(link) if !link.is_empty() => {
                 let l = link.clone();
-                actions = actions.child(t.small_button("Open Browser Again", move |s| s.open_queue.push(l.clone())));
+                actions = actions.child(t.icon_act(&ic::GLOBE, "Open the browser again", move |s| s.open_queue.push(l.clone())));
             }
             Some(_) => {}
             None if c.status == "needs_sign_in" || (c.status == "error" && c.auth == ConnectorAuth::Oauth) => {
@@ -2096,7 +2096,7 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme) -> El {
             None => {}
         }
         let idf = id.clone();
-        actions = actions.child(t.small_button("Refresh Tools", move |s| s.act("Refresh", m::CONNECTOR_REFRESH, json!({"connector_id": idf}), Refresh::Connectors)));
+        actions = actions.child(t.icon_act(&ic::REFRESH, "Refresh its tools", move |s| s.act("Refresh", m::CONNECTOR_REFRESH, json!({"connector_id": idf}), Refresh::Connectors)));
         let ide = id.clone();
         let enabled = c.enabled;
         actions = actions.child(
@@ -2122,7 +2122,7 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme) -> El {
                     .gap(8.0)
                     .center_y()
                     .child(t.mono_small(clip(link, 80)).grow(1.0).min_w(0.0))
-                    .child(t.small_button_tx("Copy Link", move |s, tx| {
+                    .child(t.icon_action(&ic::LINK, "Copy the link", move |s, tx| {
                         tx.copy(l.clone());
                         s.notice = Some("Copied sign-in link".into());
                     })),
@@ -2288,12 +2288,12 @@ fn devices(s: &App, t: &Theme) -> El {
             .child(el().grow(1.0));
         if s.admin {
             r = r
-                .child(t.small_button("Rename…", move |s| {
+                .child(t.icon_act(&ic::PENCIL, "Rename…", move |s| {
                     s.renaming = Some(idr.clone());
                     s.rename = rune::TextEdit::new(nm.clone());
                     s.rename.focused = true;
                 }))
-                .child(t.small_button_danger("Revoke…", move |s| s.act("Revoke device", m::DEVICE_REVOKE, json!({"device_id": idv}), Refresh::Devices)).key(format!("revoke-{}", d.device_id)));
+                .child(t.icon_act_danger(&ic::TRASH, "Revoke this device…", move |s| s.act("Revoke device", m::DEVICE_REVOKE, json!({"device_id": idv}), Refresh::Devices)).key(format!("revoke-{}", d.device_id)));
         }
         rows.push(r);
     }
@@ -2388,7 +2388,7 @@ fn screen_sharing(s: &App, t: &Theme) -> El {
         if let Some(o) = &r.output {
             who.push_str(&format!(" · {o}"));
         }
-        rows.push(form_row(t, "Sharing now", Some(who), t.small_button_danger("Stop", |s| s.call(Tag::Screen, m::SCREEN_STOP, json!({}))).key("screen-stop")));
+        rows.push(form_row(t, "Sharing now", Some(who), t.icon_act_danger(&ic::STOP, "Stop sharing the screen", |s| s.call(Tag::Screen, m::SCREEN_STOP, json!({}))).key("screen-stop")));
     }
     if let Some(e) = &st.error {
         rows.push(form_row(t, "Last error", Some(e.clone()), el()));
@@ -2558,12 +2558,12 @@ fn archived(s: &App, t: &Theme) -> El {
                         .child(t.label(title).truncate())
                         .child(t.small(format!("{login} · {ws}{}", when.map(|w| format!(" · {w}")).unwrap_or_default())).truncate()),
                 )
-                .child(t.small_button("Open", move |s| {
+                .child(t.icon_act(&ic::EYE, "Open it to read", move |s| {
                     s.close_overlays();
                     s.open_session(&open);
                 }))
-                .children(resumable.then(|| t.small_button("Resume", move |s| s.resume_session(&resume)).key(format!("resume-{}", x.session_id)).help("Unarchive it and carry on where it stopped")))
-                .child(t.small_button("Unarchive", move |s| s.unarchive(&unarchive)).key(format!("unarchive-{}", x.session_id))),
+                .children(resumable.then(|| t.icon_act(&ic::PLAY, "Resume", move |s| s.resume_session(&resume)).key(format!("resume-{}", x.session_id)).help("Unarchive it and carry on where it stopped")))
+                .child(t.icon_act(&ic::REOPEN, "Unarchive", move |s| s.unarchive(&unarchive)).key(format!("unarchive-{}", x.session_id))),
         );
     }
     if rows.is_empty() {

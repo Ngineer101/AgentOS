@@ -5761,6 +5761,10 @@ fn model_gateways_in_settings() {
         assert!(ui.find("gateway-key-vercel").is_some(), "{look:?}: no key field");
         assert!(ui.find("gateway-save-vercel").is_some(), "{look:?}");
         ui.update(|s, _| s.gateway_key.replace_text("vck_typed_key"));
+        // The row's new controls settle where they belong before they are pressed.
+        for _ in 0..40 {
+            ui.frame(0.016);
+        }
         let (x, y) = ui.find("gateway-save-vercel").unwrap();
         ui.pointer_down(x, y);
         ui.pointer_up(x, y);
