@@ -781,6 +781,16 @@ pub struct App {
     pub chat_selection: Option<String>,
     /// Images sent with the open session's messages, by attachment id (protocol 7).
     pub images: HashMap<String, SentImage>,
+    /// The session, its event count and the image count [`App::fetch_images`] last read.
+    /// Settings changed here that the host hasn't answered for: in the order sent, and what
+    /// each was before (see [`App::set_config`]).
+    pub(crate) config_sent: Vec<(String, String)>,
+    pub(crate) config_undo: HashMap<(String, String), String>,
+    /// Titles as they were before a rename the host hasn't answered for.
+    pub(crate) rename_undo: HashMap<String, Option<String>>,
+    pub(crate) images_scan: Option<(String, usize, usize)>,
+    /// The sessions whose images are kept, newest first, each with its images' ids.
+    pub(crate) images_recent: Vec<(String, Vec<String>)>,
     /// Decodes [`App::images`]; set up with the window's waker.
     pub image_cache: Option<rune::ImageCache>,
     /// The image open in the viewer: its attachment id.
@@ -923,6 +933,8 @@ pub struct App {
 }
 
 /// A sidebar group shows this many sessions until "Show N more".
+/// How many sessions keep their images loaded: the open one and those looked at before it.
+pub const IMAGE_SESSIONS: usize = 4;
 /// The least time between two writes of what has been seen (see `App::flush_seen`).
 pub const SEEN_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 pub const GROUP_SHOWN: usize = 8;
@@ -996,6 +1008,11 @@ pub fn init() -> App {
         prompt_focus_wanted: false,
         drafts: HashMap::new(),
         images: HashMap::new(),
+        config_sent: vec![],
+        config_undo: HashMap::new(),
+        rename_undo: HashMap::new(),
+        images_scan: None,
+        images_recent: vec![],
         image_cache: None,
         viewing: None,
         downloads: HashMap::new(),
@@ -1584,8 +1601,9 @@ impl App {
 
     /// "Approve and Don't Ask Again": stop asking for this tool (or this command), and
     /// approve this request.
-    pub fn approve_and_stop_asking(&self, approval_id: &str) {
-        let Some(a) = self.approvals.iter().find(|a| a.approval_id == approval_id) else { return };
+    pub fn approve_and_stop_asking(&mut self, approval_id: &str) {
+        let Some(a) = self.approvals.iter().find(|a| a.approval_id == approval_id).cloned() else { return };
+        let a = &a;
         if !self.can_stop_asking(a) {
             return self.respond(approval_id, true);
         }
@@ -1622,8 +1640,11 @@ impl App {
     }
 
     /// Answer an approval.
-    pub fn respond(&self, approval_id: &str, approve: bool) {
+    /// Answer a request. It leaves the screen at once; if the host refuses the answer, the
+    /// list is asked for again and the request comes back.
+    pub fn respond(&mut self, approval_id: &str, approve: bool) {
         let (what, decision) = if approve { ("Approve", "approve") } else { ("Deny", "deny") };
+        self.approvals.retain(|a| a.approval_id != approval_id);
         self.act(what, m::APPROVAL_RESPOND, json!({"approval_id": approval_id, "decision": decision}), Refresh::Approvals);
     }
 
@@ -1826,6 +1847,8 @@ impl App {
         self.files.clear();
         self.chat_selection = None;
         self.images.clear();
+        self.images_scan = None;
+        self.images_recent.clear();
         self.signing_in.clear();
         self.toasts.clear();
         self.toasted_approvals.clear();
@@ -2354,11 +2377,22 @@ impl App {
             return;
         }
         let events = self.transcripts.get(id).map(|t| t.events.as_slice()).unwrap_or_default();
+        // This runs on every pass of the window; the events are only read again when there
+        // are more of them, another session is open, or images were dropped.
+        let scan = (id.clone(), events.len(), self.images.len());
+        if self.images_scan.as_ref() == Some(&scan) {
+            return;
+        }
         let mut wanted: Vec<String> = events.iter().filter(|e| e.kind == EventType::Prompt).flat_map(|e| sent_images(&e.payload)).map(|(a, _)| a).collect();
         // Pictures agents sent, and their videos' stills.
         wanted.extend(crate::agentfile::pictures(events));
-        let keep: HashSet<&String> = wanted.iter().collect();
+        // The last few sessions you looked at keep theirs, so going back shows them at once.
+        self.images_recent.retain(|(s, _)| s != id);
+        self.images_recent.insert(0, (id.clone(), wanted.clone()));
+        self.images_recent.truncate(IMAGE_SESSIONS);
+        let keep: HashSet<&String> = self.images_recent.iter().flat_map(|(_, w)| w).collect();
         self.images.retain(|k, _| keep.contains(k));
+        let id = id.clone();
         for a in wanted {
             if self.images.contains_key(&a) {
                 continue;
@@ -2368,6 +2402,7 @@ impl App {
                 b.send(crate::bridge::ToHost::ReadAttachment { session_id: id.clone(), attachment_id: a });
             }
         }
+        self.images_scan = Some((id, scan.1, self.images.len()));
     }
 
     /// Open a sent image in the viewer, or close it with `None`.
@@ -2869,12 +2904,29 @@ impl App {
                     self.side_pending.remove(&sess);
                     self.error = Some(format!("The side question failed: {}", e.message));
                 }
+                // Answers come in the order the changes went.
                 (Tag::SessionUpdated, Ok(v)) => {
-                    if let Some(x) = parse::<Session>(v) {
+                    if !self.config_sent.is_empty() {
+                        let done = self.config_sent.remove(0);
+                        self.config_undo.remove(&done);
+                    }
+                    // While another change is on its way, the session as the host has it now
+                    // would show that one undone for a moment.
+                    if let Some(x) = parse::<Session>(v).filter(|x| !self.config_sent.iter().any(|(s, _)| *s == x.session_id)) {
                         self.upsert_session(x);
                     }
                 }
-                (Tag::SessionUpdated, Err(e)) => self.error = Some(format!("Could not change the setting: {}", e.message)),
+                (Tag::SessionUpdated, Err(e)) => {
+                    if !self.config_sent.is_empty() {
+                        let (session, config) = self.config_sent.remove(0);
+                        let old = self.config_undo.remove(&(session.clone(), config.clone()));
+                        let more = self.config_sent.iter().any(|(s, c)| *s == session && *c == config);
+                        if let (Some(old), false, Some(o)) = (old, more, self.sessions.iter_mut().find(|x| x.session_id == session).and_then(|x| x.config_options.iter_mut().find(|o| o.id == config))) {
+                            o.current_value = old;
+                        }
+                    }
+                    self.error = Some(format!("Could not change the setting: {}", e.message));
+                }
                 (Tag::ConnectorSearch(q), Ok(v)) => {
                     if q == self.search_query {
                         self.searching = false;
@@ -2897,15 +2949,23 @@ impl App {
                 }
                 (Tag::Rename(id), Err(e)) => self.rename_error = Some((id, e.message)),
                 (Tag::SessionRenamed(id), Ok(v)) => {
-                    if self.session_rename.as_deref() == Some(id.as_str()) {
-                        self.session_rename = None;
-                    }
+                    self.rename_undo.remove(&id);
                     if let Some(x) = parse::<Session>(v) {
                         self.upsert_session(x);
                     }
                 }
-                // The field stays open with what was typed, to fix it.
-                (Tag::SessionRenamed(_), Err(e)) => self.error = Some(format!("Could not rename the session: {}", e.message)),
+                // The old title comes back, and the field opens again with what was typed, to
+                // fix it (unless you have gone on to something else).
+                (Tag::SessionRenamed(id), Err(e)) => {
+                    if let (Some(old), Some(x)) = (self.rename_undo.remove(&id), self.sessions.iter_mut().find(|x| x.session_id == id)) {
+                        x.title = old;
+                    }
+                    if self.session_rename.is_none() && matches!(&self.screen, Screen::Session(open) if *open == id) {
+                        self.session_rename = Some(id);
+                        self.title_edit.focused = true;
+                    }
+                    self.error = Some(format!("Could not rename the session: {}", e.message));
+                }
                 (Tag::PairStart, Ok(v)) => {
                     if let Some(p) = parse::<PairStartResult>(v) {
                         self.pairing = Some(Pairing { pairing_id: p.pairing_id, qr: p.qr_payload, expires_at: p.expires_at, ..Default::default() });
@@ -3172,7 +3232,8 @@ impl App {
                 (Tag::Action { what, refresh }, Err(e)) => {
                     self.error = Some(format!("{what} failed: {}", e.message));
                     // A delete already took it off the list: put it back.
-                    if refresh == Refresh::Automations {
+                    // And an answer already took its request off the screen.
+                    if matches!(refresh, Refresh::Automations | Refresh::Approvals) {
                         self.refresh(refresh);
                     }
                 }
@@ -3422,6 +3483,12 @@ impl App {
             self.session_rename = None;
             return;
         }
+        // The new title shows at once and the field closes; a refusal brings both back.
+        self.session_rename = None;
+        if let Some(x) = self.sessions.iter_mut().find(|x| x.session_id == id) {
+            let old = std::mem::replace(&mut x.title, (!title.is_empty()).then(|| title.clone()));
+            self.rename_undo.entry(id.clone()).or_insert(old);
+        }
         let title = if title.is_empty() { Value::Null } else { json!(title) };
         self.call(Tag::SessionRenamed(id.clone()), m::SESSION_RENAME, json!({"session_id": id, "title": title}));
     }
@@ -3630,7 +3697,15 @@ impl App {
         Self::config_option(sess, "model").is_some() || Self::config_option(sess, "thought_level").is_some() || Self::fast_option(sess).is_some()
     }
 
-    pub fn set_config(&self, session: &str, config_id: &str, value: &str) {
+    /// Change a session's setting (model, effort, fast mode). It shows as changed at once;
+    /// the host's answer is the session as it then is, and a refusal puts the old value back.
+    pub fn set_config(&mut self, session: &str, config_id: &str, value: &str) {
+        if let Some(o) = self.sessions.iter_mut().find(|x| x.session_id == session).and_then(|x| x.config_options.iter_mut().find(|o| o.id == config_id)) {
+            if o.options.iter().any(|v| v.value == value) && o.current_value != value {
+                self.config_undo.insert((session.to_string(), config_id.to_string()), std::mem::replace(&mut o.current_value, value.to_string()));
+            }
+        }
+        self.config_sent.push((session.to_string(), config_id.to_string()));
         self.call(Tag::SessionUpdated, m::SESSION_SET_CONFIG, json!({"session_id": session, "config_id": config_id, "value": value}));
     }
 

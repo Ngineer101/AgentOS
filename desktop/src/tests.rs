@@ -1121,14 +1121,20 @@ fn renaming_a_session_in_the_header() {
     app.save_session_rename();
     assert!(app.error.take().is_some());
     assert_eq!(app.session_rename.as_deref(), Some("ses_1"));
-    // The host's refusal is a toast and the field stays open.
+    // The new title shows at once and the field closes. The host's refusal is a toast: the
+    // old title is back, and the field is open again with what was typed.
     app.title_edit.replace_text("Flaky resume test");
     app.save_session_rename();
+    assert!(app.session_rename.is_none());
+    assert_eq!(app.session_title(app.session("ses_1").unwrap()), "Flaky resume test");
     let err = agenthost_proto::jsonrpc::RpcError { code: -32602, message: "no such session".into(), data: None };
     app.apply(bridge::FromHost::Reply { tag: bridge::Tag::SessionRenamed("ses_1".into()), result: Err(err) });
     assert!(app.error.as_deref().is_some_and(|e| e.contains("no such session")));
     assert_eq!(app.session_rename.as_deref(), Some("ses_1"));
-    // The reply is the renamed session.
+    assert_eq!(app.session_title(app.session("ses_1").unwrap()), "Fix the flaky resume test");
+    assert_eq!(app.title_edit.text, "Flaky resume test");
+    // Sent again, the reply is the renamed session.
+    app.save_session_rename();
     let mut renamed = app.session("ses_1").unwrap().clone();
     renamed.title = Some("Flaky resume test".into());
     app.apply(bridge::FromHost::Reply { tag: bridge::Tag::SessionRenamed("ses_1".into()), result: Ok(serde_json::to_value(&renamed).unwrap()) });
@@ -1892,9 +1898,19 @@ fn sent_images_are_fetched_once_and_let_go_with_their_session() {
     old.info.as_mut().unwrap().protocol_version = 6;
     old.fetch_images();
     assert!(old.images.is_empty());
-    // Another session: its images only.
+    // Another session: the one before keeps its images, so going back asks for nothing.
+    let first = app.screen.clone();
     app.open_session("ses_2");
     app.fetch_images();
+    assert_eq!(app.images.len(), 2, "kept while the session is one of the last few");
+    app.screen = first;
+    app.fetch_images();
+    assert!(matches!(&app.images["att_s1"], model::SentImage::Ready(_)), "still decoded");
+    // Enough sessions later, they are let go.
+    for i in 0..model::IMAGE_SESSIONS {
+        app.screen = Screen::Session(format!("ses_other{i}"));
+        app.fetch_images();
+    }
     assert!(app.images.is_empty());
 }
 

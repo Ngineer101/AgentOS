@@ -177,6 +177,8 @@ enum Row {
     Waiting { prompt: usize, queued: bool },
     /// A message just sent, which the host hasn't answered for yet.
     Pending(usize),
+    /// The session's history hasn't arrived yet.
+    Loading,
     Empty,
 }
 
@@ -302,7 +304,9 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
         rows.push(("row-working".into(), Row::Working(label)));
     }
     if events.is_empty() && pending.is_empty() {
-        rows.push(("row-empty".into(), Row::Empty));
+        // The list knows the session has a history before it has come: say it is on its way
+        // rather than that there is none.
+        rows.push(if sess.last_seq > 0 && s.subscribed.contains(id) { ("row-loading".into(), Row::Loading) } else { ("row-empty".into(), Row::Empty) });
     }
     rows
 }
@@ -356,6 +360,13 @@ fn transcript_row(s: &App, id: &str, what: &Row, t: &Theme, k: &Kit) -> El {
             Some(p) => row().w_full().key(format!("pending-{}", p.prompt_id)).child(el().grow(1.0)).child(prompt_column(s, &p.payload, t, k)),
             None => el(),
         },
+        Row::Loading => row()
+            .key("transcript-loading")
+            .gap(8.0)
+            .center_y()
+            .pt(20.0)
+            .child(icon(&ic::SPINNER, 13.0).color(t.text2).looping(rune::LoopSpec::rotation(0.9)))
+            .child(t.small("Loading the conversation…")),
         Row::Empty => t.small("No messages yet.").pt(20.0),
     }
 }
