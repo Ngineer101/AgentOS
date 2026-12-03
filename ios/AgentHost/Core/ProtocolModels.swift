@@ -193,6 +193,9 @@ struct SessionInfo: Codable, Identifiable, Hashable {
     var configOptions: [SessionConfigOption]? = nil
     /// The agent answers side questions (`/btw`, `session.side_ask`).
     var sideQuestions: Bool? = nil
+    /// The slash commands the agent takes in this session, its skills among
+    /// them (protocol 21). Offered as you type "/" in the message box.
+    var commands: [SessionCommand]? = nil
     /// The pull request the session opened (its newest). Absent on older hosts.
     var pullRequest: SessionPullRequest? = nil
     /// The automation this session is a run of (protocol 5).
@@ -234,6 +237,7 @@ struct SessionInfo: Codable, Identifiable, Hashable {
         case worktree
         case configOptions = "config_options"
         case sideQuestions = "side_questions"
+        case commands
         case pullRequest = "pull_request"
         case automationId = "automation_id"
         case queuePaused = "queue_paused"
@@ -248,6 +252,16 @@ struct SessionPullRequest: Codable, Hashable {
 struct SessionWorktree: Codable, Hashable {
     var path: String
     var branch: String
+}
+
+/// A slash command an agent takes (ACP `available_commands_update`): one of
+/// its own, or a skill the session has.
+struct SessionCommand: Codable, Hashable {
+    /// Without the slash: `review`, `project:release`.
+    var name: String
+    var description: String?
+    /// What to type after it, when it takes something: `[file]`.
+    var hint: String?
 }
 
 /// One of an agent's session settings (ACP `configOptions`, `select` kind).

@@ -351,18 +351,14 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
                 s.mic_cancel();
                 return true;
             }
+            // The slash menu: the arrows pick, Tab and Return write the command, Escape closes it.
+            if ev.mods == rune::Mods::default() && s.slash_key(&ev.key, tx) {
+                return true;
+            }
             // Escape closes the agent panel.
             if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.agent_visible() && s.menu.is_none() {
                 s.close_agent();
                 return true;
-            }
-            // Tab completes the slash command on offer.
-            if ev.key == rune::Key::Tab && ev.mods == rune::Mods::default() {
-                let side = s.current().is_some_and(|x| x.side_questions);
-                if let Some((cmd, _)) = crate::model::slash_suggestions(&s.prompt.text, side).first() {
-                    s.prompt.replace_text(format!("{cmd} "));
-                    return true;
-                }
             }
             (ev.mods.alt || ev.mods.cmd || ev.mods.ctrl) && crate::commands::on_key(s, ev, tx)
         });
@@ -413,9 +409,10 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
         .child(text(hint.to_string()).font(TextStyle::new(if mac { 11.0 } else { 12.5 }, 400.0)).color(if mac { t.text3 } else { t.text2 }).mr(10.0))
         .child(chip.unwrap_or_else(row))
         .child(send_button(s, sess, t));
-    if let Some(sug) = slash_menu(s, sess, t) {
+    if let Some(sug) = slash_menu(s, t) {
         area = area.child(sug);
-    } else if let Some(p) = crate::agents::running_pill(s, id, t) {
+    }
+    if let Some(p) = crate::agents::running_pill(s, id, t) {
         area = area.child(p);
     }
     let area = area.child(boxc.child(actions));
@@ -458,41 +455,55 @@ fn send_button(s: &App, sess: &Session, t: &Theme) -> El {
         .child(icon(&ic::SEND, if mac { 12.0 } else { 14.0 }).color(if dim { Color::WHITE.alpha(0.45) } else { t.content }))
 }
 
-/// "/btw — Ask a side question without interrupting", over the composer while you type "/".
-fn slash_menu(s: &App, sess: &Session, t: &Theme) -> Option<El> {
-    let list = crate::model::slash_suggestions(&s.prompt.text, sess.side_questions);
+/// How many commands the slash menu shows at once: more scroll.
+pub const SLASH_ROWS: usize = 8;
+
+/// The commands for what is typed after "/" (`/btw`, the agent's own, the session's skills),
+/// over the composer. No taller than [`SLASH_ROWS`] rows: a longer list scrolls, and the arrow
+/// keys keep the picked command in view.
+fn slash_menu(s: &App, t: &Theme) -> Option<El> {
+    let list = s.slash_list();
     if list.is_empty() {
         return None;
     }
     let mac = t.mac();
-    let mut c = col().key("slash-menu").w(if mac { 360.0 } else { 400.0 }).padding(if mac { 5.0 } else { 6.0 }).radius(t.box_radius).role("listbox").label("Commands");
-    c = if mac { c.fill(rune::color::hex("#2c2c2e").unwrap_or(Color::BLACK)).border(0.5, Color::WHITE.alpha(0.12)).shadow(6.0, 20.0, Color::BLACK.alpha(0.4)) } else { c.fill(rune::color::hex("#36363a").unwrap_or(Color::BLACK)).shadow(6.0, 20.0, Color::BLACK.alpha(0.4)) };
-    for (i, (cmd, what)) in list.iter().enumerate() {
-        let cmd = *cmd;
-        c = c.child(
+    let picked = s.slash_picked(list.len());
+    let row_h = if mac { 28.0 } else { 36.0 };
+    // In a window too short for eight rows the list is as tall as the room over the composer.
+    let mut rows = col().key("slash-list").w_full().max_h(row_h * SLASH_ROWS as f32).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false });
+    for (i, item) in list.iter().enumerate() {
+        let on = i == picked;
+        let cmd = item.cmd.clone();
+        let label = if item.what.is_empty() { cmd.clone() } else { format!("{cmd}: {}", item.what) };
+        rows = rows.child(
             row()
-                .key(format!("slash-{}", cmd.trim_start_matches('/')))
+                .key(crate::model::slash_key_of(&cmd))
                 .w_full()
-                .h(if mac { 28.0 } else { 36.0 })
+                .h(row_h)
+                
                 .px(if mac { 8.0 } else { 10.0 })
                 .gap(10.0)
                 .center_y()
                 .radius(t.row_radius)
                 .role("option")
-                .checked(i == 0)
-                .label(format!("{cmd}: {what}"))
-                .fill(if i == 0 { if mac { t.accent } else { Color::WHITE.alpha(0.08) } } else { Color::TRANSPARENT })
+                .checked(on)
+                .label(label)
+                .fill(if on { if mac { t.accent } else { Color::WHITE.alpha(0.08) } } else { Color::TRANSPARENT })
+                .hover(Color::WHITE.alpha(0.05))
                 .on_press(move |s: &mut App| {
                     s.prompt.replace_text(format!("{cmd} "));
                     s.prompt.focused = true;
                 })
-                .child(text(cmd).font(TextStyle::new(t.fs, MEDIUM).mono()).color(if i == 0 && mac { Color::WHITE } else { t.text }))
-                .child(text(what.to_string()).font(t.font_small()).color(if i == 0 && mac { Color::WHITE.alpha(0.8) } else { t.text2 }).truncate().shrink())
+                .child(text(item.cmd.clone()).font(TextStyle::new(t.fs, MEDIUM).mono()).color(if on && mac { Color::WHITE } else { t.text }))
+                .child(text(item.what.clone()).font(t.font_small()).color(if on && mac { Color::WHITE.alpha(0.8) } else { t.text2 }).truncate().shrink())
                 .child(el().grow(1.0))
-                .child(text(if mac { "⇥" } else { "Tab" }).font(t.font_small()).color(if i == 0 && mac { Color::WHITE.alpha(0.7) } else { t.text3 })),
+                .child(text(if !on { "" } else if mac { "⇥" } else { "Tab" }).font(t.font_small()).color(if mac { Color::WHITE.alpha(0.7) } else { t.text3 })),
         );
     }
-    Some(c)
+    let mut c = col().key("slash-menu").w(if mac { 480.0 } else { 520.0 }).padding(if mac { 5.0 } else { 6.0 }).radius(t.box_radius).role("listbox").label("Commands");
+    c = if mac { c.fill(rune::color::hex("#2c2c2e").unwrap_or(Color::BLACK)).border(0.5, Color::WHITE.alpha(0.12)).shadow(6.0, 20.0, Color::BLACK.alpha(0.4)) } else { c.fill(rune::color::hex("#36363a").unwrap_or(Color::BLACK)).shadow(6.0, 20.0, Color::BLACK.alpha(0.4)) };
+    // It floats over the conversation, which stays where it is as the list grows and narrows.
+    Some(c.child(rows).anchored_fit("composer-box", rune::Side::Top, rune::Align::Start, 8.0).raise())
 }
 
 /// The name of a setting's current value.

@@ -145,6 +145,7 @@ async fn changes_and_files_of_a_session_that_is_still_starting() {
         worktree: Some(wt.clone()),
         config_options: vec![],
         side_questions: false,
+        commands: vec![],
         pull_request: None,
         pinned_at: None,
         queue_paused: false,

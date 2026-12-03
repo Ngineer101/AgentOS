@@ -8,7 +8,7 @@ import UIKit
 ///     -AgentHostDemoScreen <screen>       session | dictating | new | new-login | picker |
 ///                                         settings | archived | archived-session |
 ///                                         pair | side | config | paste |
-///                                         quick | plain | btw | subagents |
+///                                         quick | plain | btw | slash | subagents |
 ///                                         notifications | pair-notifications |
 ///                                         pair-apns-key | automations | automation |
 ///                                         automation-webhook | automation-new |
@@ -37,6 +37,8 @@ struct DemoData {
         case plain
         /// A side question (`/btw …`) being typed in the composer.
         case btw
+        /// "/" typed in the composer: the agent's commands and skills.
+        case slash
         /// A turn with two subagents in parallel: one done, one running.
         case subagents
         /// The host's screen, streaming (plays `DemoScreen.h264`).
@@ -235,6 +237,17 @@ struct DemoData {
                 id: "mode", name: "Mode", description: nil, category: "mode", currentValue: "default",
                 options: [SessionConfigValue(value: "default", name: "Default", description: nil)]),
         ]
+        // Claude Code's commands as ACP reports them: its own, the project's skills and yours.
+        let claudeCommands = [
+            ("compact", "Free up context by summarising the conversation so far"),
+            ("context", "Show what is using the context window"),
+            ("review", "Review a pull request"),
+            ("security-review", "Review the changes on this branch for security problems"),
+            ("project:release", "Cut a release: bump versions, write the changelog, tag"),
+            ("project:relay-deploy", "Deploy the relay worker and check it answers"),
+            ("skills:frontend-design", "Build distinctive, production-grade interfaces"),
+            ("skills:seo-audit", "Audit a page for search: titles, structure, speed"),
+        ].map { SessionCommand(name: $0.0, description: $0.1, hint: nil) }
         func live(_ s: SessionInfo, branch: String? = nil, pullRequest: Int? = nil) -> SessionInfo {
             var s = s
             if let branch {
@@ -246,6 +259,7 @@ struct DemoData {
             if s.agent == "claude" {
                 s.configOptions = claudeConfig
                 s.sideQuestions = true
+                s.commands = claudeCommands
             }
             return s
         }

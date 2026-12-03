@@ -291,7 +291,7 @@ struct SessionsView: View {
         case .new, .newLogin, .picker: showNew = true
         case .archived: path = [.settings, .archived]
         case .archivedSession: path = [.settings, .archived, .session(DemoData.archivedSession)]
-        case .side, .config, .paste, .quick, .btw: path = [.session(DemoData.quickSession)]
+        case .side, .config, .paste, .quick, .btw, .slash: path = [.session(DemoData.quickSession)]
         case .plain: path = [.session(DemoData.plainSession)]
         case .subagents: path = [.session(DemoData.subagentSession)]
         case .files: path = [.session(DemoData.filesSession)]

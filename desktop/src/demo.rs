@@ -147,6 +147,7 @@ fn base(s: &mut App) {
         worktree: None,
         config_options: vec![],
         side_questions: false,
+        commands: vec![],
         pull_request: None,
         pinned_at: None,
         queue_paused: false,
@@ -175,6 +176,7 @@ fn base(s: &mut App) {
     if let Some(x) = s.sessions.iter_mut().find(|x| x.session_id == "ses_1") {
         x.side_questions = true;
         x.config_options = config_options();
+        x.commands = commands();
     }
     let archived = |id: &str, ws: &str, agent, profile: Option<&str>, title: &str, ago_ms: i64| Session {
         state: SessionState::Ended,
@@ -541,6 +543,7 @@ fn automations_screen(s: &mut App, id: &str) {
         worktree: None,
         config_options: vec![],
         side_questions: false,
+        commands: vec![],
         automation_id: Some(auto.into()),
         pull_request: None,
         pinned_at: None,
@@ -557,6 +560,27 @@ fn edit_automation(s: &mut App, id: &str) {
     if s.draft.trigger == crate::model::TriggerKind::Schedule {
         s.draft.check = Some(ScheduleCheck { error: None, text: Some("Every day at 03:00".into()), next: vec![now() + 5 * 3_600_000, now() + 29 * 3_600_000, now() + 53 * 3_600_000] });
     }
+}
+
+/// Claude Code's slash commands as ACP reports them: its own, the project's skills and yours.
+fn commands() -> Vec<SessionCommand> {
+    [
+        ("compact", "Free up context by summarising the conversation so far"),
+        ("context", "Show what is using the context window"),
+        ("init", "Write a CLAUDE.md that describes this codebase"),
+        ("review", "Review a pull request"),
+        ("security-review", "Review the changes on this branch for security problems"),
+        ("simplify", "Review the changed code for reuse and simplification"),
+        ("project:release", "Cut a release: bump versions, write the changelog, tag"),
+        ("project:relay-deploy", "Deploy the relay worker and check it answers"),
+        ("skills:frontend-design", "Build distinctive, production-grade interfaces"),
+        ("skills:seo-audit", "Audit a page for search: titles, structure, speed"),
+        ("skills:pdf", "Read, fill in and make PDF files"),
+        ("skills:dataviz", "Charts that read as one system, light and dark"),
+    ]
+    .into_iter()
+    .map(|(name, what)| SessionCommand { name: name.into(), description: what.into(), hint: None })
+    .collect()
 }
 
 /// Claude Code's settings as ACP reports them: a model, an effort and fast mode.
@@ -1117,6 +1141,7 @@ fn subagents(s: &mut App) {
             worktree: Some(SessionWorktree { path: "/home/nico/.local/share/agenthost/worktrees/ses_6".into(), branch: "agenthost/audit-relay".into() }),
             config_options: config_options(),
             side_questions: true,
+            commands: vec![],
             pull_request: None,
             pinned_at: None,
             queue_paused: false,
@@ -1681,7 +1706,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("composer-slash", |s| {
         session(s);
         s.approvals.clear();
-        s.prompt = rune::TextEdit::new("/b");
+        s.prompt = rune::TextEdit::new("/");
         s.prompt.focused = true;
     }),
     ("composer-paste", |s| {

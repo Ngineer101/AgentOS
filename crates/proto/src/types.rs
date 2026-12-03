@@ -452,6 +452,11 @@ pub struct Session {
     /// command) in a fork of the conversation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub side_questions: bool,
+    /// The slash commands the agent takes in this session, as it last
+    /// reported them: its own and the session's skills. A client offers them
+    /// as you type "/", and sends the one chosen as the start of a message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<SessionCommand>,
     /// The pull request the session opened (its newest, when it opened
     /// more than one). Clients show its number ("#48") in the session list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -547,6 +552,19 @@ pub struct SessionConfigOption {
     pub category: Option<String>,
     pub current_value: String,
     pub options: Vec<SessionConfigValue>,
+}
+
+/// A slash command an agent takes (ACP `available_commands_update`): one of
+/// its own, or a skill the session has.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionCommand {
+    /// Without the slash: `review`, `project:release`.
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// What to type after it, when it takes something: `[file]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -619,10 +619,146 @@ fn btw_parses_only_the_command() {
     assert_eq!(parse_btw("/btw"), Some(""));
     assert_eq!(parse_btw("/btwx no"), None);
     assert_eq!(parse_btw("tell me /btw later"), None);
-    assert_eq!(model::slash_suggestions("/b", true), vec![("/btw", "Ask a side question without interrupting")]);
-    assert!(model::slash_suggestions("/b", false).is_empty(), "only for agents that answer side questions");
-    assert!(model::slash_suggestions("/btw why", true).is_empty());
-    assert!(model::slash_suggestions("/x", true).is_empty());
+    let names = |text: &str, side: bool, cmds: &[SessionCommand]| model::slash_suggestions(text, side, cmds).into_iter().map(|i| i.cmd).collect::<Vec<_>>();
+    assert_eq!(model::slash_suggestions("/b", true, &[]), vec![model::SlashItem { cmd: "/btw".into(), what: "Ask a side question without interrupting".into() }]);
+    assert!(names("/b", false, &[]).is_empty(), "only for agents that answer side questions");
+    assert!(names("/btw why", true, &[]).is_empty());
+    assert!(names("/x", true, &[]).is_empty());
+}
+
+#[test]
+fn the_slash_menu_offers_the_agents_commands_and_skills() {
+    let cmd = |name: &str| SessionCommand { name: name.into(), description: format!("does {name}"), hint: None };
+    let cmds = [cmd("compact"), cmd("review"), cmd("project:release"), cmd("skills:seo-audit"), cmd("btw"), cmd("Brief")];
+    let names = |text: &str, side: bool| model::slash_suggestions(text, side, &cmds).into_iter().map(|i| i.cmd).collect::<Vec<_>>();
+    // "/" alone lists them all, the app's own first and the agent's in its order. The app's /btw stands for the agent's.
+    assert_eq!(names("/", true), ["/btw", "/compact", "/review", "/project:release", "/skills:seo-audit", "/Brief"]);
+    assert_eq!(names("/", false), ["/compact", "/review", "/project:release", "/skills:seo-audit", "/btw", "/Brief"]);
+    // Narrowed as you type, whatever the case: names that begin with it, then a part that does, then any that hold it.
+    assert_eq!(names("/re", true), ["/review", "/project:release"]);
+    assert_eq!(names("/b", true), ["/btw", "/Brief"]);
+    assert_eq!(names("/SEO", true), ["/skills:seo-audit"]);
+    assert_eq!(names("/a", true), ["/skills:seo-audit", "/compact", "/project:release"]);
+    assert_eq!(names("/project:", true), ["/project:release"]);
+    assert_eq!(model::slash_suggestions("/rev", true, &cmds)[0].what, "does review");
+    // Not once the command is written, nor for a path or a line that only holds a slash.
+    assert!(names("/review this", true).is_empty());
+    assert!(names("see /review", true).is_empty());
+    assert!(names("/zzz", true).is_empty());
+    assert!(names("", true).is_empty());
+}
+
+/// The slash menu in the window: every command of the session, no taller than eight rows however
+/// many there are, the arrow keys picking (and scrolling to) one, Tab and Return writing it.
+#[test]
+fn the_slash_menu_lists_skills_scrolls_and_takes_keys() {
+    use rune::{Key, KeyEvent, Mods};
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [crate::look::Look::Mac, crate::look::Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+        ui.update(move |s, _| {
+            s.look = look;
+            f(s);
+            s.approvals.clear();
+            // Sixty skills more than the demo's dozen.
+            let sess = s.sessions.iter_mut().find(|x| x.session_id == "ses_1").unwrap();
+            sess.commands.extend((0..60).map(|i| SessionCommand { name: format!("skills:extra-{i:02}"), description: "One of many".into(), hint: None }));
+        });
+        ui.frame(0.016);
+        fn key(ui: &mut rune::Runtime<model::App>, k: Key) {
+            ui.key(KeyEvent { key: k, mods: Mods::default() });
+            ui.frame(0.016);
+            ui.frame(0.016);
+        }
+        fn text(ui: &mut rune::Runtime<model::App>) -> String {
+            let out = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+            let o = out.clone();
+            ui.update(move |s, _| *o.borrow_mut() = s.prompt.text.clone());
+            let t = out.borrow().clone();
+            t
+        }
+        fn rect(ui: &rune::Runtime<model::App>, k: &str) -> [f32; 4] {
+            ui.presented(k).unwrap_or_else(|| panic!("{k} is not on screen")).0
+        }
+        let ui_click = ui.find("prompt").expect("the composer");
+        ui.pointer_move(ui_click.0, ui_click.1);
+        ui.pointer_down(ui_click.0, ui_click.1);
+        ui.pointer_up(ui_click.0, ui_click.1);
+        ui.frame(0.016);
+        assert!(ui.find("slash-menu").is_none(), "{look:?}: no menu before a slash");
+
+        // "/" lists /btw, the agent's commands and the skills: 73 of them, in a box eight rows tall.
+        key(&mut ui, Key::Text("/".into()));
+        assert_eq!(text(&mut ui), "/", "{look:?}");
+        let row_h = rect(&ui, "slash-btw")[3];
+        let list = rect(&ui, "slash-list");
+        let menu = rect(&ui, "slash-menu");
+        assert!((list[3] - row_h * crate::session::SLASH_ROWS as f32).abs() < 0.5, "{look:?}: the list is {} tall, rows {row_h}", list[3]);
+        assert!(menu[3] < row_h * 8.0 + 16.0, "{look:?}: the menu is {} tall", menu[3]);
+        let composer = rect(&ui, "composer-box");
+        assert!(menu[1] >= 0.0 && menu[1] + menu[3] <= composer[1] + 0.5, "{look:?}: the menu {menu:?} sits over the composer {composer:?}, in the window");
+        let inside = |ui: &rune::Runtime<model::App>, k: &str| {
+            let (r, l) = (rect(ui, k), rect(ui, "slash-list"));
+            r[1] >= l[1] - 0.5 && r[1] + r[3] <= l[1] + l[3] + 0.5
+        };
+        assert!(inside(&ui, "slash-btw") && inside(&ui, "slash-compact"), "{look:?}: the first rows show");
+        assert!(!inside(&ui, "slash-skills:extra-59"), "{look:?}: the last row is scrolled out");
+
+        // ↑ from the first goes round to the last, which scrolls into view; ↓ comes back.
+        key(&mut ui, Key::Up);
+        assert!(inside(&ui, "slash-skills:extra-59"), "{look:?}: the picked last row is in view: {:?} in {:?}", rect(&ui, "slash-skills:extra-59"), rect(&ui, "slash-list"));
+        assert!((rect(&ui, "slash-list")[3] - list[3]).abs() < 0.5, "{look:?}: scrolling keeps the height");
+        key(&mut ui, Key::Down);
+        assert!(inside(&ui, "slash-btw"), "{look:?}: back at the top");
+        key(&mut ui, Key::Down);
+        key(&mut ui, Key::Down);
+        // Return writes the picked command (the third: /btw, /compact, /context) and closes the menu.
+        key(&mut ui, Key::Enter);
+        assert_eq!(text(&mut ui), "/context ", "{look:?}");
+        assert!(ui.find("slash-menu").is_none(), "{look:?}: written, the menu is gone");
+
+        // Typing narrows the list to its size, with the pick back on the first; Tab writes it.
+        ui.update(|s, _| s.prompt.replace_text(""));
+        for c in "/seo".chars() {
+            key(&mut ui, Key::Text(c.to_string()));
+        }
+        for _ in 0..40 {
+            ui.frame(0.05);
+        }
+        assert!(rect(&ui, "slash-list")[3] <= row_h + 0.5, "{look:?}: one match, one row: {:?}, text {:?}", rect(&ui, "slash-list"), text(&mut ui));
+        key(&mut ui, Key::Tab);
+        assert_eq!(text(&mut ui), "/skills:seo-audit ", "{look:?}");
+
+        // A click writes a command too, and the composer keeps the keyboard.
+        ui.update(|s, _| s.prompt.replace_text("/rel"));
+        ui.frame(0.016);
+        ui.frame(0.016);
+        let (x, y) = ui.find("slash-project:release").expect("the release skill");
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        assert_eq!(text(&mut ui), "/project:release ", "{look:?}");
+
+        // Escape closes the menu and leaves the text; typing on opens it again.
+        ui.update(|s, _| s.prompt.replace_text("/re"));
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("slash-menu").is_some(), "{look:?}");
+        key(&mut ui, Key::Escape);
+        assert!(ui.find("slash-menu").is_none(), "{look:?}: Escape closed it");
+        assert_eq!(text(&mut ui), "/re", "{look:?}");
+        key(&mut ui, Key::Text("v".into()));
+        assert!(ui.find("slash-review").is_some(), "{look:?}: typing on opened it");
+
+        // Return on a command typed in full sends it to the agent as a message.
+        ui.update(|s, _| s.prompt.replace_text("/review"));
+        ui.frame(0.016);
+        ui.frame(0.016);
+        key(&mut ui, Key::Enter);
+        assert_eq!(text(&mut ui), "", "{look:?}: sent");
+    }
 }
 
 #[test]

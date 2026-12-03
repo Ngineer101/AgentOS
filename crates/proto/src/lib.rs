@@ -64,7 +64,9 @@ pub use types::*;
 /// `session.state` event that starts a session's first turn).
 /// 20: an ended, failed or archived session can be started again with its
 /// conversation (`session.resume`).
-pub const PROTOCOL_VERSION: u32 = 20;
+/// 21: the slash commands a session's agent takes, skills included
+/// (`Session::commands`).
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

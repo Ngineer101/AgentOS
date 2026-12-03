@@ -362,11 +362,15 @@ fn row_session(r: &Row) -> rusqlite::Result<Session> {
         },
         pinned_at: r.get(19)?,
         queue_paused: r.get::<_, Option<i64>>(21)?.unwrap_or(0) != 0,
+        commands: match r.get::<_, Option<String>>(22)? {
+            Some(j) => json_parse(&j)?,
+            None => vec![],
+        },
     })
 }
 const SESSION_COLS: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, title, created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state";
 /// [`SESSION_COLS`] to read: the title shown is the user's, else the host's.
-const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused";
+const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused, commands";
 
 fn row_profile(r: &Row) -> rusqlite::Result<AgentProfile> {
     Ok(AgentProfile {
@@ -424,6 +428,7 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     // are never sent again.
     ("prompt_ids", "status", "TEXT"),
     ("sessions", "queue_paused", "INTEGER"),
+    ("sessions", "commands", "TEXT"),
     // Which skills a workspace's sessions get (`WorkspaceSkills`); null is the default.
     ("workspaces", "skills", "TEXT"),
     // Workspace memory on or off (`WorkspaceMemory`); null is the default.
@@ -972,6 +977,14 @@ impl Store {
         self.db().execute(
             "UPDATE sessions SET config_options = ?2 WHERE session_id = ?1",
             params![id, serde_json::to_string(options)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn session_set_commands(&self, id: &str, commands: &[SessionCommand]) -> Result<()> {
+        self.db().execute(
+            "UPDATE sessions SET commands = ?2 WHERE session_id = ?1",
+            params![id, serde_json::to_string(commands)?],
         )?;
         Ok(())
     }
@@ -2174,6 +2187,7 @@ mod tests {
             worktree: None,
             config_options: vec![],
             side_questions: false,
+            commands: vec![],
             pull_request: None,
             pinned_at: None,
             queue_paused: false,

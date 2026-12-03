@@ -424,13 +424,56 @@ pub fn parse_btw(text: &str) -> Option<&str> {
     Some(rest.trim())
 }
 
-/// Slash commands the composer offers as you type "/": the command and what it does.
-pub fn slash_suggestions(text: &str, side_questions: bool) -> Vec<(&'static str, &'static str)> {
-    let mut out = vec![];
-    if side_questions && text.starts_with('/') && !text.contains(char::is_whitespace) && "/btw".starts_with(text) {
-        out.push(("/btw", "Ask a side question without interrupting"));
+/// The key of a command's row in the slash menu.
+pub fn slash_key_of(cmd: &str) -> String {
+    format!("slash-{}", cmd.trim_start_matches('/'))
+}
+
+/// A slash command the composer offers: `/review`, and what it does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlashItem {
+    pub cmd: String,
+    pub what: String,
+}
+
+/// Slash commands the composer offers as you type "/": the app's own `/btw`, then the agent's
+/// (its skills among them), narrowed by what is typed. Names that begin with it come first,
+/// then those with a part that does (`/rel` finds `/project:release`), then the rest that
+/// hold it.
+pub fn slash_suggestions(text: &str, side_questions: bool, commands: &[SessionCommand]) -> Vec<SlashItem> {
+    let Some(typed) = text.strip_prefix('/').filter(|t| !t.contains(char::is_whitespace)) else {
+        return vec![];
+    };
+    let typed = typed.to_lowercase();
+    let rank = |name: &str| {
+        let name = name.to_lowercase();
+        if name.starts_with(&typed) {
+            Some(0)
+        } else if name.split([':', '-', '_', '.']).any(|part| part.starts_with(&typed)) {
+            Some(1)
+        } else if name.contains(&typed) {
+            Some(2)
+        } else {
+            None
+        }
+    };
+    let mut out: Vec<(u8, SlashItem)> = vec![];
+    if side_questions {
+        if let Some(r) = rank("btw") {
+            out.push((r, SlashItem { cmd: "/btw".into(), what: "Ask a side question without interrupting".into() }));
+        }
     }
-    out
+    for c in commands {
+        // The app's own /btw is the one that answers.
+        if side_questions && c.name == "btw" {
+            continue;
+        }
+        if let Some(r) = rank(&c.name) {
+            out.push((r, SlashItem { cmd: format!("/{}", c.name), what: c.description.clone() }));
+        }
+    }
+    out.sort_by_key(|(r, _)| *r);
+    out.into_iter().map(|(_, i)| i).collect()
 }
 
 /// How long a toast stays, not counting time under the pointer.
@@ -789,6 +832,11 @@ pub struct App {
     pub side_closed: HashSet<String>,
     /// The selected side conversation, by session.
     pub side_tab: HashMap<String, String>,
+    /// The command picked in the slash menu with the arrow keys, and the text it was picked
+    /// for: typing on starts from the first again.
+    pub slash_pick: (String, usize),
+    /// The text for which Escape closed the slash menu: it stays closed until the text changes.
+    pub slash_closed: Option<String>,
     /// A new side question waiting for its id, by session.
     pub side_pending: HashMap<String, String>,
     /// The side pane's follow-up field.
@@ -1002,6 +1050,8 @@ pub fn init() -> App {
         browse: Default::default(),
         side_closed: HashSet::new(),
         side_tab: HashMap::new(),
+        slash_pick: (String::new(), 0),
+        slash_closed: None,
         side_pending: HashMap::new(),
         side_prompt: TextEdit::new(""),
         conn_search: TextEdit::new(""),
@@ -1302,6 +1352,55 @@ impl App {
     }
 
     /// The open session.
+    /// The slash menu's commands for what is typed in the open session's composer; none when
+    /// it is closed.
+    pub fn slash_list(&self) -> Vec<SlashItem> {
+        let text = self.prompt.text.as_str();
+        if !text.starts_with('/') || self.slash_closed.as_deref() == Some(text) {
+            return vec![];
+        }
+        self.current().map(|x| slash_suggestions(text, x.side_questions, &x.commands)).unwrap_or_default()
+    }
+
+    /// Which of `n` commands in the slash menu is picked.
+    pub fn slash_picked(&self, n: usize) -> usize {
+        if self.slash_pick.0 == self.prompt.text {
+            self.slash_pick.1.min(n.saturating_sub(1))
+        } else {
+            0
+        }
+    }
+
+    /// A key in the composer while the slash menu is open: the arrows pick a command, Tab and
+    /// Return write it, Escape closes the menu. Whether the key was the menu's.
+    pub fn slash_key(&mut self, key: &rune::Key, tx: &mut rune::Tx) -> bool {
+        let list = self.slash_list();
+        if list.is_empty() {
+            return false;
+        }
+        let at = self.slash_picked(list.len());
+        let step = |by: usize| (at + by) % list.len();
+        match key {
+            rune::Key::Down | rune::Key::Up => {
+                let to = step(if *key == rune::Key::Down { 1 } else { list.len() - 1 });
+                self.slash_pick = (self.prompt.text.clone(), to);
+                tx.scroll_into_view_in("slash-list", slash_key_of(&list[to].cmd));
+                true
+            }
+            // Return on a command typed in full sends it.
+            rune::Key::Enter if list[at].cmd == self.prompt.text => false,
+            rune::Key::Tab | rune::Key::Enter => {
+                self.prompt.replace_text(format!("{} ", list[at].cmd));
+                true
+            }
+            rune::Key::Escape => {
+                self.slash_closed = Some(self.prompt.text.clone());
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn current(&self) -> Option<&Session> {
         match &self.screen {
             Screen::Session(id) => self.session(id),

@@ -31,7 +31,8 @@
 //! `FAKE_AGENT_LOGGED_OUT=1` (fail `session/new` with auth required),
 //! `FAKE_AGENT_PROTOCOL_VERSION` (override the version it reports),
 //! `FAKE_AGENT_CHUNK_MS` (pause between reply chunks), `FAKE_AGENT_NO_FORK=1`
-//! (no `session/fork`).
+//! (no `session/fork`), `FAKE_AGENT_COMMANDS` (the slash commands it tells
+//! of, as ACP's `availableCommands`, instead of its own three).
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -114,6 +115,30 @@ impl Agent {
             "params":{"sessionId":session_id,"update":update}
         }))
         .await;
+    }
+
+    /// The session's slash commands, sent once its setup has been answered
+    /// (as Claude's and Codex's adapters do). `FAKE_AGENT_COMMANDS` is the
+    /// ACP list to send instead; `[]` sends none.
+    fn tell_commands(self: &Arc<Self>, session_id: &str) {
+        let commands = match std::env::var("FAKE_AGENT_COMMANDS") {
+            Ok(j) => serde_json::from_str(&j).unwrap_or(Value::Null),
+            Err(_) => json!([
+                {"name": "compact", "description": "Free up context by summarising the conversation", "input": {"hint": "[instructions]"}},
+                {"name": "project:release", "description": "Cut a release\nSecond line, never shown"},
+                {"name": "skills:seo-audit", "description": "Audit a page for search"},
+                {"name": "/two words", "description": "No client could offer this"},
+                {"name": "compact", "description": "Told twice"}
+            ]),
+        };
+        if commands.as_array().is_none_or(|c| c.is_empty()) {
+            return;
+        }
+        let (agent, session_id) = (self.clone(), session_id.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            agent.update(&session_id, json!({"sessionUpdate": "available_commands_update", "availableCommands": commands})).await;
+        });
     }
 
     async fn request(&self, method: &str, params: Value) -> Result<Value> {
@@ -307,9 +332,11 @@ async fn handle_request(
                         .update(&session_id, json!({"sessionUpdate":kind,"content":{"type":"text","text":item["text"]}}))
                         .await;
                 }
+                agent.tell_commands(&session_id);
                 Ok(json!({"configOptions": options}))
             } else {
                 agent.append_history(&session_id, "system", "created");
+                agent.tell_commands(&session_id);
                 Ok(json!({"sessionId": session_id, "configOptions": options}))
             }
         }

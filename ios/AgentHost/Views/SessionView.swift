@@ -92,6 +92,19 @@ private struct SessionScreen: View {
         return String(t.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The commands to offer for what is typed: `/btw`, the agent's own and
+    /// the session's skills, while the message is a slash and a word.
+    private var slashItems: [SlashItem] {
+        guard canPrompt, let s = session else { return [] }
+        return SlashCommands.suggestions(text: draft, sideQuestions: s.canAskSideQuestions, commands: s.commands ?? [])
+    }
+
+    /// The command the message starts with, shown as a tinted token.
+    private var commandToken: String? {
+        guard let s = session else { return nil }
+        return SlashCommands.leading(text: draft, sideQuestions: s.canAskSideQuestions, commands: s.commands ?? [])
+    }
+
     /// An approval is waiting that the transcript has no card for (the
     /// request event is not loaded yet): show a banner instead.
     private func approvalBannerNeeded(_ rows: [TranscriptRow]) -> Bool {
@@ -285,6 +298,10 @@ private struct SessionScreen: View {
             if model.isDemo, DemoData.requestedScreen == .btw {
                 draft = DemoData.sideDraft
             }
+            if model.isDemo, DemoData.requestedScreen == .slash {
+                draft = "/"
+                promptFocused = true
+            }
             if model.isDemo, DemoData.opensRename {
                 startRename()
             }
@@ -430,6 +447,14 @@ private struct SessionScreen: View {
                     onStop: { stopDictation() }
                 )
             } else {
+                let commands = slashItems
+                if !commands.isEmpty {
+                    // A tap writes the command; what it should act on is typed after it.
+                    SlashCommandList(items: commands) { item in
+                        draft = item.command + " "
+                        promptFocused = true
+                    }
+                }
                 composerBox
             }
         }
@@ -468,8 +493,9 @@ private struct SessionScreen: View {
 
     /// One rounded box with only what you act on: the attachments, the
     /// field, and a row with attach, dictate, the model and send. (Where
-    /// the session works is in the title and its menu.) A side question's
-    /// leading `/btw` is shown as a tinted token in the field.
+    /// the session works is in the title and its menu.) A leading command
+    /// (`/btw`, one of the agent's, a skill) is shown as a tinted token in
+    /// the field.
     private var composerBox: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         let hasChips = !composer.attachments.isEmpty
@@ -485,7 +511,7 @@ private struct SessionScreen: View {
                 placeholder: placeholder,
                 isEnabled: canPrompt,
                 insets: UIEdgeInsets(top: hasChips ? 6 : 13, left: 16, bottom: 6, right: 16),
-                tokenPrefix: session?.canAskSideQuestions == true ? "/btw" : nil,
+                tokenPrefix: commandToken,
                 onPasteItems: canAttach ? { providers in
                     reportSkipped(composer.addItemProviders(providers, model: model))
                 } : nil
@@ -2072,6 +2098,60 @@ struct EffortSlider: View {
 }
 
 // MARK: - Side questions
+
+/// The slash commands for what is typed, in a box over the message box: a
+/// row each, at most four and a half rows tall (the half says there are
+/// more), then it scrolls.
+struct SlashCommandList: View {
+    let items: [SlashItem]
+    let onPick: (SlashItem) -> Void
+
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 52
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        onPick(item)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.command)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if !item.what.isEmpty {
+                                Text(item.what)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.what.isEmpty ? item.command : "\(item.command), \(item.what)")
+                    .overlay(alignment: .bottom) {
+                        if index < items.count - 1 {
+                            Divider().padding(.leading, 16)
+                        }
+                    }
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(CGFloat(items.count), 4.5) * rowHeight)
+        .background(Color(uiColor: .secondarySystemBackground), in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Commands")
+    }
+}
 
 /// Side conversations (`/btw`): one tab each, the question, the streamed
 /// answer and a field for follow-ups. Asked in a fork of the conversation,

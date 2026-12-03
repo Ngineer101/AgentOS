@@ -253,6 +253,7 @@ impl SessionManager {
             worktree: worktree.as_ref().map(|(w, _)| w.clone()),
             config_options: vec![],
             side_questions: false,
+            commands: vec![],
             pull_request: None,
             pinned_at: None,
             queue_paused: false,
@@ -783,6 +784,43 @@ fn config_choice_key(agent: AgentKind, profile_id: Option<&str>, config_id: &str
         agent.as_str(),
         profile_id.unwrap_or("")
     )
+}
+
+/// ACP `availableCommands`: the slash commands the agent takes, skills
+/// included. Names a client could not offer after a "/" are left out, and
+/// what is kept is cut to a size worth sending to every client.
+pub fn parse_commands(v: &Value) -> Vec<SessionCommand> {
+    const MOST: usize = 500;
+    fn line(s: &str, most: usize) -> String {
+        let l = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+        if l.chars().count() > most {
+            let mut cut: String = l.chars().take(most - 1).collect();
+            cut.push('…');
+            cut
+        } else {
+            l.to_string()
+        }
+    }
+    let mut out: Vec<SessionCommand> = vec![];
+    for c in v.as_array().map(Vec::as_slice).unwrap_or_default() {
+        let name = c["name"].as_str().unwrap_or_default().trim().trim_start_matches('/');
+        if name.is_empty()
+            || name.chars().count() > 100
+            || name.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+            || out.iter().any(|o| o.name == name)
+        {
+            continue;
+        }
+        out.push(SessionCommand {
+            name: name.to_string(),
+            description: line(c["description"].as_str().unwrap_or_default(), 300),
+            hint: c["input"]["hint"].as_str().map(|h| line(h, 100)).filter(|h| !h.is_empty()),
+        });
+        if out.len() == MOST {
+            break;
+        }
+    }
+    out
 }
 
 /// ACP `configOptions`: the `select` ones (grouped choices flattened), less
@@ -1616,6 +1654,12 @@ impl Actor {
                 .session_set_side_questions(&self.session.session_id, can_fork)?;
             self.session.side_questions = can_fork;
         }
+        // This agent tells its commands afresh: skills may have changed
+        // since the last one ran.
+        if !self.session.commands.is_empty() {
+            self.ctx.store.session_set_commands(&self.session.session_id, &[])?;
+            self.session.commands.clear();
+        }
         let can_load = init["agentCapabilities"]["loadSession"]
             .as_bool()
             .unwrap_or(false);
@@ -1722,6 +1766,21 @@ impl Actor {
             tracing::error!(session = %self.session.session_id, "store config options: {e}");
         }
         self.session.config_options = opts;
+        // While starting, the change goes out with the session becoming idle.
+        if self.state != SessionState::Starting {
+            self.ctx.publish_session(&self.session.session_id);
+        }
+    }
+
+    /// Store the agent's slash commands as it reports them, and tell clients.
+    fn set_commands(&mut self, commands: Vec<SessionCommand>) {
+        if commands == self.session.commands {
+            return;
+        }
+        if let Err(e) = self.ctx.store.session_set_commands(&self.session.session_id, &commands) {
+            tracing::error!(session = %self.session.session_id, "store commands: {e}");
+        }
+        self.session.commands = commands;
         // While starting, the change goes out with the session becoming idle.
         if self.state != SessionState::Starting {
             self.ctx.publish_session(&self.session.session_id);
@@ -2792,8 +2851,13 @@ impl Actor {
                         return;
                     }
                 }
-                if !self.loading {
-                    self.on_update(&n.params["update"]).await;
+                let u = &n.params["update"];
+                // Replaying a conversation (`session/load`) writes nothing
+                // to the log, but the commands told meanwhile are today's.
+                if u["sessionUpdate"] == "available_commands_update" {
+                    self.set_commands(parse_commands(&u["availableCommands"]));
+                } else if !self.loading {
+                    self.on_update(u).await;
                 }
             }
             Incoming::Notification(_) => {}
