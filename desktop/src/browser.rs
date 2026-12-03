@@ -733,6 +733,14 @@ impl App {
         if let Some(u) = url {
             p["url"] = json!(u);
         }
+        // A blank tab starts with an empty address field, as a browser's does, not the last
+        // page's address (the field is not refilled from that page meanwhile).
+        if p.get("url").is_none() {
+            let focused = self.web.url.focused;
+            self.web.url = TextEdit::new("");
+            self.web.url.focused = focused;
+            self.web.url_of = self.browser_tab().map(|t| (t.tab_id.clone(), t.url.clone()));
+        }
         self.web.opening = true;
         self.call(Tag::BrowserOpened, m::BROWSER_OPEN, p);
     }

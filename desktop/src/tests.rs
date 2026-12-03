@@ -4043,6 +4043,7 @@ fn the_browser_keeps_every_tab_sharp_and_its_tabs_behave_like_a_browsers() {
     click(&mut ui, "browser-view");
     key(&mut ui, Key::Command('t'), ctrl);
     assert!(get(&mut ui, |s| s.web.opening && s.web.url.focused), "a new tab is opening, and the address field has the keyboard");
+    assert!(get(&mut ui, |s| s.web.url.text.is_empty()), "and is empty, not the last page's address");
     // The tabs' keys work from the address field too.
     key(&mut ui, Key::Tab, Mods { ctrl: true, ..none });
     assert_eq!(front(&mut ui).as_deref(), Some("tab_agent"), "next tab, round the end, from the address field");
