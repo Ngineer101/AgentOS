@@ -106,17 +106,29 @@ pub fn pane(s: &App, shown: PanelTab, t: &Theme, k: &Kit) -> El {
 
 fn tab_button(t: &Theme, tab: PanelTab, on: bool, count: Option<usize>) -> El {
     let mac = t.mac();
+    // An icon each, named by its tooltip (with the key that shows it).
+    let keys = match tab {
+        PanelTab::Terminal => Some(crate::commands::Cmd::ToggleTerminal),
+        PanelTab::Browser => Some(crate::commands::Cmd::ToggleBrowser),
+        PanelTab::Changes => Some(crate::commands::Cmd::ToggleChanges),
+        PanelTab::Files => Some(crate::commands::Cmd::ToggleFiles),
+        PanelTab::Side => Some(crate::commands::Cmd::ToggleSide),
+    };
+    let side = if mac { 28.0 } else { 34.0 };
     let mut r = row()
         .key(tab.key())
-        .h(if mac { 26.0 } else { 32.0 })
-        .gap(6.0)
-        .px(if mac { 9.0 } else { 10.0 })
-        .center_y()
+        .h(side)
+        .min_w(side)
+        .gap(5.0)
+        .px(if mac { 7.0 } else { 9.0 })
+        .center()
         .radius(t.btn_radius)
         .role("tab")
         .label(tab.title())
+        .help(tab.title())
         .checked(on)
         .focusable(true)
+        .press_scale(crate::look::PRESS_SCALE)
         .on_press_tx(move |s: &mut App, tx: &mut Tx| {
             s.show_panel(tab);
             if tab == PanelTab::Terminal {
@@ -126,12 +138,14 @@ fn tab_button(t: &Theme, tab: PanelTab, on: bool, count: Option<usize>) -> El {
                 tx.focus("browser-view", false);
             }
         })
-        .child(icon(tab.glyph(), 12.0).color(if on { t.text } else { t.text2 }))
-        .child(text(tab.title()).font(TextStyle::new(t.fs, if on { MEDIUM } else { 400.0 })).color(if on { t.text } else { t.text2 }));
-    if let Some(n) = count {
-        r = r.child(text(n.to_string()).key("count").font(TextStyle::new(t.fs, 400.0)).color(t.text2));
+        .child(icon(tab.glyph(), if mac { 14.0 } else { 16.0 }).color(if on { t.text } else { t.text2 }));
+    if let Some(k) = keys {
+        r = t.help_keys(r, &crate::commands::label(t.look, k));
     }
-    if on { r.fill(Color::WHITE.alpha(0.10)) } else { r.hover(Color::WHITE.alpha(0.05)) }
+    if let Some(n) = count {
+        r = r.child(text(n.to_string()).key("count").font(TextStyle::new(t.fs_small, MEDIUM)).color(if on { t.text } else { t.text2 }));
+    }
+    if on { r.fill(Color::WHITE.alpha(0.12)) } else { r.hover(Color::WHITE.alpha(0.08)).press(Color::WHITE.alpha(0.14)) }
 }
 
 /// The panel's leading edge: drag it to make the tab on screen wider or narrower (kept

@@ -882,11 +882,11 @@ fn proposal_row(s: &App, t: &Theme, p: &MemoryProposal) -> El {
     if busy {
         buttons = buttons.child(t.faint("Saving…"));
     } else {
-        buttons = buttons.child(t.small_button("Accept", move |s| s.resolve_proposal(&ia, true)).key(format!("proposal-accept-{id}")));
+        buttons = buttons.child(t.icon_action_tinted(&ic::CHECK, "Accept", t.ok, move |s: &mut App, _: &mut Tx| s.resolve_proposal(&ia, true)).key(format!("proposal-accept-{id}")));
         if p.action != ProposalAction::Retire {
-            buttons = buttons.child(t.small_button("Edit", move |s| s.edit_proposal(&ie)).key(format!("proposal-edit-{id}")));
+            buttons = buttons.child(t.icon_act(&ic::PENCIL, "Edit before accepting", move |s| s.edit_proposal(&ie)).key(format!("proposal-edit-{id}")));
         }
-        buttons = buttons.child(t.small_button("Reject", move |s| s.resolve_proposal(&ir, false)).key(format!("proposal-reject-{id}")));
+        buttons = buttons.child(t.icon_act(&ic::CROSS, "Reject", move |s| s.resolve_proposal(&ir, false)).key(format!("proposal-reject-{id}")));
     }
     pad(t, c.child(buttons))
 }
@@ -1007,7 +1007,7 @@ pub fn undo_line(s: &App, memory_id: &str, t: &Theme) -> El {
             r = r.child(t.faint("Undoing…"));
         } else {
             let id = memory_id.to_string();
-            r = r.child(t.small_button("Undo", move |s| s.undo_memory_save(&id)).key(format!("memory-undo-{memory_id}")).help("Remove it from memory, and bring back what it replaced"));
+            r = r.child(t.icon_act(&ic::UNDO, "Undo: remove it from memory, and bring back what it replaced", move |s| s.undo_memory_save(&id)).key(format!("memory-undo-{memory_id}")));
         }
     }
     r

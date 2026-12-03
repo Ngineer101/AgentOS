@@ -95,6 +95,23 @@ icon!(UNPIN, "ah-unpin", 14.0, r#"<path d="M5 1.6h4l-.5 3.5 2.4 2.3v1.1H3.1V7.4l
 icon!(ARCHIVE, "ah-archive", 14.0, r#"<rect x="1.5" y="2.3" width="11" height="3.2" rx="0.9" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M2.6 5.5v5.4a1.1 1.1 0 0 0 1.1 1.1h6.6a1.1 1.1 0 0 0 1.1-1.1V5.5M5.6 8h2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/>"#);
 icon!(FOLDER_PLUS, "ah-folder-plus", 15.0, r#"<path d="M1 3.5a1.4 1.4 0 0 1 1.4-1.4h3l1.4 1.5h5.2a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H2.4A1.4 1.4 0 0 1 1 11z" stroke="currentColor" stroke-width="1.25" fill="none"/><path d="M7.2 5.9v4M5.2 7.9h4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#);
 
+// The "Desktop v4" set: 16 pt line icons for what used to be words in buttons.
+icon!(DOWNLOAD, "ah-download", 16.0, r#"<path d="M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(KEY, "ah-key", 16.0, r#"<path d="M7.9 10.8a2.7 2.7 0 1 1-5.4 0a2.7 2.7 0 0 1 5.4 0zM7.1 8.9l5.9-5.9M11.2 4.8l1.6 1.6M9.4 6.6l1.3 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(PENCIL, "ah-pencil", 16.0, r#"<path d="M10.8 2.7l2.5 2.5L5.6 12.9l-3.1.6.6-3.1zM9.3 4.2l2.5 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(EXTERNAL, "ah-external", 16.0, r#"<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M11.5 9.5v2.6a1.4 1.4 0 0 1-1.4 1.4H3.9a1.4 1.4 0 0 1-1.4-1.4V5.9a1.4 1.4 0 0 1 1.4-1.4h2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(SIGN_IN, "ah-sign-in", 16.0, r#"<path d="M9.5 2.5h2.6a1.4 1.4 0 0 1 1.4 1.4v8.2a1.4 1.4 0 0 1-1.4 1.4H9.5M2.5 8h7M6.8 5.3L9.5 8l-2.7 2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(SIGN_OUT, "ah-sign-out", 16.0, r#"<path d="M6.5 2.5H3.9a1.4 1.4 0 0 0-1.4 1.4v8.2a1.4 1.4 0 0 0 1.4 1.4h2.6M6.5 8h7M10.8 5.3L13.5 8l-2.7 2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(SPLIT, "ah-split", 16.0, r#"<path d="M4 3h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(UNIFIED, "ah-unified", 16.0, r#"<path d="M4 3h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 6.5h6M5 9.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(KEYBOARD, "ah-keyboard", 16.0, r#"<path d="M3.5 4h9a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM4.5 6.8h.01M7 6.8h.01M9.5 6.8h.01M12 6.8h.01M5.5 9.5h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(EYE, "ah-eye", 16.0, r#"<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8zM10 8a2 2 0 1 1-4 0a2 2 0 0 1 4 0z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(FILTER, "ah-filter", 16.0, r#"<path d="M2.5 4h11M4.5 8h7M6.5 12h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(LINK, "ah-link", 16.0, r#"<path d="M6.8 9.2a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-.9.9M9.2 6.8a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l.9-.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(UNDO, "ah-undo", 16.0, r#"<path d="M5.3 2.7L2.5 5.5l2.8 2.8M2.5 5.5h6.8a3.75 3.75 0 0 1 0 7.5H6.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(QR, "ah-qr", 16.0, r#"<path d="M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h1.5v1.5H9.5zM13.5 9.5v.01M13.5 13.5v.01M9.5 13.5h1.5M13 11.5h.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+icon!(COMMAND, "ah-command", 16.0, r#"<path d="M5.5 5.5h5v5h-5zM5.5 5.5V4A1.5 1.5 0 1 0 4 5.5zM10.5 5.5H12A1.5 1.5 0 1 0 10.5 4zM10.5 10.5V12a1.5 1.5 0 1 0 1.5-1.5zM5.5 10.5H4A1.5 1.5 0 1 0 5.5 12z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+
 // The agents' own marks (assets/agents/, from LobeHub's icon set), in their element's colour:
 // the badge's ink on its brand tile, or the model chip's text colour.
 macro_rules! agent_logo {

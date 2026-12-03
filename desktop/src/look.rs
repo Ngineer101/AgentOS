@@ -30,6 +30,8 @@ impl Look {
 
 /// The heaviest weight the app's own labels use: titles, headings, a selected row. Content
 /// keeps its bold (Markdown, the terminal). Never bold (600 and up): heavy in Linux's fonts.
+/// How far a button sinks while it is pressed.
+pub const PRESS_SCALE: f32 = 0.97;
 pub const MEDIUM: f32 = 500.0;
 
 fn c(h: &str) -> Color {
@@ -314,6 +316,15 @@ impl Theme {
             Btn::Destructive => (c("#c01c28").alpha(0.35), c("#ff7b63"), self.text2),
             Btn::Flat => (Color::TRANSPARENT, self.accent_text, self.text3),
         };
+        // Raised a little: lighter at the top than the bottom, as lit from above.
+        let lit = match kind {
+            Btn::Default | Btn::Destructive if self.mac() => Some((white(0.13), white(0.09))),
+            Btn::Default => Some((white(0.12), white(0.09))),
+            Btn::Primary if self.mac() => Some((c("#2491ff"), c("#0a84ff"))),
+            Btn::Primary => Some((c("#4a92e8"), c("#3584e4"))),
+            Btn::Destructive => Some((c("#cf2e39").alpha(0.45), c("#c01c28").alpha(0.35))),
+            Btn::Flat => None,
+        };
         let weight = if self.mac() { 400.0 } else { MEDIUM };
         let size = if self.mac() { 13.0 } else { 14.0 };
         let mut b = row()
@@ -328,9 +339,10 @@ impl Theme {
             .focusable(true)
             .hover(white(0.07))
             .press(white(0.12))
+            .press_scale(PRESS_SCALE)
             .child(text(t.to_string()).font(TextStyle::new(size, weight)).color(ink));
-        if self.mac() && kind != Btn::Flat {
-            b = b.box_shadow(rune::Shadow { y: 0.5, color: white(if kind == Btn::Primary { 0.3 } else { 0.15 }), inset: true, ..Default::default() });
+        if let Some((top, bottom)) = lit {
+            b = b.gradient(top, bottom).shadow(1.0, 2.0, black(0.30)).box_shadow(rune::Shadow { y: 1.0, color: white(if kind == Btn::Primary { 0.22 } else if self.mac() { 0.06 } else { 0.05 }), inset: true, ..Default::default() });
         }
         if let Some(h) = hint {
             b = b.child(text(h.to_string()).font(TextStyle::new(if self.mac() { 11.0 } else { 12.0 }, 400.0)).color(hint_ink)).shortcut_hint(h.to_string());
@@ -358,12 +370,15 @@ impl Theme {
             .center_y()
             .radius(self.btn_radius)
             .fill(self.control)
-            .box_shadow(rune::Shadow { y: 0.5, color: white(0.15), inset: true, ..Default::default() })
+            .gradient(white(0.13), white(0.09))
+            .shadow(1.0, 2.0, black(0.30))
+            .box_shadow(rune::Shadow { y: 1.0, color: white(0.06), inset: true, ..Default::default() })
             .role("button")
             .label(t.to_string())
             .focusable(true)
             .hover(white(0.07))
             .press(white(0.12))
+            .press_scale(PRESS_SCALE)
             .child(text(t.to_string()).font(TextStyle::new(12.0, 400.0)).color(if danger { self.danger } else { self.text }))
     }
     /// A borderless icon button (toolbar, composer).
@@ -393,12 +408,36 @@ impl Theme {
     pub fn icon_button(&self, i: &'static Icon, size: f32, label: &str, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
         self.icon_button_tinted(i, size, label, if self.mac() { self.text2 } else { self.text }, f)
     }
+    /// [`Self::icon_button`] for a command: its tooltip shows the command's keys.
+    pub fn icon_button_cmd(&self, i: &'static Icon, size: f32, label: &str, cmd: crate::commands::Cmd, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+        self.help_keys(self.icon_button(i, size, label, f), &crate::commands::label(self.look, cmd))
+    }
     /// [`Self::icon_button`] with its icon in `ink` (the accent for the main action, red for
     /// one that can't be undone).
     pub fn icon_button_tinted(&self, i: &'static Icon, size: f32, label: &str, ink: Color, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-        let (w, h) = if self.mac() { (30.0, 28.0) } else { (34.0, 34.0) };
+        let side = if self.mac() { 28.0 } else { 34.0 };
+        self.icon_el(i, size, side, label, ink).on_press_tx(f)
+    }
+    /// A smaller icon button for an action inside a row or a card (Edit, Remove, Copy), where
+    /// a word in a bezel used to be. Its name is its tooltip and what a screen reader says.
+    pub fn icon_action(&self, i: &'static Icon, label: &str, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+        self.icon_action_tinted(i, label, self.text2, f)
+    }
+    pub fn icon_action_tinted(&self, i: &'static Icon, label: &str, ink: Color, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+        let side = if self.mac() { 24.0 } else { 30.0 };
+        self.icon_el(i, if self.mac() { 14.0 } else { 16.0 }, side, label, ink).on_press_tx(f)
+    }
+    /// [`Self::icon_action`] for a handler that needs no `Tx`, as the word buttons it replaces took.
+    pub fn icon_act(&self, i: &'static Icon, label: &str, f: impl Fn(&mut App) + 'static) -> El {
+        self.icon_action(i, label, move |s: &mut App, _: &mut Tx| f(s))
+    }
+    /// [`Self::icon_act`] in red, for what can't be undone.
+    pub fn icon_act_danger(&self, i: &'static Icon, label: &str, f: impl Fn(&mut App) + 'static) -> El {
+        self.icon_action_tinted(i, label, self.danger, move |s: &mut App, _: &mut Tx| f(s))
+    }
+    fn icon_el(&self, i: &'static Icon, size: f32, side: f32, label: &str, ink: Color) -> El {
         row()
-            .size(w, h)
+            .size(side, side)
             .center()
             .radius(self.btn_radius)
             .role("button")
@@ -407,8 +446,37 @@ impl Theme {
             .focusable(true)
             .hover(white(0.08))
             .press(white(0.14))
-            .on_press_tx(f)
+            .press_scale(PRESS_SCALE)
             .child(icon(i, size).color(ink))
+    }
+
+    /// `e`'s tooltip with `keys` after its words, as key caps: "Ctrl+Shift+N" is three,
+    /// "⌥⌘A" one. Nothing for a command without keys.
+    pub fn help_keys(&self, e: El, keys: &str) -> El {
+        let caps: Vec<String> = keys.split('+').map(str::trim).filter(|k| !k.is_empty()).map(str::to_string).collect();
+        if caps.is_empty() { e } else { e.help_keys(caps) }
+    }
+
+    /// How tooltips look and behave, the same on both systems: the name and its keys in a
+    /// small dark panel, after a pause the first time and at once on the next button along
+    /// or when the keyboard reaches one.
+    pub fn help_look(&self) -> rune::HelpLook {
+        let mac = self.mac();
+        let (pad_x, pad_y) = if mac { (8.0, 4.0) } else { (10.0, 6.0) };
+        rune::HelpLook::system(true)
+            .fill(if mac { c("#3e3e42").alpha(0.97) } else { c("#141416").alpha(0.94) })
+            .ink(self.text)
+            .ring(if mac { 0.5 } else { 1.0 }, white(if mac { 0.15 } else { 0.08 }))
+            .radius(if mac { 6.0 } else { 8.0 })
+            .padding(pad_x, pad_y)
+            .font(TextStyle::new(if mac { 12.0 } else { 13.0 }, 400.0))
+            .keycaps(white(0.14), self.text2, TextStyle::new(11.0, MEDIUM), false)
+            .keycap_shape(16.0, 4.0, 4.0, 3.0, 8.0)
+            .delay(0.45)
+            .skip_delay(0.3)
+            .on_focus(true)
+            .fade(0.125, 0.075, 0.97)
+            .shadows([Shadow { y: 1.0, blur: 2.0, color: black(0.35), ..Shadow::default() }, Shadow { y: 6.0, blur: 20.0, color: black(0.28), ..Shadow::default() }])
     }
 
     /// An on/off switch.

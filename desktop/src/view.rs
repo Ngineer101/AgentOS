@@ -16,6 +16,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         t.sidebar_w = w;
     }
     let k = t.kit();
+    cx.help_look(t.help_look());
     let mut body = row().key("body").w_full().h_full().min_h(0.0).fill(t.window);
     if let Some(tab) = s.settings {
         // Settings take the window: their sidebar and page in place of the sessions', and no
@@ -1157,7 +1158,7 @@ fn status_strips(s: &App, t: &Theme) -> El {
             let id = id.clone();
             banner = banner.child(t.small_button("Resume", move |s| s.resume_session(&id)).key("resume").help("Unarchive it and carry on where it stopped"));
         }
-        c = c.child(banner.child(t.small_button("Unarchive", move |s| s.unarchive(&id)).key("unarchive")));
+        c = c.child(banner.child(t.icon_act(&ic::REOPEN, "Unarchive", move |s| s.unarchive(&id)).key("unarchive")));
     }
     c
 }

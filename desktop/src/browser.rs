@@ -868,7 +868,7 @@ pub fn body(s: &App, t: &Theme) -> El {
         None if info.is_some_and(|b| b.window) => note(&format!(
             "{ws_name}'s browser is open in a window of its own, for sign-ins the browser itself asks about: a passkey, a security key, a phone. Sign in there, then close that window. The page comes back here signed in, and agents can use the browser again."
         ))
-        .child(t.small_button("Close the Window", |s| s.browser_close_window()).key("browser-window-close")),
+        .child(t.icon_act(&ic::CLOSE, "Close the browser window", |s| s.browser_close_window()).key("browser-window-close")),
         None => {
             let msg = if s.web.opening {
                 "Opening…".to_string()
@@ -927,7 +927,7 @@ pub fn body(s: &App, t: &Theme) -> El {
                 .center_y()
                 .border_sides([0.0, 0.0, 0.5, 0.0], t.sep)
                 .child(text(format!("Allowing every site {} asks for, in {ws_name}.", clip(site, 40))).font(t.font_small()).color(t.text2).truncate().grow(1.0).min_w(0.0))
-                .child(t.small_button("Stop", |s| s.browser_allow_all_stop()).key("browser-allow-all-stop")),
+                .child(t.icon_act(&ic::STOP, "Stop allowing everything", |s| s.browser_allow_all_stop()).key("browser-allow-all-stop")),
         );
     }
     body = body.child(page);
@@ -947,7 +947,7 @@ pub fn body(s: &App, t: &Theme) -> El {
                 .gap(6.0)
                 .center_y()
                 .child(text(format!("Not allowed in {ws_name}: {hosts}{more}")).font(t.font_small()).color(t.text2).truncate().grow(1.0).min_w(0.0))
-                .child(t.small_button("Ask Again", |s| s.browser_ask_again()).key("browser-ask-again")),
+                .child(t.icon_act(&ic::REFRESH, "Ask again", |s| s.browser_ask_again()).key("browser-ask-again")),
         ));
     }
     if let Some(x) = tab.filter(|x| x.session_id.is_some()) {
@@ -966,8 +966,8 @@ pub fn body(s: &App, t: &Theme) -> El {
             .gap(6.0)
             .center_y()
             .child(text(format!("Sign-ins are kept for {ws_name}.")).font(t.font_small()).color(t.text3).truncate().grow(1.0).min_w(0.0))
-            .child(t.small_button("Open in a Window", |s| s.browser_open_window()).key("browser-window").disabled(info.is_some_and(|b| b.window)))
-            .child(t.small_button("Sign Out Everywhere…", |s| s.web.confirm_clear = true).key("browser-clear"))
+            .child(t.icon_act(&ic::EXTERNAL, "Open in a window", |s| s.browser_open_window()).key("browser-window").disabled(info.is_some_and(|b| b.window)))
+            .child(t.icon_act(&ic::SIGN_OUT, "Sign out everywhere…", |s| s.web.confirm_clear = true).key("browser-clear"))
     };
     body.child(foot("browser-foot", clear.w_full()))
 }

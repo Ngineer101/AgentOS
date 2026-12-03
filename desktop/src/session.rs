@@ -1062,7 +1062,7 @@ fn media_controls(s: &App, t: &Theme) -> El {
                 .child(t.dot(t.danger, 8.0))
                 .child(text(format!("{}:{:02}", secs / 60, secs % 60)).font(TextStyle::new(t.fs, MEDIUM)).color(t.text))
                 .child(row().w(60.0).h(4.0).radius(2.0).fill(Color::WHITE.alpha(0.12)).child(el().w(60.0 * level).h(4.0).radius(2.0).fill(t.text)))
-                .child(t.small_button("Discard", |s| s.mic_cancel()))
+                .child(t.icon_act(&ic::TRASH, "Discard the dictation", |s| s.mic_cancel()))
         }
         Mic::Transcribing => row().key("transcribing").gap(8.0).px(6.0).center_y().child(t.small(if s.live.is_some() { "Finishing…" } else { "Transcribing…" })),
         Mic::Idle => {
@@ -1194,30 +1194,26 @@ pub fn reply_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
     let (top, bottom) = (vp[1], vp[1] + vp[3]);
     let rects: Vec<[f32; 4]> = cx.selection_rects().into_iter().filter(|r| r[1] + r[3] > top && r[1] < bottom).collect();
     let (first, last) = (rects.first()?, rects.last()?);
-    let (w, h) = (if t.mac() { 74.0 } else { 82.0 }, if t.mac() { 26.0 } else { 30.0 });
+    let h = if t.mac() { 28.0 } else { 32.0 };
+    let w = h;
     let above = first[1] - h - 6.0;
     let y = if above >= top { above } else { (last[1] + last[3] + 6.0).min(bottom - h) };
     let x = first[0].min(vp[0] + vp[2] - w - 8.0).max(vp[0] + 8.0);
     Some(
-        row()
+        t.floating(row(), 2)
             .key("reply-selection")
-            .h(h)
-            .gap(6.0)
-            .px(10.0)
-            .center_y()
+            .size(w, h)
+            .center()
             .radius(h / 2.0)
-            .fill(t.sheet)
-            .border(if t.mac() { 0.5 } else { 1.0 }, t.card_border)
-            .shadow(4.0, 14.0, Color::BLACK.alpha(0.3))
             .role("button")
             .label("Reply to the selected text")
-            .help("Quote this in your message, to reply to it")
+            .help("Reply: quote this in your message")
             .hover(Color::WHITE.alpha(0.08))
             .press(Color::WHITE.alpha(0.14))
+            .press_scale(crate::look::PRESS_SCALE)
             .keeps_text_selection()
             .on_press_tx(|s: &mut App, tx: &mut Tx| s.reply_to_selection(tx))
-            .child(icon(&ic::REPLY, 13.0).color(t.text))
-            .child(text("Reply").font(TextStyle::new(t.fs_small, 500.0)).color(t.text))
+            .child(icon(&ic::REPLY, 14.0).color(t.text))
             .pin(Some(x.round()), Some(y.round()), None, None),
     )
 }
@@ -1229,29 +1225,23 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
         return None;
     }
     let vp = cx.layout_with("transcript", |r| r)?;
-    let (w, h) = (if t.mac() { 76.0 } else { 84.0 }, if t.mac() { 26.0 } else { 30.0 });
+    let h = if t.mac() { 28.0 } else { 32.0 };
+    let w = h;
     let x = vp[0] + (vp[2] - w) / 2.0;
     let y = vp[1] + 10.0;
-    let tip = format!("Scroll to the first message ({})", crate::commands::label(s.look, crate::commands::Cmd::ScrollTop));
     Some(
-        row()
+        t.help_keys(t.floating(row(), 2).help("Scroll to the first message"), &crate::commands::label(s.look, crate::commands::Cmd::ScrollTop))
             .key("to-top")
-            .w(w)
-            .h(h)
-            .gap(5.0)
+            .size(w, h)
             .center()
             .radius(h / 2.0)
-            .fill(t.sheet)
-            .border(if t.mac() { 0.5 } else { 1.0 }, t.card_border)
-            .shadow(4.0, 14.0, Color::BLACK.alpha(0.3))
             .role("button")
             .label("Scroll to top")
-            .help(tip)
             .hover(Color::WHITE.alpha(0.08))
             .press(Color::WHITE.alpha(0.14))
+            .press_scale(crate::look::PRESS_SCALE)
             .on_press_tx(|s: &mut App, tx: &mut Tx| s.scroll_transcript(true, tx))
-            .child(icon(&ic::ARROW_UP, 12.0).color(t.text))
-            .child(text("Top").font(TextStyle::new(t.fs_small, 500.0)).color(t.text))
+            .child(icon(&ic::ARROW_UP, 13.0).color(t.text))
             .pin(Some(x.round()), Some(y.round()), None, None),
     )
 }
@@ -1528,8 +1518,8 @@ fn queued_line(session: &str, seq: i64, can_change: bool, t: &Theme) -> El {
     if can_change {
         let (a, b) = (session.to_string(), session.to_string());
         r = r
-            .child(t.small_button("Edit", move |s: &mut App| s.remove_waiting(&a, seq, true)).key(format!("queued-edit-{seq}")))
-            .child(t.small_button("Remove", move |s: &mut App| s.remove_waiting(&b, seq, false)).key(format!("queued-remove-{seq}")));
+            .child(t.icon_act(&ic::PENCIL, "Edit this message", move |s: &mut App| s.remove_waiting(&a, seq, true)).key(format!("queued-edit-{seq}")))
+            .child(t.icon_act(&ic::TRASH, "Remove this message", move |s: &mut App| s.remove_waiting(&b, seq, false)).key(format!("queued-remove-{seq}")));
     }
     r
 }
@@ -1540,7 +1530,7 @@ fn not_sent_line(session: &str, seq: i64, again: bool, t: &Theme) -> El {
     let mut r = row().gap(8.0).center_y().child(fate_label("Not sent", t));
     if again {
         let a = session.to_string();
-        r = r.child(t.small_button("Send Again", move |s: &mut App| s.send_again(&a, seq)).key(format!("send-again-{seq}")));
+        r = r.child(t.icon_act(&ic::REFRESH, "Send again", move |s: &mut App| s.send_again(&a, seq)).key(format!("send-again-{seq}")));
     }
     r
 }
@@ -1555,7 +1545,7 @@ fn held_line(session: &str, n: usize, t: &Theme) -> El {
         .center_y()
         .child(el().grow(1.0))
         .child(fate_label(&what, t))
-        .child(t.small_button("Send Now", move |s: &mut App| s.act("Send the waiting messages", m::SESSION_QUEUE_RESUME, json!({"session_id": a}), Refresh::None)).key("queue-resume"))
+        .child(t.icon_act(&ic::SEND, "Send the waiting messages now", move |s: &mut App| s.act("Send the waiting messages", m::SESSION_QUEUE_RESUME, json!({"session_id": a}), Refresh::None)).key("queue-resume"))
 }
 
 fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: &HashMap<&str, &Event>, t: &Theme, k: &Kit) -> Option<El> {
