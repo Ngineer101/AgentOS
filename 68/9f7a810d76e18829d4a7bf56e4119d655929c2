@@ -1,0 +1,19 @@
+crates/host/src/login.rs
+  s_cad23d483c3985::t_e431b58e701729 462-466
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "689f7a810d76e18829d4a7bf56e4119d655929c2",
+  "prompts": {},
+  "sessions": {
+    "s_cad23d483c3985": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_cad23d483c3985",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
