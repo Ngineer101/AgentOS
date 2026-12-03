@@ -1,0 +1,21 @@
+desktop/src/browser.rs
+  s_007dad7e443b20::t_1c33bd3f673269 736-743
+desktop/src/tests.rs
+  s_007dad7e443b20::t_57d790ca23aafb 4046
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d4d3c71057c5d6debffbff2857fd262efeb47c10",
+  "prompts": {},
+  "sessions": {
+    "s_007dad7e443b20": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_007dad7e443b20",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
