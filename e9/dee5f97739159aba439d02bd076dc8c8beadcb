@@ -1,0 +1,23 @@
+crates/host/src/browser/agent.rs
+  s_b5e2aff5c663e6::t_3c6f0e14cc616a 502
+crates/host/src/browser/mod.rs
+  s_b5e2aff5c663e6::t_e7a94d7ceb2f8f 237-239,391-395,696-708,1147-1149,1358,1523
+desktop/src/browser.rs
+  s_b5e2aff5c663e6::t_252d728e32b5a1 670-676
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e9dee5f97739159aba439d02bd076dc8c8beadcb",
+  "prompts": {},
+  "sessions": {
+    "s_b5e2aff5c663e6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_b5e2aff5c663e6",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
