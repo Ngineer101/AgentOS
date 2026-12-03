@@ -1,0 +1,29 @@
+desktop/src/demo.rs
+  s_4ceefbc5f48050::t_9425164c8d92b6 710-739,1287-1289
+desktop/src/main.rs
+  s_4ceefbc5f48050::t_795a87c51ef6a3 97-99
+desktop/src/model.rs
+  s_4ceefbc5f48050::t_50f7097ddff5eb 915-917,926-927,1099-1100,2118-2128,2130-2145
+desktop/src/session.rs
+  s_4ceefbc5f48050::t_0e0213ef03f533 93-103,156-196,199-202,205,209-210,214-216,220-221,223-228,239-240,243-248,252,262-263,266-269,272-276,284-285,288,294-296,298-299,301-302,305,307-390,1424
+desktop/src/tests.rs
+  s_4ceefbc5f48050::t_1339c6f873f28f 2606-2607,4082,5992-6034
+desktop/src/view.rs
+  s_4ceefbc5f48050::t_4c0ddf98f37e36 768-770,788-803,805,820-821,825-826,829-831
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "76340ca528a6b01f707f59beaf12bc9b577f1cbf",
+  "prompts": {},
+  "sessions": {
+    "s_4ceefbc5f48050": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_4ceefbc5f48050",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
