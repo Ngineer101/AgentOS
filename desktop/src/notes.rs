@@ -246,7 +246,7 @@ fn editor(s: &App, t: &Theme) -> El {
             .gap(10.0)
             .child(icon(&ic::NOTE, 40.0).color(t.text3))
             .child(text("No Note Selected").font(TextStyle::new(15.0, MEDIUM)).color(t.text))
-            .child(t.small("A note keeps an idea or a todo with its workspace until it's ready: the first line is its title. Start a session from it when you are.").wrap_anywhere().align(rune::Align::Center).max_w(420.0))
+            .child(t.small("An idea or a todo, kept until you start a session from it.").wrap_anywhere().align(rune::Align::Center).max_w(360.0))
             .child(row().pt(6.0).child(t.button("New Note", Btn::Primary, None, |s| s.new_note(None)).key("empty-new-note")));
     }
     let dirty = s.note_dirty();
@@ -380,8 +380,9 @@ pub fn confirm(s: &App, t: &Theme) -> Option<El> {
         .w(if mac { 340.0 } else { 380.0 })
         .gap(if mac { 12.0 } else { 16.0 })
         .padding(if mac { 20.0 } else { 24.0 })
-        .fill(t.sheet)
-        .shadow(20.0, 50.0, Color::BLACK.alpha(0.5))
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, cancel)
         .child(text(title).font(TextStyle::new(if mac { 13.0 } else { 16.0 }, MEDIUM)).color(t.text).wrap_anywhere())
         .child(t.small("The note is gone for good. Sessions started from it stay.").wrap_anywhere())

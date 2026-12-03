@@ -491,7 +491,7 @@ fn status(s: &App, id: &str, t: &Theme) -> Option<El> {
         Download::Saved(path) => {
             let (id, id2) = (id.to_string(), id.to_string());
             line.child(t.small(format!("Saved in {}", folder_label(path))))
-                .child(t.small_button(if t.mac() { "Show in Finder" } else { "Open Folder" }, move |s| s.reveal_agent_file(&id)).key(format!("agent-file-reveal-{id2}")))
+                .child(t.icon_act(&ic::FOLDER, if t.mac() { "Show in Finder" } else { "Open Folder" }, move |s| s.reveal_agent_file(&id)).key(format!("agent-file-reveal-{id2}")))
         }
     })
 }

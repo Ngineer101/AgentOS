@@ -781,6 +781,23 @@ pub struct App {
     pub chat_selection: Option<String>,
     /// Images sent with the open session's messages, by attachment id (protocol 7).
     pub images: HashMap<String, SentImage>,
+    /// The session, its event count and the image count [`App::fetch_images`] last read.
+    /// Settings changed here that the host hasn't answered for: in the order sent, and what
+    /// each was before (see [`App::set_config`]).
+    pub(crate) config_sent: Vec<(String, String)>,
+    pub(crate) config_undo: HashMap<(String, String), String>,
+    /// Titles as they were before a rename the host hasn't answered for.
+    pub(crate) rename_undo: HashMap<String, Option<String>>,
+    /// When the open session was opened, while its messages are still landing: until its
+    /// history is all here, changes apply at once instead of sliding in (see [`App::settling`]).
+    pub(crate) opened_at: Option<std::time::Instant>,
+    /// The command palette (⌘K / Ctrl+K).
+    pub palette: crate::palette::Palette,
+    /// The transcript row picked with the keyboard, by its key (see `session::message_key`).
+    pub msg_sel: Option<String>,
+    pub(crate) images_scan: Option<(String, usize, usize)>,
+    /// The sessions whose images are kept, newest first, each with its images' ids.
+    pub(crate) images_recent: Vec<(String, Vec<String>)>,
     /// Decodes [`App::images`]; set up with the window's waker.
     pub image_cache: Option<rune::ImageCache>,
     /// The image open in the viewer: its attachment id.
@@ -817,6 +834,8 @@ pub struct App {
     pub toasted_approvals: HashSet<String>,
     /// The right panel is showing, and which of its tabs: see [`App::panel_shown`].
     pub panel_open: bool,
+    /// Where the browser panel is open: session ids, and "" for the home screen.
+    pub browser_in: HashSet<String>,
     pub panel_tab: PanelTab,
     /// The panel's width with the terminal in it, once its edge has been dragged.
     pub panel_w: Option<f32>,
@@ -903,8 +922,6 @@ pub struct App {
     pub collapsed: HashSet<String>,
     /// Workspaces whose group shows every session, not just the newest few, until quit.
     pub show_all: HashSet<String>,
-    /// The sidebar row under the pointer: it shows Pin and Archive.
-    pub hover_row: Option<String>,
     /// The jump keys' modifier is held (⌘ on macOS, Alt on GNOME): the sidebar shows
     /// ⌘1…9 / Alt+1…9 in place of the ages.
     pub jump_held: bool,
@@ -914,6 +931,9 @@ pub struct App {
     pub presence_told: Option<(bool, std::time::Instant)>,
     /// Save `collapsed` and `sidebar_w` to the prefs file (off in tests and offline snapshots).
     pub save_prefs: bool,
+    /// What has been seen changed since the prefs file was last written, and when that was.
+    pub(crate) seen_dirty: bool,
+    pub(crate) seen_saved: Option<std::time::Instant>,
     /// The sidebar's width as dragged by its edge; `None` is the look's own.
     pub sidebar_w: Option<f32>,
     /// Per session, the newest event seen while it was open (see [`App::unread`]). `None`
@@ -922,6 +942,14 @@ pub struct App {
 }
 
 /// A sidebar group shows this many sessions until "Show N more".
+/// A just-opened session's messages land without sliding for this long after its history is
+/// all here, and for no longer than [`SETTLE_MOST`] whatever the host does.
+pub const SETTLE_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+pub const SETTLE_MOST: std::time::Duration = std::time::Duration::from_secs(4);
+/// How many sessions keep their images loaded: the open one and those looked at before it.
+pub const IMAGE_SESSIONS: usize = 4;
+/// The least time between two writes of what has been seen (see `App::flush_seen`).
+pub const SEEN_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 pub const GROUP_SHOWN: usize = 8;
 /// How narrow and wide the sidebar's edge drags it.
 /// A tab of the right panel. A new feature for the panel starts as a variant here.
@@ -993,6 +1021,14 @@ pub fn init() -> App {
         prompt_focus_wanted: false,
         drafts: HashMap::new(),
         images: HashMap::new(),
+        config_sent: vec![],
+        config_undo: HashMap::new(),
+        rename_undo: HashMap::new(),
+        opened_at: None,
+        palette: Default::default(),
+        msg_sel: None,
+        images_scan: None,
+        images_recent: vec![],
         image_cache: None,
         viewing: None,
         downloads: HashMap::new(),
@@ -1042,6 +1078,7 @@ pub fn init() -> App {
         toasts_hovered: false,
         toasted_approvals: HashSet::new(),
         panel_open: false,
+        browser_in: HashSet::new(),
         panel_tab: PanelTab::Terminal,
         panel_w: None,
         side_w: None,
@@ -1089,11 +1126,12 @@ pub fn init() -> App {
         search_open: false,
         collapsed: HashSet::new(),
         show_all: HashSet::new(),
-        hover_row: None,
         jump_held: false,
         window_focused: false,
         presence_told: None,
         save_prefs: false,
+        seen_dirty: false,
+        seen_saved: None,
         sidebar_w: None,
         seen: None,
     }
@@ -1340,6 +1378,7 @@ impl App {
 
     /// Close the sheet, Settings, the shortcuts window and any menu.
     pub fn close_overlays(&mut self) {
+        self.palette.open = false;
         self.new_open = false;
         self.settings = None;
         self.shortcuts_open = false;
@@ -1532,7 +1571,6 @@ impl App {
             return;
         }
         x.pinned_at = pinned.then(crate::view::now_ms);
-        self.hover_row = None;
         self.act(if pinned { "Pin session" } else { "Unpin session" }, m::SESSION_PIN, json!({"session_id": id, "pinned": pinned}), Refresh::None);
     }
 
@@ -1581,8 +1619,9 @@ impl App {
 
     /// "Approve and Don't Ask Again": stop asking for this tool (or this command), and
     /// approve this request.
-    pub fn approve_and_stop_asking(&self, approval_id: &str) {
-        let Some(a) = self.approvals.iter().find(|a| a.approval_id == approval_id) else { return };
+    pub fn approve_and_stop_asking(&mut self, approval_id: &str) {
+        let Some(a) = self.approvals.iter().find(|a| a.approval_id == approval_id).cloned() else { return };
+        let a = &a;
         if !self.can_stop_asking(a) {
             return self.respond(approval_id, true);
         }
@@ -1619,8 +1658,11 @@ impl App {
     }
 
     /// Answer an approval.
-    pub fn respond(&self, approval_id: &str, approve: bool) {
+    /// Answer a request. It leaves the screen at once; if the host refuses the answer, the
+    /// list is asked for again and the request comes back.
+    pub fn respond(&mut self, approval_id: &str, approve: bool) {
         let (what, decision) = if approve { ("Approve", "approve") } else { ("Deny", "deny") };
+        self.approvals.retain(|a| a.approval_id != approval_id);
         self.act(what, m::APPROVAL_RESPOND, json!({"approval_id": approval_id, "decision": decision}), Refresh::Approvals);
     }
 
@@ -1823,6 +1865,8 @@ impl App {
         self.files.clear();
         self.chat_selection = None;
         self.images.clear();
+        self.images_scan = None;
+        self.images_recent.clear();
         self.signing_in.clear();
         self.toasts.clear();
         self.toasted_approvals.clear();
@@ -1845,7 +1889,6 @@ impl App {
         self.renaming = None;
         self.session_rename = None;
         self.agent_open = None;
-        self.hover_row = None;
         self.confirm_delete_auto = None;
         self.confirm_rotate = None;
         self.confirm_delete_note = None;
@@ -2047,6 +2090,24 @@ impl App {
         }
     }
 
+    /// Whether the session on screen was just opened and is still filling in: its messages
+    /// then appear where they belong at once. Sliding each one into place is for a reply
+    /// arriving while you watch, not for a conversation you have just switched to. True until
+    /// the history the list knows of is here and a moment has passed, and never for long.
+    pub fn settling(&mut self, now: std::time::Instant) -> bool {
+        let Some(at) = self.opened_at else { return false };
+        let since = now.saturating_duration_since(at);
+        let here = match &self.screen {
+            Screen::Session(id) => self.session(id).is_none_or(|x| self.transcripts.get(id).is_some_and(|t| t.last_seq >= x.last_seq) || x.last_seq == 0),
+            _ => true,
+        };
+        if since > SETTLE_MOST || (here && since > SETTLE_AFTER) {
+            self.opened_at = None;
+            return false;
+        }
+        true
+    }
+
     /// Open a session: subscribe from what we already have, so nothing is lost
     /// or repeated when switching or reconnecting.
     pub fn open_session(&mut self, id: &str) {
@@ -2058,16 +2119,25 @@ impl App {
         self.menu = None;
         self.viewing = None;
         self.chat_selection = None;
+        self.msg_sel = None;
         self.far_from_top = false;
         if self.session_rename.as_deref() != Some(id) {
             self.session_rename = None;
         }
         self.swap_draft(id);
+        if self.screen != Screen::Session(id.to_string()) {
+            self.opened_at = Some(std::time::Instant::now());
+        }
         self.screen = Screen::Session(id.to_string());
         self.prompt.focused = true;
         self.prompt_focus_wanted = true;
         if self.agent_open.as_ref().is_some_and(|(s, _)| s != id) {
             self.agent_open = None;
+        }
+        // Its browser comes back with it, if it was open here.
+        if self.browser_in.contains(id) && self.browser_allowed() && !self.agent_visible() {
+            self.panel_open = true;
+            self.panel_tab = PanelTab::Browser;
         }
         self.ensure_subscribed(id);
         self.files_sync();
@@ -2113,15 +2183,34 @@ impl App {
             }
         }
         if changed && self.save_prefs {
-            // Kept across hosts (a paired one and this computer's); only a long history is
-            // cut back to the sessions listed now.
-            if seen.len() > 2000 {
-                seen.retain(|id, _| self.sessions.iter().any(|x| &x.session_id == id));
-            }
-            let mut p = crate::prefs::load();
-            p.seen = Some(seen.clone());
-            crate::prefs::save(&p);
+            self.seen_dirty = true;
+            self.flush_seen(std::time::Instant::now());
         }
+    }
+
+    /// Write what has been seen to the prefs file, at most once in [`SEEN_SAVE_EVERY`]: an agent
+    /// at work moves the open session's number with every event, and each write is the whole
+    /// file, on the thread that draws. Returns how long until a write that had to wait is due.
+    pub(crate) fn flush_seen(&mut self, now: std::time::Instant) -> Option<std::time::Duration> {
+        if !self.seen_dirty {
+            return None;
+        }
+        if let Some(left) = self.seen_saved.and_then(|at| SEEN_SAVE_EVERY.checked_sub(now.saturating_duration_since(at))).filter(|d| !d.is_zero()) {
+            return Some(left);
+        }
+        self.seen_dirty = false;
+        self.seen_saved = Some(now);
+        let Some(seen) = &mut self.seen else { return None };
+        // Kept across hosts (a paired one and this computer's); only a long history is
+        // cut back to the sessions listed now.
+        if seen.len() > 2000 {
+            let sessions = &self.sessions;
+            seen.retain(|id, _| sessions.iter().any(|x| &x.session_id == id));
+        }
+        let mut p = crate::prefs::load();
+        p.seen = Some(seen.clone());
+        crate::prefs::save(&p);
+        None
     }
 
     /// Put the composer's text away with its session and bring back `id`'s.
@@ -2333,11 +2422,22 @@ impl App {
             return;
         }
         let events = self.transcripts.get(id).map(|t| t.events.as_slice()).unwrap_or_default();
+        // This runs on every pass of the window; the events are only read again when there
+        // are more of them, another session is open, or images were dropped.
+        let scan = (id.clone(), events.len(), self.images.len());
+        if self.images_scan.as_ref() == Some(&scan) {
+            return;
+        }
         let mut wanted: Vec<String> = events.iter().filter(|e| e.kind == EventType::Prompt).flat_map(|e| sent_images(&e.payload)).map(|(a, _)| a).collect();
         // Pictures agents sent, and their videos' stills.
         wanted.extend(crate::agentfile::pictures(events));
-        let keep: HashSet<&String> = wanted.iter().collect();
+        // The last few sessions you looked at keep theirs, so going back shows them at once.
+        self.images_recent.retain(|(s, _)| s != id);
+        self.images_recent.insert(0, (id.clone(), wanted.clone()));
+        self.images_recent.truncate(IMAGE_SESSIONS);
+        let keep: HashSet<&String> = self.images_recent.iter().flat_map(|(_, w)| w).collect();
         self.images.retain(|k, _| keep.contains(k));
+        let id = id.clone();
         for a in wanted {
             if self.images.contains_key(&a) {
                 continue;
@@ -2347,6 +2447,7 @@ impl App {
                 b.send(crate::bridge::ToHost::ReadAttachment { session_id: id.clone(), attachment_id: a });
             }
         }
+        self.images_scan = Some((id, scan.1, self.images.len()));
     }
 
     /// Open a sent image in the viewer, or close it with `None`.
@@ -2848,12 +2949,29 @@ impl App {
                     self.side_pending.remove(&sess);
                     self.error = Some(format!("The side question failed: {}", e.message));
                 }
+                // Answers come in the order the changes went.
                 (Tag::SessionUpdated, Ok(v)) => {
-                    if let Some(x) = parse::<Session>(v) {
+                    if !self.config_sent.is_empty() {
+                        let done = self.config_sent.remove(0);
+                        self.config_undo.remove(&done);
+                    }
+                    // While another change is on its way, the session as the host has it now
+                    // would show that one undone for a moment.
+                    if let Some(x) = parse::<Session>(v).filter(|x| !self.config_sent.iter().any(|(s, _)| *s == x.session_id)) {
                         self.upsert_session(x);
                     }
                 }
-                (Tag::SessionUpdated, Err(e)) => self.error = Some(format!("Could not change the setting: {}", e.message)),
+                (Tag::SessionUpdated, Err(e)) => {
+                    if !self.config_sent.is_empty() {
+                        let (session, config) = self.config_sent.remove(0);
+                        let old = self.config_undo.remove(&(session.clone(), config.clone()));
+                        let more = self.config_sent.iter().any(|(s, c)| *s == session && *c == config);
+                        if let (Some(old), false, Some(o)) = (old, more, self.sessions.iter_mut().find(|x| x.session_id == session).and_then(|x| x.config_options.iter_mut().find(|o| o.id == config))) {
+                            o.current_value = old;
+                        }
+                    }
+                    self.error = Some(format!("Could not change the setting: {}", e.message));
+                }
                 (Tag::ConnectorSearch(q), Ok(v)) => {
                     if q == self.search_query {
                         self.searching = false;
@@ -2876,15 +2994,23 @@ impl App {
                 }
                 (Tag::Rename(id), Err(e)) => self.rename_error = Some((id, e.message)),
                 (Tag::SessionRenamed(id), Ok(v)) => {
-                    if self.session_rename.as_deref() == Some(id.as_str()) {
-                        self.session_rename = None;
-                    }
+                    self.rename_undo.remove(&id);
                     if let Some(x) = parse::<Session>(v) {
                         self.upsert_session(x);
                     }
                 }
-                // The field stays open with what was typed, to fix it.
-                (Tag::SessionRenamed(_), Err(e)) => self.error = Some(format!("Could not rename the session: {}", e.message)),
+                // The old title comes back, and the field opens again with what was typed, to
+                // fix it (unless you have gone on to something else).
+                (Tag::SessionRenamed(id), Err(e)) => {
+                    if let (Some(old), Some(x)) = (self.rename_undo.remove(&id), self.sessions.iter_mut().find(|x| x.session_id == id)) {
+                        x.title = old;
+                    }
+                    if self.session_rename.is_none() && matches!(&self.screen, Screen::Session(open) if *open == id) {
+                        self.session_rename = Some(id);
+                        self.title_edit.focused = true;
+                    }
+                    self.error = Some(format!("Could not rename the session: {}", e.message));
+                }
                 (Tag::PairStart, Ok(v)) => {
                     if let Some(p) = parse::<PairStartResult>(v) {
                         self.pairing = Some(Pairing { pairing_id: p.pairing_id, qr: p.qr_payload, expires_at: p.expires_at, ..Default::default() });
@@ -3151,7 +3277,8 @@ impl App {
                 (Tag::Action { what, refresh }, Err(e)) => {
                     self.error = Some(format!("{what} failed: {}", e.message));
                     // A delete already took it off the list: put it back.
-                    if refresh == Refresh::Automations {
+                    // And an answer already took its request off the screen.
+                    if matches!(refresh, Refresh::Automations | Refresh::Approvals) {
                         self.refresh(refresh);
                     }
                 }
@@ -3401,6 +3528,12 @@ impl App {
             self.session_rename = None;
             return;
         }
+        // The new title shows at once and the field closes; a refusal brings both back.
+        self.session_rename = None;
+        if let Some(x) = self.sessions.iter_mut().find(|x| x.session_id == id) {
+            let old = std::mem::replace(&mut x.title, (!title.is_empty()).then(|| title.clone()));
+            self.rename_undo.entry(id.clone()).or_insert(old);
+        }
         let title = if title.is_empty() { Value::Null } else { json!(title) };
         self.call(Tag::SessionRenamed(id.clone()), m::SESSION_RENAME, json!({"session_id": id, "title": title}));
     }
@@ -3609,7 +3742,15 @@ impl App {
         Self::config_option(sess, "model").is_some() || Self::config_option(sess, "thought_level").is_some() || Self::fast_option(sess).is_some()
     }
 
-    pub fn set_config(&self, session: &str, config_id: &str, value: &str) {
+    /// Change a session's setting (model, effort, fast mode). It shows as changed at once;
+    /// the host's answer is the session as it then is, and a refusal puts the old value back.
+    pub fn set_config(&mut self, session: &str, config_id: &str, value: &str) {
+        if let Some(o) = self.sessions.iter_mut().find(|x| x.session_id == session).and_then(|x| x.config_options.iter_mut().find(|o| o.id == config_id)) {
+            if o.options.iter().any(|v| v.value == value) && o.current_value != value {
+                self.config_undo.insert((session.to_string(), config_id.to_string()), std::mem::replace(&mut o.current_value, value.to_string()));
+            }
+        }
+        self.config_sent.push((session.to_string(), config_id.to_string()));
         self.call(Tag::SessionUpdated, m::SESSION_SET_CONFIG, json!({"session_id": session, "config_id": config_id, "value": value}));
     }
 

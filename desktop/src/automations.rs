@@ -146,10 +146,10 @@ fn empty(t: &Theme) -> El {
         .child(icon(&ic::CLOCK, 40.0).color(t.text3))
         .child(text("No Automations").font(TextStyle::new(15.0, MEDIUM)).color(t.text))
         .child(
-            t.small("An automation is a session that starts by itself: on a schedule, when a webhook arrives (a Sentry alert, a GitHub event), or when you run it. Each run is a session you can open and ask follow-up questions in.")
+            t.small("A session that starts by itself: on a schedule or when a webhook arrives.")
                 .wrap_anywhere()
                 .align(rune::Align::Center)
-                .max_w(460.0),
+                .max_w(360.0),
         )
         .child(row().pt(6.0).child(t.button("New Automation", Btn::Primary, None, |s| s.new_automation()).key("empty-new-automation")))
 }
@@ -193,9 +193,8 @@ fn detail(s: &App, t: &Theme, a: &Automation, now: i64) -> El {
     let can_run = s.can_run_now(a);
     let running = a.last_run.as_ref().is_some_and(|r| r.outcome == RunOutcome::Running);
     let run_now = t
-        .button("Run Now", if can_run { Btn::Primary } else { Btn::Default }, None, move |s| s.run_automation_now(&idr))
+        .icon_action_tinted(&ic::PLAY, if running { "Run now: a run is still going" } else { "Run now" }, if can_run { t.accent_text } else { t.text2 }, move |s: &mut App, _: &mut Tx| s.run_automation_now(&idr))
         .key("run-now")
-        .help(if running { "A run is still going" } else { "Start a run now" })
         .disabled(!can_run)
         .opacity(if can_run { 1.0 } else { 0.5 });
     let on = a.enabled;
@@ -204,7 +203,7 @@ fn detail(s: &App, t: &Theme, a: &Automation, now: i64) -> El {
         .center_y()
         .child(t.switch(on, "On", move |s: &mut App| s.set_automation_enabled(&ide, !on)).key("detail-enabled"))
         .child(run_now)
-        .child(t.small_button("Edit…", move |s| s.edit_automation(&idd)).key("edit-automation"));
+        .child(t.icon_act(&ic::PENCIL, "Edit automation", move |s| s.edit_automation(&idd)).key("edit-automation"));
     let head = row()
         .w_full()
         .gap(12.0)
@@ -327,13 +326,13 @@ fn url_row(s: &App, t: &Theme, keys: &str, id: &str, url: Option<&str>) -> El {
         .child(t.label("URL"))
         .child(text(url.to_string()).font(TextStyle::new(t.fs_mono_small, 400.0).mono()).color(t.text2).selectable(true).truncate_middle().grow(1.0).shrink().min_w(0.0).help(url.to_string()))
         .child(
-            t.small_button_tx("Copy", move |s, tx| {
+            t.icon_action(&ic::COPY, "Copy the URL", move |s, tx| {
                 tx.copy(u.clone());
                 s.notice = Some("Copied the webhook URL".into());
             })
             .key(format!("{keys}copy-url")),
         )
-        .child(t.small_button("New URL…", move |s| s.rotate_webhook(&idr)).key(format!("{keys}rotate-url")))
+        .child(t.icon_act(&ic::REFRESH, "Make a new URL…", move |s| s.rotate_webhook(&idr)).key(format!("{keys}rotate-url")))
 }
 
 fn runs(s: &App, t: &Theme, a: &Automation, now: i64) -> El {
@@ -793,7 +792,7 @@ pub fn editor(s: &App, t: &Theme) -> El {
     .collect();
     let save_label = if s.draft.saving { "Saving…" } else if new { "Create" } else { "Save" };
     let close = |s: &mut App| s.close_automation_editor();
-    let delete = s.draft.id.clone().map(|id| t.small_button_danger("Delete…", move |s| s.delete_automation(&id)).key("delete-automation"));
+    let delete = s.draft.id.clone().map(|id| t.icon_act_danger(&ic::TRASH, "Delete automation…", move |s| s.delete_automation(&id)).key("delete-automation"));
     if mac {
         let save = t.button(save_label, Btn::Primary, Some("⌘↩"), |s| s.save_automation()).key("save-automation").px(14.0).default_button();
         let mut foot = row().w_full().gap(8.0).px(20.0).pt(16.0).pb(18.0).center_y();
@@ -808,9 +807,10 @@ pub fn editor(s: &App, t: &Theme) -> El {
             .shrink()
             .min_h(0.0)
             .corners([0.0, 0.0, 12.0, 12.0])
-            .fill(t.sheet)
+            .fill(t.float_fill)
+        .backdrop_blur(30.0)
             .border_sides([0.0, 0.5, 0.5, 0.5], Color::WHITE.alpha(0.14))
-            .shadow(24.0, 60.0, Color::BLACK.alpha(0.55))
+            .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
             .modal(true, close)
             .child(
                 col()
@@ -846,9 +846,10 @@ pub fn editor(s: &App, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .radius(t.dialog_radius)
-        .fill(t.sheet)
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
         .border(1.0, Color::BLACK.alpha(0.6))
-        .shadow(20.0, 60.0, Color::BLACK.alpha(0.5))
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, close)
         .child(header)
         .child(col().w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body))
@@ -888,8 +889,9 @@ pub fn confirm(s: &App, t: &Theme) -> Option<El> {
         .w(if mac { 340.0 } else { 380.0 })
         .gap(if mac { 12.0 } else { 16.0 })
         .padding(if mac { 20.0 } else { 24.0 })
-        .fill(t.sheet)
-        .shadow(20.0, 50.0, Color::BLACK.alpha(0.5))
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, cancel)
         .child(text(title).font(TextStyle::new(if mac { 13.0 } else { 16.0 }, MEDIUM)).color(t.text).wrap_anywhere())
         .child(t.small(msg).wrap_anywhere())

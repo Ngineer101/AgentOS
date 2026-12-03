@@ -120,7 +120,8 @@ impl App {
         }
         match self.panel_tab {
             PanelTab::Terminal => Some(PanelTab::Terminal),
-            PanelTab::Browser => self.browser_allowed().then_some(PanelTab::Browser),
+            // The browser is open where you opened it: one session's doesn't follow you to the next, or to Notes.
+            PanelTab::Browser => (self.browser_allowed() && self.browser_place().is_some_and(|p| self.browser_in.contains(&p))).then_some(PanelTab::Browser),
             PanelTab::Changes => self.changes_available().then_some(PanelTab::Changes),
             PanelTab::Files => self.files_available().then_some(PanelTab::Files),
             PanelTab::Side => matches!(&self.screen, Screen::Session(id) if self.has_side(id)).then_some(PanelTab::Side),
@@ -130,11 +131,26 @@ impl App {
     pub fn show_panel(&mut self, tab: PanelTab) {
         self.panel_open = true;
         self.panel_tab = tab;
+        if tab == PanelTab::Browser {
+            if let Some(p) = self.browser_place() {
+                self.browser_in.insert(p);
+            }
+        }
         match tab {
             PanelTab::Terminal => self.terminal_shown(),
             PanelTab::Changes | PanelTab::Files => self.files_sync(),
             PanelTab::Side | PanelTab::Browser => {}
         }
+    }
+
+    /// Hide the panel. A browser hidden this way is closed for the session it was open in.
+    pub fn hide_panel(&mut self) {
+        if self.panel_tab == PanelTab::Browser {
+            if let Some(p) = self.browser_place() {
+                self.browser_in.remove(&p);
+            }
+        }
+        self.panel_open = false;
     }
 
     /// The panel's width: the side questions have their own, the other tabs share one.
@@ -412,8 +428,14 @@ impl App {
     pub fn terminal_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let mac = self.look.mac();
         // The key that shows and hides the terminal works from inside it too.
-        if crate::commands::matches(self.look, Cmd::ToggleTerminal, ev, tx) {
-            return false;
+        // So do the palette, the key back to the message box, and the panel's tab keys: with
+        // those, everything else is reachable without the shell losing its own keys.
+        if [Cmd::ToggleTerminal, Cmd::Palette, Cmd::FocusComposer, Cmd::NextPanelTab, Cmd::PrevPanelTab, Cmd::NewTab, Cmd::CloseTab].into_iter().any(|c| crate::commands::matches(self.look, c, ev, tx)) {
+            // Ctrl+K itself stays the shell's (kill to the end of the line); Ctrl+Shift+K opens the palette there.
+            let shells = !mac && ev.mods.ctrl && !ev.mods.shift && ev.is_command('k');
+            if !shells {
+                return false;
+            }
         }
         // Copy and paste: ⌘C / ⌘V, or Ctrl+Shift+C / Ctrl+Shift+V (Ctrl+C is the shell's).
         let chord = if mac { ev.mods.logo && !ev.mods.ctrl && !ev.mods.alt } else { ev.mods.ctrl && ev.mods.shift && !ev.mods.alt };

@@ -15,6 +15,7 @@ mod mdlive;
 mod memory;
 mod model;
 mod notes;
+mod palette;
 mod panel;
 mod prefs;
 mod session;
@@ -51,17 +52,28 @@ fn setup(s: &mut App, waker: Waker) {
 
 /// This computer's name for the sidebar's host line ("workstation").
 fn hostname() -> String {
+    // Linux says without starting a program, which this would otherwise wait for before the
+    // window's first frame.
+    if let Some(h) = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().split('.').next().unwrap_or("").to_string()).filter(|h| !h.is_empty()) {
+        return h;
+    }
     let out = std::process::Command::new("hostname").arg("-s").output().or_else(|_| std::process::Command::new("hostname").output());
     out.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_default()
 }
 
 fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     let changed = s.drain();
+    // A session just opened fills in at once: no sliding its history into place.
+    if s.settling(std::time::Instant::now()) {
+        tx.settle();
+        tx.wake_after(model::SETTLE_AFTER);
+    }
     // Every pass comes at least each 30 seconds (the wake at the end), often enough for the
     // host to keep believing it and to notice within the minute that you have stopped.
     s.tell_presence(rune::last_input(), std::time::Instant::now());
     // A terminal you asked for wins over the composer of the session it opened in.
-    let prompt = s.take_prompt_focus();
+    // Not from under the palette: the message box gets the keyboard back when it closes.
+    let prompt = !s.palette.open && s.take_prompt_focus();
     if s.take_terminal_focus() {
         tx.focus("term-view", false);
     } else if prompt {
@@ -92,6 +104,9 @@ fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     let had = s.toasts.len() + usize::from(s.error.is_some()) + usize::from(s.notice.is_some());
     s.flush_messages(now);
     if let Some(left) = s.tick_toasts(now) {
+        tx.wake_after(left);
+    }
+    if let Some(left) = s.flush_seen(now) {
         tx.wake_after(left);
     }
     let was_searching = s.searching;

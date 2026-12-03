@@ -239,9 +239,10 @@ fn mac_sheet(s: &App, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .corners([0.0, 0.0, 12.0, 12.0])
-        .fill(t.sheet)
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
         .border_sides([0.0, 0.5, 0.5, 0.5], Color::WHITE.alpha(0.14))
-        .shadow(24.0, 60.0, Color::BLACK.alpha(0.55))
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, |s: &mut App| s.new_open = false)
         .child(
             col()
@@ -354,9 +355,10 @@ fn gnome_dialog(s: &App, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .radius(t.dialog_radius)
-        .fill(t.sheet)
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
         .border(1.0, Color::BLACK.alpha(0.6))
-        .shadow(20.0, 60.0, Color::BLACK.alpha(0.5))
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, |s: &mut App| {
             s.new_open = false;
             s.menu = None
@@ -382,55 +384,85 @@ fn gnome_dialog(s: &App, t: &Theme) -> El {
 
 pub fn shortcut_sections(s: &App) -> Vec<(&'static str, Vec<(&'static str, String)>)> {
     let l = |c| keys(s.look, c);
-    let jump = if s.look.mac() { "⌘1…9".to_string() } else { "Alt+1…9".to_string() };
-    let next_prev = if s.look.mac() { "⌥⌘↓ ↑".to_string() } else { "Alt+↓ ↑".to_string() };
+    let mac = s.look.mac();
+    let pick = |m: &str, g: &str| if mac { m.to_string() } else { g.to_string() };
     vec![
+        (
+            "General",
+            vec![
+                ("Command palette: every action, by name", l(Cmd::Palette)),
+                ("Keyboard shortcuts", l(Cmd::Shortcuts)),
+                (if mac { "Settings" } else { "Preferences" }, l(Cmd::Settings)),
+                ("Show or hide the sidebar", l(Cmd::ToggleSidebar)),
+                ("Notes", l(Cmd::Notes)),
+                ("Main menu", l(Cmd::MainMenu)),
+                ("A row's menu (pin, archive…)", pick("", "Shift+F10")),
+                ("Quit", l(Cmd::Quit)),
+            ],
+        ),
         (
             "Sessions",
             vec![
                 ("New session", l(Cmd::NewSession)),
                 ("New quick task", l(Cmd::QuickTask)),
-                ("Start in workspace 1–9 (in New Session)", if s.look.mac() { "⌘1…9".to_string() } else { "Ctrl+1…9".to_string() }),
-                ("Next / previous session", next_prev),
-                ("Go to session 1–9", jump),
+                ("Start in workspace 1–9 (in New Session)", pick("⌘1…9", "Ctrl+1…9")),
+                ("Next / previous session", pick("⌥⌘↓ ↑", "Alt+↓ ↑")),
+                ("Go to session 1–9", pick("⌘1…9", "Alt+1…9")),
                 ("Search sessions", l(Cmd::Search)),
+                ("Rename session", l(Cmd::RenameSession)),
+                ("Pin or unpin session", l(Cmd::Pin)),
                 ("Archive session", l(Cmd::Archive)),
-                ("Scroll to the top / bottom", format!("{} {}", l(Cmd::ScrollTop), l(Cmd::ScrollBottom))),
+                ("Show the session's folder", l(Cmd::ShowFolder)),
             ],
         ),
-        ("Approvals", vec![("Approve request", l(Cmd::Approve)), ("Deny request", l(Cmd::Deny)), ("Next waiting approval", l(Cmd::NextApproval))]),
+        (
+            "Approvals",
+            vec![
+                ("Approve request", l(Cmd::Approve)),
+                ("Deny request", l(Cmd::Deny)),
+                ("Approve and don't ask again", l(Cmd::AlwaysAllow)),
+                ("Next waiting approval", l(Cmd::NextApproval)),
+            ],
+        ),
         (
             "Composer",
             vec![
                 ("Send", l(Cmd::Send)),
-                ("New line", if s.look.mac() { "⇧↩".into() } else { "Shift+Enter".into() }),
+                ("New line", pick("⇧↩", "Shift+Enter")),
                 ("Stop the turn", l(Cmd::Stop)),
                 ("Attach files", l(Cmd::Attach)),
                 ("Dictate", l(Cmd::Dictate)),
+                ("Model, effort and fast mode", l(Cmd::Model)),
                 ("Edit your last message", "↑".into()),
-                ("Show or hide side questions", l(Cmd::ToggleSide)),
-                ("Show or hide the session's changes", l(Cmd::ToggleChanges)),
-                ("Show or hide the session's files", l(Cmd::ToggleFiles)),
+                ("Back to the message box", l(Cmd::FocusComposer)),
             ],
         ),
         (
-            "Terminal",
+            "Transcript",
             vec![
-                ("Show or hide the terminal", l(Cmd::ToggleTerminal)),
-                ("Show or hide the browser", l(Cmd::ToggleBrowser)),
-                ("Copy", if s.look.mac() { "⌘C".into() } else { "Ctrl+Shift+C".into() }),
-                ("Paste", if s.look.mac() { "⌘V".into() } else { "Ctrl+Shift+V".into() }),
-                ("Scroll back a page", if s.look.mac() { "⇧Page Up".into() } else { "Shift+Page Up".into() }),
+                ("Pick the message before / after", format!("{} {}", l(Cmd::PrevMessage), l(Cmd::NextMessage))),
+                ("Open or close its steps", pick("↩", "Enter")),
+                ("Copy it", "C".into()),
+                ("Reply to it", "R".into()),
+                ("Let go of it", pick("esc", "Esc")),
+                ("Scroll to the top / bottom", format!("{} {}", l(Cmd::ScrollTop), l(Cmd::ScrollBottom))),
             ],
         ),
         (
-            "General",
+            "Right panel",
             vec![
-                ("Preferences", l(Cmd::Settings)),
-                ("Toggle sidebar", l(Cmd::ToggleSidebar)),
-                ("Main menu", l(Cmd::MainMenu)),
-                ("Keyboard shortcuts", l(Cmd::Shortcuts)),
-                ("Quit", l(Cmd::Quit)),
+                ("Terminal", l(Cmd::ToggleTerminal)),
+                ("Browser", l(Cmd::ToggleBrowser)),
+                ("Changes", l(Cmd::ToggleChanges)),
+                ("Files", l(Cmd::ToggleFiles)),
+                ("Side questions", l(Cmd::ToggleSide)),
+                ("Next / previous tab", format!("{} {}", l(Cmd::NextPanelTab), l(Cmd::PrevPanelTab))),
+                ("New / close terminal or browser tab", format!("{} {}", l(Cmd::NewTab), l(Cmd::CloseTab))),
+                ("Palette from the terminal", pick("⌘K", "Ctrl+Shift+K")),
+                ("Copy / paste in the terminal", pick("⌘C ⌘V", "Ctrl+Shift+C V")),
+                ("Scroll the terminal back a page", pick("⇧Page Up", "Shift+Page Up")),
+                ("Browser: address, reload", pick("⌘L ⌘R", "Ctrl+L F5")),
+                ("Browser: back, forward", pick("⌘[ ⌘]", "Alt+← →")),
             ],
         ),
     ]
@@ -438,10 +470,11 @@ pub fn shortcut_sections(s: &App) -> Vec<(&'static str, Vec<(&'static str, Strin
 
 /// Key caps: "Ctrl+Shift+N" → [Ctrl][Shift][N].
 fn caps(t: &Theme, spec: &str) -> El {
-    let mut r = row().gap(4.0).center_y();
-    let parts: Vec<String> = spec.split('+').map(|p| p.trim().to_string()).collect();
-    for p in parts.into_iter().filter(|p| !p.is_empty()) {
-        r = r.child(row().h(24.0).px(7.0).center().radius(t.btn_radius).fill(Color::WHITE.alpha(0.10)).child(text(p).font(TextStyle::new(12.5, 400.0)).color(t.text)));
+    let cap = |p: &str| row().h(22.0).min_w(22.0).px(6.0).center().radius(5.0).fill(Color::WHITE.alpha(0.10)).child(text(p.to_string()).font(TextStyle::new(12.0, 400.0)).color(t.text));
+    // "⌘↑ ⌘↓" is two chords; "Ctrl+Shift+N" one of three keys.
+    let mut r = row().gap(10.0).center_y();
+    for chord in spec.split(' ').filter(|c| !c.is_empty()) {
+        r = r.child(chord.split('+').map(str::trim).filter(|p| !p.is_empty()).fold(row().gap(3.0).center_y(), |r, p| r.child(cap(p))));
     }
     r
 }
@@ -449,23 +482,35 @@ fn caps(t: &Theme, spec: &str) -> El {
 pub fn shortcuts(s: &App, t: &Theme) -> El {
     let sections = shortcut_sections(s);
     let section = |(title, rows): &(&'static str, Vec<(&'static str, String)>)| {
-        let mut c = col().w_full().gap(8.0).child(text(title.to_string()).font(TextStyle::new(14.5, MEDIUM)).color(t.accent_text).pb(4.0));
+        let mut c = col().w_full().gap(4.0).child(text(title.to_string()).font(TextStyle::new(13.5, MEDIUM)).color(t.accent_text).pb(4.0));
         for (name, k) in rows.iter().filter(|(_, k)| !k.is_empty()) {
-            c = c.child(row().w_full().h(28.0).center_y().child(text(name.to_string()).font(TextStyle::new(14.5, 400.0)).color(t.text)).child(el().grow(1.0)).child(caps(t, k)));
+            c = c.child(row().w_full().h(26.0).gap(12.0).center_y().child(text(name.to_string()).font(TextStyle::new(13.5, 400.0)).color(t.text).truncate().shrink().min_w(0.0)).child(el().grow(1.0)).child(caps(t, k)));
         }
         c
     };
-    let left = col().grow(1.0).gap(24.0).child(section(&sections[0])).child(section(&sections[1]));
-    let right = col().grow(1.0).gap(24.0).child(section(&sections[2])).child(section(&sections[3]));
+    // Every section, in two columns of about the same height.
+    let rows_of = |i: usize| sections[i].1.iter().filter(|(_, k)| !k.is_empty()).count() + 2;
+    let total: usize = (0..sections.len()).map(rows_of).sum();
+    let (mut left, mut right) = (col().grow(1.0).min_w(0.0).gap(22.0), col().grow(1.0).min_w(0.0).gap(22.0));
+    let mut so_far = 0;
+    for (i, sec) in sections.iter().enumerate() {
+        if so_far * 2 < total {
+            left = left.child(section(sec));
+        } else {
+            right = right.child(section(sec));
+        }
+        so_far += rows_of(i);
+    }
     let panel = col()
         .key("shortcuts-window")
         .w(920.0)
         .max_w(920.0)
         .shrink()
         .radius(t.dialog_radius)
-        .fill(rune::color::hex("#222226").unwrap_or(Color::BLACK))
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
         .border(1.0, Color::BLACK.alpha(0.6))
-        .shadow(20.0, 60.0, Color::BLACK.alpha(0.5))
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, |s: &mut App| s.shortcuts_open = false)
         .child(
             row()
@@ -482,11 +527,11 @@ pub fn shortcuts(s: &App, t: &Theme) -> El {
                         .center()
                         .fill(Color::WHITE.alpha(0.1))
                         .role("button")
-                        .label("Close")
+                        .label("Close").help("Close")
                         .on_press(|s: &mut App| s.shortcuts_open = false)
                         .child(icon(&ic::CLOSE, 10.0).color(t.text)),
                 ),
         )
-        .child(row().w_full().gap(40.0).px(36.0).pt(12.0).pb(28.0).items_start().child(left).child(right));
+        .child(col().key("shortcuts-scroll").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(row().w_full().gap(40.0).px(36.0).pt(12.0).pb(28.0).items_start().child(left).child(right)));
     scrim("shortcuts-layer", 0.4, |s| s.shortcuts_open = false).padding(30.0).center().child(panel)
 }

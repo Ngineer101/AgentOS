@@ -169,7 +169,7 @@ fn follow_up(s: &App, t: &Theme, busy: bool) -> El {
         .center()
         .fill(if ready { t.accent } else { Color::WHITE.alpha(0.12) })
         .role("button")
-        .label("Ask")
+        .label("Ask").help("Ask")
         .disabled(!ready)
         .on_press(|s: &mut App| s.side_follow_up())
         .child(icon(&ic::SEND, 10.0).color(Color::WHITE));

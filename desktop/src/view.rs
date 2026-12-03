@@ -16,6 +16,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         t.sidebar_w = w;
     }
     let k = t.kit();
+    cx.help_look(t.help_look());
     let mut body = row().key("body").w_full().h_full().min_h(0.0).fill(t.window);
     if let Some(tab) = s.settings {
         // Settings take the window: their sidebar and page in place of the sessions', and no
@@ -70,6 +71,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     if let Some(v) = crate::session::image_viewer(s, &t) {
         root = root.child(v);
+    }
+    if let Some(p) = crate::palette::layer(s, &t) {
+        root = root.child(p);
     }
     // Over everything, sheets too: a failure in Settings shows where you are.
     if let Some(toasts) = crate::toast::layer(s, &t) {
@@ -211,7 +215,7 @@ fn title_field(s: &App, x: &Session, t: &Theme, font: TextStyle) -> El {
         });
     let mut f = row()
         .key("title-rename")
-        .h(if mac { 20.0 } else { 28.0 })
+        .h(if mac { 20.0 } else { 24.0 })
         .w(if mac { 340.0 } else { 320.0 })
         .px(if mac { 6.0 } else { 8.0 })
         // The text stays where the title was.
@@ -220,7 +224,8 @@ fn title_field(s: &App, x: &Session, t: &Theme, font: TextStyle) -> El {
         .radius(t.btn_radius)
         .fill(t.field)
         .help("Return to rename, Escape to cancel. Leave it empty to use the workspace's name.")
-        .box_shadow(rune::Shadow { spread: 3.0, color: t.focus, ..Default::default() })
+        // The ring is drawn inside the field: the toolbar has no room around the title for one outside.
+        .box_shadow(rune::Shadow { spread: 1.5, color: t.accent.alpha(0.8), inset: true, ..Default::default() })
         .child(input);
     if mac {
         f = f.border(0.5, t.field_border);
@@ -459,7 +464,7 @@ fn search_field(s: &App, t: &Theme) -> El {
             row()
                 .key("search-clear")
                 .role("button")
-                .label("Clear search")
+                .label("Clear search").help("Clear search")
                 .on_press(|s: &mut App| s.search.replace_text(""))
                 .child(icon(&ic::XMARK_CIRCLE, 13.0).color(t.text3)),
         );
@@ -746,7 +751,6 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
         (t.text, if mac { t.text3 } else { t.text2 })
     };
     let id = x.session_id.clone();
-    let hover_id = x.session_id.clone();
     let two = line.is_some();
     let mut r = row()
         .key(x.session_id.clone())
@@ -758,21 +762,19 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
         .label(spoken)
         .help(tip)
         .focusable(true)
-        .on_press(move |s: &mut App| {
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
             s.close_overlays();
-            s.open_session(&id)
+            s.open_session(&id);
+            // Switching is at once: nothing slides.
+            tx.settle();
         })
         .on_secondary_press({
             let id = x.session_id.clone();
             move |s: &mut App, p: rune::PointerPress, tx: &mut Tx| row_menu(s, &id, p, tx)
         })
-        .on_hover_change(move |s: &mut App, inside: bool, _: &mut Tx| {
-            if inside {
-                s.hover_row = Some(hover_id.clone());
-            } else if s.hover_row.as_deref() == Some(hover_id.as_str()) {
-                s.hover_row = None;
-            }
-        });
+        // Lights the row's Pin and Archive under the pointer, and when Tab reaches it, without
+        // the view running again for each row the pointer crosses.
+        .hover_group();
     r = if two { r.py(if mac { 6.0 } else { 7.0 }).items_start() } else { r.h(if mac { 28.0 } else { 34.0 }).center_y() };
     let glyph = if unread { unread_glyph(t) } else { status_glyph(t, status, false) };
     r = r.child(if two { row().h(if mac { 16.0 } else { 20.0 }).center_y().child(glyph) } else { glyph });
@@ -790,9 +792,24 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
     if two {
         end = end.mt(if mac { 1.0 } else { 2.0 });
     }
-    let hovered = s.hover_row.as_deref() == Some(x.session_id.as_str()) && x.archived_at.is_none();
-    if hovered {
+    // What the row says at its end, and over it Pin and Archive while the pointer is on the
+    // row: both are always there, and the row's hover fades one into the other.
+    let mut rest = row().gap(if mac { 6.0 } else { 8.0 }).center_y();
+    if let Some(p) = pr {
+        rest = rest.child(icon(&ic::PULL_REQUEST, if mac { 12.0 } else { 14.0 }).color(pr_color(t, p.state)));
+    }
+    if run {
+        rest = rest.child(icon(&ic::CLOCK, if mac { 12.0 } else { 14.0 }).color(sub_faint));
+    }
+    match n.filter(|_| s.jump_held) {
+        Some(n) => rest = rest.child(text(keys(s.look, Cmd::Jump(n as u8))).font(TextStyle::new(if mac { 11.0 } else { 12.0 }, MEDIUM)).color(t.text)),
+        None => rest = rest.child(text(age).font(small).color(sub_faint)),
+    }
+    if x.archived_at.is_some() {
+        end = end.child(rest);
+    } else {
         let size = if mac { 20.0 } else { 26.0 };
+        let gap = if mac { 6.0 } else { 8.0 };
         let button = |key: String, glyph: &'static rune::Icon, label: &str, f: Box<dyn Fn(&mut App)>| {
             row()
                 .key(key)
@@ -807,29 +824,25 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
                 .on_press(move |s: &mut App| f(s))
                 .child(icon(glyph, if mac { 13.0 } else { 14.0 }).color(if mac { t.text2 } else { t.text }))
         };
+        let mut actions = row().gap(gap).center_y().group_opacity(0.0, 1.0).pin(None, Some(-5.0), Some(if mac { -6.0 } else { -8.0 }), Some(-5.0));
+        let mut wide = size;
         if s.has_pins() {
             let pinned = x.pinned_at.is_some();
             let id = x.session_id.clone();
-            end = end.child(button(format!("pin-{}", x.session_id), if pinned { &ic::UNPIN } else { &ic::PIN }, if pinned { "Unpin" } else { "Pin" }, Box::new(move |s| s.set_pinned(&id, !pinned))));
+            actions = actions.child(button(format!("pin-{}", x.session_id), if pinned { &ic::UNPIN } else { &ic::PIN }, if pinned { "Unpin" } else { "Pin" }, Box::new(move |s| s.set_pinned(&id, !pinned))));
+            wide += size + gap;
         }
         let id = x.session_id.clone();
-        end = end.child(button(format!("archive-{}", x.session_id), &ic::ARCHIVE, "Archive", Box::new(move |s| s.archive(&id))));
-        end = end.mr(if mac { -6.0 } else { -8.0 });
-    } else {
-        if let Some(p) = pr {
-            end = end.child(icon(&ic::PULL_REQUEST, if mac { 12.0 } else { 14.0 }).color(pr_color(t, p.state)));
-        }
-        if run {
-            end = end.child(icon(&ic::CLOCK, if mac { 12.0 } else { 14.0 }).color(sub_faint));
-        }
-        match n.filter(|_| s.jump_held) {
-            Some(n) => end = end.child(text(keys(s.look, Cmd::Jump(n as u8))).font(TextStyle::new(if mac { 11.0 } else { 12.0 }, MEDIUM)).color(t.text)),
-            None => end = end.child(text(age).font(small).color(sub_faint)),
-        }
+        actions = actions.child(button(format!("archive-{}", x.session_id), &ic::ARCHIVE, "Archive", Box::new(move |s| s.archive(&id))));
+        // Room for the buttons whatever the age's width, so the title never runs under them.
+        end = end.min_w(wide - if mac { 6.0 } else { 8.0 }).justify_end().child(rest.group_opacity(1.0, 0.0)).child(actions);
     }
     r = r.child(end);
     if selected {
-        r.fill(t.row_selected)
+        // Lit from above, with the accent down its leading edge: the one row you are in.
+        r.fill(Color::WHITE.alpha(0.12))
+            .box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.06), inset: true, ..Default::default() })
+            .child(el().key("selected-bar").pin(Some(0.0), Some(6.0), None, Some(6.0)).w(3.0).radius(2.0).fill(t.accent).a11y_hidden())
     } else {
         r.hover(t.row_hover)
     }
@@ -1151,7 +1164,7 @@ fn status_strips(s: &App, t: &Theme) -> El {
             let id = id.clone();
             banner = banner.child(t.small_button("Resume", move |s| s.resume_session(&id)).key("resume").help("Unarchive it and carry on where it stopped"));
         }
-        c = c.child(banner.child(t.small_button("Unarchive", move |s| s.unarchive(&id)).key("unarchive")));
+        c = c.child(banner.child(t.icon_act(&ic::REOPEN, "Unarchive", move |s| s.unarchive(&id)).key("unarchive")));
     }
     c
 }
@@ -1249,9 +1262,10 @@ pub fn menu_box(t: &Theme, items: Vec<Option<Item>>, width: f32) -> El {
         .padding(if mac { 5.0 } else { 6.0 })
         .gap(if mac { 0.0 } else { 2.0 })
         .radius(t.box_radius)
-        .fill(if mac { rune::color::hex("#2c2c2e").unwrap_or(Color::BLACK) } else { rune::color::hex("#36363a").unwrap_or(Color::BLACK) })
+        .fill(t.float_fill)
+        .backdrop_blur(24.0)
         .border(if mac { 0.5 } else { 1.0 }, Color::WHITE.alpha(0.12))
-        .shadow(10.0, 30.0, Color::BLACK.alpha(0.5))
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.35)).shadow(12.0, 32.0, Color::BLACK.alpha(0.45)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .role("menu")
         .focus_group();
     for it in items {
@@ -1336,7 +1350,9 @@ fn menu_layer(s: &App, t: &Theme) -> El {
                 None,
                 Some(Item::new("Quit", keys(look, Cmd::Quit), |s, tx| run(s, Cmd::Quit, tx))),
             ];
-            let left = if s.sidebar_open { t.sidebar_w - 250.0 } else { 6.0 };
+            // Under its button at the sidebar's end; with a narrow sidebar it stays whole,
+            // reaching over the content rather than off the window's edge.
+            let left = if s.sidebar_open { (t.sidebar_w - 250.0).max(6.0) } else { 6.0 };
             layer = layer.child(menu_box(t, items, 244.0).pin(Some(left), Some(t.toolbar_h - 4.0), None, None));
         }
         Some(Menu::Row(id, x, y)) => {

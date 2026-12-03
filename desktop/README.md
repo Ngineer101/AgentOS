@@ -26,14 +26,36 @@ installed family (the look's own font fills in what it lacks).
   ⌘1…⌘9 (Alt+1…9), shown while you hold the key. Collapsed groups are
   remembered in `desktop.json` (`~/Library/Application Support/AgentHost/`,
   or `~/.config/agenthost/`). The host line at the bottom opens status.
+- **Keyboard**: everything has a way without the mouse. ⌘K / Ctrl+K opens the
+  command palette (`palette.rs`): every command, session, settings page and
+  workspace, ranked as you type, each row with its keys; only what can be
+  done now is listed. The commands' names, keys and availability are one
+  table in `commands.rs`, which the shortcuts window (⌘/ / Ctrl+?) and the
+  macOS menus read too. ⌥↑ ⌥↓ / Ctrl+↑ Ctrl+↓ pick a message in the
+  transcript: Return opens its steps, C copies it, R quotes it in the
+  message box, Esc lets go. Also: pin ⌃⌘P / Ctrl+Alt+P, rename F2, approve
+  and don't ask again ⇧⌥⌘A / Alt+Shift+A, the model popover ⇧⌘M /
+  Ctrl+Shift+M, the right panel's tabs ⌃Tab, a new or closed terminal or
+  browser tab ⌘T ⌘W / Ctrl+Shift+T W, Notes ⇧⌘O / Ctrl+Shift+O, and
+  Shift+Esc back to the message box from anywhere. In the terminal the
+  palette is Ctrl+Shift+K on Linux (Ctrl+K is the shell's).
+- **Buttons**: an action is an icon with a tooltip (its name and its keys),
+  drawn by Rune in one look on both systems (`Theme::help_look`). Words stay
+  on what confirms or decides: a dialog's buttons, Approve and Deny, Resume.
+- **Speed**: the transcript builds only the rows near the screen (Rune
+  virtual rows over `session::plan`), and finished replies are kept between
+  commits. `cargo test long_transcript_commit_time -- --nocapture` prints
+  what a streamed word costs with a 300-turn session open;
+  `RUNE_COMMIT_BUDGET_MS=8` on a real run prints any slow commit.
 - **Session**: the transcript in a 780 pt (GNOME 800 px) column: prompts,
   Markdown replies (streaming), thoughts, tool calls (expand for output),
   blocked hosts with "Allow for <workspace>", approvals inline with
   Deny ⌥⌘D / Approve ⌥⌘A (Alt+D / Alt+A). The toolbar has a status capsule
   (macOS) or the window an approval banner (GNOME), and a session menu.
-  Opening a session puts the keyboard in its composer. Scrolled more than a
-  screen up, a Top pill over the transcript goes back to the first message
-  (⌘↑ / Ctrl+Home; ⌘↓ / Ctrl+End to the latest, when the composer is empty). While the agent works
+  Opening a session puts the keyboard in its composer. Once you have sent a few messages, short lines in the transcript's
+  leading margin go to its first message, its latest and places between
+  (three lines, five in a long session; each says where in its tooltip;
+  ⌘↑ / Ctrl+Home and ⌘↓ / Ctrl+End for the ends, when the composer is empty). While the agent works
   the composer's send button stops the turn (⌘. / Ctrl+.). The composer
   attaches files (an image shows a small picture of itself, so pasted ones
   can be told apart), dictates, and shows its keys; ↑ in an

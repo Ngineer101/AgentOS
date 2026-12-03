@@ -1121,14 +1121,20 @@ fn renaming_a_session_in_the_header() {
     app.save_session_rename();
     assert!(app.error.take().is_some());
     assert_eq!(app.session_rename.as_deref(), Some("ses_1"));
-    // The host's refusal is a toast and the field stays open.
+    // The new title shows at once and the field closes. The host's refusal is a toast: the
+    // old title is back, and the field is open again with what was typed.
     app.title_edit.replace_text("Flaky resume test");
     app.save_session_rename();
+    assert!(app.session_rename.is_none());
+    assert_eq!(app.session_title(app.session("ses_1").unwrap()), "Flaky resume test");
     let err = agenthost_proto::jsonrpc::RpcError { code: -32602, message: "no such session".into(), data: None };
     app.apply(bridge::FromHost::Reply { tag: bridge::Tag::SessionRenamed("ses_1".into()), result: Err(err) });
     assert!(app.error.as_deref().is_some_and(|e| e.contains("no such session")));
     assert_eq!(app.session_rename.as_deref(), Some("ses_1"));
-    // The reply is the renamed session.
+    assert_eq!(app.session_title(app.session("ses_1").unwrap()), "Fix the flaky resume test");
+    assert_eq!(app.title_edit.text, "Flaky resume test");
+    // Sent again, the reply is the renamed session.
+    app.save_session_rename();
     let mut renamed = app.session("ses_1").unwrap().clone();
     renamed.title = Some("Flaky resume test".into());
     app.apply(bridge::FromHost::Reply { tag: bridge::Tag::SessionRenamed("ses_1".into()), result: Ok(serde_json::to_value(&renamed).unwrap()) });
@@ -1892,9 +1898,19 @@ fn sent_images_are_fetched_once_and_let_go_with_their_session() {
     old.info.as_mut().unwrap().protocol_version = 6;
     old.fetch_images();
     assert!(old.images.is_empty());
-    // Another session: its images only.
+    // Another session: the one before keeps its images, so going back asks for nothing.
+    let first = app.screen.clone();
     app.open_session("ses_2");
     app.fetch_images();
+    assert_eq!(app.images.len(), 2, "kept while the session is one of the last few");
+    app.screen = first;
+    app.fetch_images();
+    assert!(matches!(&app.images["att_s1"], model::SentImage::Ready(_)), "still decoded");
+    // Enough sessions later, they are let go.
+    for i in 0..model::IMAGE_SESSIONS {
+        app.screen = Screen::Session(format!("ses_other{i}"));
+        app.fetch_images();
+    }
     assert!(app.images.is_empty());
 }
 
@@ -2569,7 +2585,6 @@ fn compact_sidebar_lays_out_and_clicks_through() {
             assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
         }
         assert!(ui.find("search-field").is_none(), "{look:?}: search is behind its button");
-        assert!(ui.find("pin-ses_2").is_none(), "{look:?}: Pin shows on hover only");
         // The search button opens the field in the nav's place.
         click(&mut ui, "sidebar-search");
         assert!(state(&mut ui, &|s| s.search_open));
@@ -2604,7 +2619,8 @@ fn compact_sidebar_lays_out_and_clicks_through() {
         ui.frame(0.016);
         assert!(state(&mut ui, &|s| s.sidebar_w == Some(model::SIDEBAR_MAX_W)), "{look:?}: no wider than the most");
 
-        // Hovered: Pin and Archive in place of the age; pressing one doesn't open the row.
+        // Pin and Archive are in each row, shown under the pointer in place of the age;
+        // pressing one doesn't open the row.
         let mut ui = open("sidebar-hover", look);
         assert!(ui.find("pin-ses_2").is_some() && ui.find("archive-ses_2").is_some(), "{look:?}");
         click(&mut ui, "archive-ses_2");
@@ -4079,7 +4095,7 @@ fn replying_to_selected_text_quotes_it_in_the_message_and_sends_nothing_yet() {
             .into_iter()
             .filter(|e| e.role == "text" && e.text.as_deref().is_some_and(|t| t.len() > 40) && e.rect[2] > 200.0 && e.rect[1] > vp[1] + 40.0 && e.rect[1] + 30.0 < vp[1] + vp[3])
             // The agent's replies: their Markdown's blocks.
-            .filter(|e| e.path.contains("/transcript-rows/ev-") && e.path.rsplit('/').next().is_some_and(|b| b.starts_with('b')))
+            .filter(|e| e.path.contains("/transcript-rows/row-ev-") && e.path.rsplit('/').next().is_some_and(|b| b.starts_with('b')))
             .collect();
         texts.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
         assert!(!texts.is_empty(), "{look:?}: a reply to select in the transcript");
@@ -5655,20 +5671,44 @@ fn a_reply_scrolls_the_composer_to_the_caret() {
     }
 }
 
-/// A long transcript scrolled up past a screen shows a Top button over it, which scrolls it
-/// back to the first message; ⌘↑ / Ctrl+Home does the same, and ⌘↓ / Ctrl+End goes back down.
+/// A long transcript has lines in its margin that go to its first message, its latest and
+/// places between; ⌘↑ / Ctrl+Home does the same, and ⌘↓ / Ctrl+End goes back down.
 #[test]
 fn the_top_button_scrolls_a_long_transcript_to_its_start() {
     let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     for look in [crate::look::Look::Mac, crate::look::Look::Gnome] {
         // A short window, so the demo transcript is many screens long.
         let mut ui = ui_scene("session", look, (1280.0, 420.0));
+        // One message: nowhere to go, so no lines.
+        assert!(ui.find("transcript-nav").is_none(), "{look:?}: a short session has no lines");
+        ui.update(|s, _| crate::demo::long_transcript(s, 20));
         for _ in 0..30 {
             ui.frame(0.016);
         }
         assert_eq!(ui.scroll_at_bottom("transcript"), Some(true), "{look:?}: opens at the latest");
         assert!(ui_state(&mut ui, |s| s.far_from_top), "{look:?}: far from the start");
-        assert!(ui.find("to-top").is_some(), "{look:?}: the Top button shows");
+        // A long session: the two ends and three places between, in the margin beside the text.
+        for k in ["to-top", "nav-1", "nav-2", "nav-3", "to-bottom"] {
+            assert!(ui.find(k).is_some(), "{look:?}: the {k} line shows");
+        }
+        let column = ui.elements().into_iter().find(|e| e.key.as_deref() == Some("transcript-rows")).unwrap().rect;
+        let nav = ui.elements().into_iter().find(|e| e.key.as_deref() == Some("transcript-nav")).unwrap().rect;
+        assert!(nav[0] + nav[2] <= column[0] + 0.5, "{look:?}: the lines sit beside the messages, not over them: {nav:?} {column:?}");
+        // A line between goes to that message.
+        let (x, y) = ui.find("nav-2").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        for _ in 0..120 {
+            ui.frame(0.016);
+        }
+        assert_eq!(ui.scroll_at_bottom("transcript"), Some(false), "{look:?}: the middle line left the end");
+        let (x, y) = ui.find("to-bottom").unwrap();
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        for _ in 0..120 {
+            ui.frame(0.016);
+        }
+        assert_eq!(ui.scroll_at_bottom("transcript"), Some(true), "{look:?}: the last line goes to the latest");
         let (x, y) = ui.find("to-top").unwrap();
         ui.pointer_down(x, y);
         ui.pointer_up(x, y);
@@ -5676,7 +5716,6 @@ fn the_top_button_scrolls_a_long_transcript_to_its_start() {
             ui.frame(0.016);
         }
         assert!(ui_state(&mut ui, |s| !s.far_from_top), "{look:?}: back at the start");
-        assert!(ui.find("to-top").is_none(), "{look:?}: the button goes at the top");
         assert_eq!(ui.scroll_at_bottom("transcript"), Some(false));
         // The keys: to the bottom, then the top again.
         ui.update(|s, tx| commands::run(s, Cmd::ScrollBottom, tx));
@@ -5745,6 +5784,10 @@ fn model_gateways_in_settings() {
         assert!(ui.find("gateway-key-vercel").is_some(), "{look:?}: no key field");
         assert!(ui.find("gateway-save-vercel").is_some(), "{look:?}");
         ui.update(|s, _| s.gateway_key.replace_text("vck_typed_key"));
+        // The row's new controls settle where they belong before they are pressed.
+        for _ in 0..40 {
+            ui.frame(0.016);
+        }
         let (x, y) = ui.find("gateway-save-vercel").unwrap();
         ui.pointer_down(x, y);
         ui.pointer_up(x, y);
@@ -5988,4 +6031,237 @@ fn the_message_box_styles_markdown_as_you_type() {
         width(&mut ui, "# Plan\n> quoted **x**\n- [x] `done`\n```sh\ncargo test");
     }
     std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}
+
+/// How long one commit takes with a long session open while a reply streams in: each pass
+/// adds a word to the live reply, as a token from the agent does, and draws a frame. Prints
+/// the time; fails only if a commit costs much more than a frame even in a debug build, which
+/// it did (some 490 ms) when every row of the session was built for each commit.
+///
+/// `cargo test long_transcript_commit_time -- --nocapture` shows the numbers.
+#[test]
+fn long_transcript_commit_time() {
+    use crate::look::Look;
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 900.0), rune::Env::default());
+        ui.update(move |s, _| {
+            crate::demo::long_transcript(s, 300);
+            s.look = look;
+        });
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        let n = 40;
+        let t0 = Instant::now();
+        for i in 0..n {
+            ui.update(move |s, _| s.transcripts.get_mut("ses_1").unwrap().live.push_str(if i % 9 == 8 { "\n\n" } else { "word " }));
+            ui.frame(0.016);
+        }
+        let each = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
+        let events = ui.elements().len();
+        eprintln!("{look:?}: {each:.2} ms a commit, 300 turns, {events} elements on screen");
+        assert!(each < COMMIT_BUDGET_MS, "{look:?}: a commit with a long session open takes {each:.1} ms");
+        // Only the rows near the end are built; the first ones are once you go to the top.
+        assert!(ui.find("live").is_some(), "{look:?}: the reply arriving is on screen");
+        assert!(ui.find("ev-2").is_none(), "{look:?}: the first message isn't built while the end shows");
+        ui.update(|s, tx| commands::run(s, Cmd::ScrollTop, tx));
+        for _ in 0..90 {
+            ui.frame(0.016);
+        }
+        assert!(ui.find("ev-2").is_some(), "{look:?}: the first message, at the top");
+        assert!(ui.find("live").is_none(), "{look:?}: and the end isn't built there");
+    }
+}
+
+/// What a streaming commit may cost in a debug build before `long_transcript_commit_time` fails.
+const COMMIT_BUDGET_MS: f64 = 150.0;
+
+// ---- the command palette and the keyboard -------------------------------------------------
+
+#[test]
+fn the_palette_ranks_what_is_typed() {
+    use crate::palette::score;
+    assert!(score("", "New Session", "").is_some(), "nothing typed: everything");
+    assert!(score("zzz", "New Session", "start").is_none());
+    assert!(score("new", "New Session", "") > score("new", "Start a New Note", ""), "starting the title beats a word inside it");
+    assert!(score("sess", "New Session", "") > score("sess", "Possessive", ""), "a word's start beats the middle of one");
+    assert!(score("cancel", "Stop the Turn", "cancel interrupt").is_some(), "found by another word for it");
+    assert!(score("stop", "Stop the Turn", "cancel") > score("stop", "Archive Session", "stop end"), "the title beats the other words");
+    assert!(score("nws", "New Session", "").is_some(), "letters in order");
+    assert!(score("new ses", "New Session", "").is_some() && score("new zzz", "New Session", "").is_none(), "every word must be found");
+}
+
+/// ⌘K / Ctrl+K opens the palette over anything, typing narrows it, the arrows pick, Return
+/// runs, and each command says its keys. What can't be done now isn't listed.
+#[test]
+fn the_palette_finds_and_runs_commands_and_sessions() {
+    use crate::look::Look;
+    use crate::palette::{found, Target};
+    let press = |ui: &mut rune::Runtime<model::App>, key: rune::Key, mods: rune::Mods| {
+        ui.key(rune::KeyEvent { key, mods });
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let typed = |ui: &mut rune::Runtime<model::App>, text: &str| {
+        for c in text.chars() {
+            ui.key(rune::KeyEvent { key: rune::Key::Text(c.to_string()), mods: rune::Mods::default() });
+            ui.frame(0.016);
+        }
+        ui.frame(0.016);
+    };
+    let read = |ui: &mut rune::Runtime<model::App>, f: &dyn Fn(&model::App) -> bool| {
+        let r = std::rc::Rc::new(std::cell::Cell::new(false));
+        let r2 = r.clone();
+        ui.update_if(|s, _| {
+            r2.set(f(s));
+            false
+        });
+        r.get()
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 900.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "sidebar").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("palette").is_none());
+        let k = if look.mac() { rune::Mods { logo: true, ..Default::default() } } else { rune::Mods { ctrl: true, ..Default::default() } };
+        press(&mut ui, rune::Key::Text("k".into()), k);
+        assert!(read(&mut ui, &|s| s.palette.open), "{look:?}: the palette's key opens it");
+        assert!(ui.find("palette").is_some() && ui.find("palette-input").is_some() && ui.find("palette-row-0").is_some(), "{look:?}");
+        // Nothing typed: other sessions first, then the commands that can run now.
+        assert!(read(&mut ui, &|s| {
+            let list = found(s);
+            matches!(list[0].target, Target::Session(_))
+                && list.iter().any(|i| i.target == Target::Cmd(Cmd::NewSession) && !i.keys.is_empty())
+                && !list.iter().any(|i| i.target == Target::Session("ses_1".into()))
+        }), "{look:?}: sessions other than the open one, and commands with their keys");
+        // Typed, the best match is first and picked; Return runs it.
+        typed(&mut ui, "shortc");
+        assert!(read(&mut ui, &|s| s.palette.query.text == "shortc" && found(s).first().is_some_and(|i| i.target == Target::Cmd(Cmd::Shortcuts))), "{look:?}: typing goes to the palette's field");
+        press(&mut ui, rune::Key::Enter, rune::Mods::default());
+        assert!(read(&mut ui, &|s| !s.palette.open && s.shortcuts_open), "{look:?}: Return runs the picked command and closes the palette");
+        assert!(ui.find("palette").is_none() && ui.find("shortcuts-window").is_some(), "{look:?}");
+        press(&mut ui, rune::Key::Escape, rune::Mods::default());
+        // A session by name; ↓ then ↑ comes back to the first.
+        press(&mut ui, rune::Key::Text("k".into()), k);
+        typed(&mut ui, "rate-limit");
+        press(&mut ui, rune::Key::Down, rune::Mods::default());
+        press(&mut ui, rune::Key::Up, rune::Mods::default());
+        press(&mut ui, rune::Key::Enter, rune::Mods::default());
+        assert!(read(&mut ui, &|s| s.screen == Screen::Session("ses_s1".into())), "{look:?}: a session found by its title opens");
+        // Nothing found says so; Escape closes without doing anything.
+        press(&mut ui, rune::Key::Text("k".into()), k);
+        typed(&mut ui, "qqqqzz");
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let seen2 = seen.clone();
+        ui.update_if(move |s, _| {
+            *seen2.borrow_mut() = format!("open={} query={:?} prompt={:?} found={}", s.palette.open, s.palette.query.text, s.prompt.text, found(s).len());
+            false
+        });
+        assert!(ui.find("palette-none").is_some() && ui.find("palette-row-0").is_none(), "{look:?}: {}", seen.borrow());
+        press(&mut ui, rune::Key::Escape, rune::Mods::default());
+        assert!(read(&mut ui, &|s| !s.palette.open && s.screen == Screen::Session("ses_s1".into())), "{look:?}");
+    }
+}
+
+/// Every command the palette lists has a title, and its keys (if any) parse; the shortcuts
+/// window shows all of its sections.
+#[test]
+fn every_palette_command_is_named_and_the_shortcuts_window_shows_every_section() {
+    use crate::look::Look;
+    for look in [Look::Mac, Look::Gnome] {
+        let mut app = demo("session");
+        app.look = look;
+        for cmd in commands::ALL {
+            assert!(!commands::title(&app, cmd).is_empty(), "{cmd:?}");
+        }
+        let sections = crate::sheet::shortcut_sections(&app);
+        let mut ui = crate::app().headless_runtime((1280.0, 1400.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+        ui.update(move |s, tx| {
+            f(s);
+            s.look = look;
+            commands::run(s, Cmd::Shortcuts, tx);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        let shown: Vec<String> = ui.elements().into_iter().filter_map(|e| e.text).collect();
+        for (title, _) in &sections {
+            assert!(shown.iter().any(|t| t == title), "{look:?}: the {title} section isn't in the window");
+        }
+        assert!(shown.iter().any(|t| t.starts_with("Command palette")), "{look:?}");
+    }
+}
+
+/// ⌥↑ / Ctrl+↑ picks the latest message; the arrows move, Return opens a row's steps, C
+/// copies, R quotes it in the message box, and typing anything else carries on writing.
+#[test]
+fn messages_can_be_picked_copied_and_replied_to_with_the_keyboard() {
+    let mut app = demo("session");
+    app.approvals.clear();
+    let mut tx = rune::Tx::default();
+    let key = |k: rune::Key| rune::KeyEvent { key: k, mods: rune::Mods::default() };
+    assert!(app.msg_sel.is_none());
+    commands::run(&mut app, Cmd::PrevMessage, &mut tx);
+    let last = app.msg_sel.clone().expect("the latest message is picked");
+    commands::run(&mut app, Cmd::PrevMessage, &mut tx);
+    let before = app.msg_sel.clone().unwrap();
+    assert_ne!(before, last, "and then the one before it");
+    assert!(crate::session::message_key(&mut app, &key(rune::Key::Down), &mut tx));
+    assert_eq!(app.msg_sel.as_ref(), Some(&last));
+    // Up to the first row with steps: Return opens them.
+    let mut opened = false;
+    for _ in 0..20 {
+        let had = app.expanded.len();
+        assert!(crate::session::message_key(&mut app, &key(rune::Key::Enter), &mut tx));
+        if app.expanded.len() != had {
+            opened = true;
+            break;
+        }
+        crate::session::message_key(&mut app, &key(rune::Key::Up), &mut tx);
+    }
+    assert!(opened, "a row of steps opens with Return");
+    // The agent's reply: R quotes it and lets go.
+    app.msg_sel = Some("row-ev-11".into());
+    assert!(crate::session::message_key(&mut app, &key(rune::Key::Text("r".into())), &mut tx));
+    assert!(app.msg_sel.is_none() && app.prompt.text.starts_with("> The test passes locally."), "{:?}", app.prompt.text);
+    // Any other key lets go and is typed.
+    app.msg_sel = Some("row-ev-11".into());
+    assert!(!crate::session::message_key(&mut app, &key(rune::Key::Text("x".into())), &mut tx));
+    assert!(app.msg_sel.is_none());
+    // Escape lets go and keeps the key.
+    app.msg_sel = Some("row-ev-11".into());
+    assert!(crate::session::message_key(&mut app, &key(rune::Key::Escape), &mut tx));
+    assert!(app.msg_sel.is_none());
+}
+
+/// The browser panel is open in the session it was opened in: another session, or Notes,
+/// doesn't show an empty browser, and going back brings it back.
+#[test]
+fn the_browser_panel_belongs_to_the_session_it_was_opened_in() {
+    let mut app = demo("sidebar");
+    app.admin = true;
+    app.info.as_mut().unwrap().protocol_version = 12;
+    assert_eq!(app.screen, Screen::Session("ses_1".into()));
+    assert!(app.browser_allowed());
+    assert!(app.toggle_browser());
+    assert_eq!(app.panel_shown(), Some(model::PanelTab::Browser));
+    app.open_session("ses_s1");
+    assert_eq!(app.panel_shown(), None, "another session doesn't get it");
+    app.open_notes();
+    assert_eq!(app.panel_shown(), None, "nor does Notes");
+    // A terminal opened meanwhile doesn't stop it coming back.
+    app.open_session("ses_s1");
+    app.show_panel(model::PanelTab::Terminal);
+    app.open_session("ses_1");
+    assert_eq!(app.panel_shown(), Some(model::PanelTab::Browser), "back where it was opened");
+    // Hidden there, it stays hidden there.
+    assert!(!app.toggle_browser());
+    app.open_session("ses_s1");
+    app.open_session("ses_1");
+    assert_ne!(app.panel_shown(), Some(model::PanelTab::Browser));
 }

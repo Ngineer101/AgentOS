@@ -679,8 +679,13 @@ fn detail(s: &App, t: &Theme) -> El {
             .child(t.group(rows, 0.0).key("memory-proposals"))
             .child(footnote(t, "Left by sessions when they ended. Nothing changes until you accept one."));
     }
-    c = c.child(el().h(4.0)).child(search_field(s, t));
     let on = s.mem.include_old;
+    // With nothing to search or filter yet, the screen is only its empty state, centred.
+    let bare = s.mem.loaded && !on && s.mem.search.text.trim().is_empty() && s.mem.list_error.is_none() && s.mem.editing != Some(Editing::New) && !s.mem.list.iter().any(|x| x.workspace_id == ws);
+    if bare {
+        return c.child(empty(t));
+    }
+    c = c.child(el().h(4.0)).child(search_field(s, t));
     c = c.child(row().key("memory-old").w_full().gap(8.0).center_y().child(t.checkbox(on, "Show replaced and retired", move |s: &mut App| s.set_memory_include_old(!on)).key("memory-old-box")).child(t.small("Show replaced and retired")));
     let mut rows = vec![];
     if s.mem.editing == Some(Editing::New) {
@@ -721,10 +726,10 @@ fn empty(t: &Theme) -> El {
         .child(icon(&ic::MEMORY, 40.0).color(t.text3))
         .child(text("No Memories Yet").font(TextStyle::new(15.0, MEDIUM)).color(t.text))
         .child(
-            t.small("Memory keeps what this project's sessions learn: decisions and why they were made, conventions, and traps to avoid. Agents save them as they work, sessions suggest some when they end, and you can write your own. Every agent here starts with them.")
+            t.small("What this project's sessions learn, for every agent to start with.")
                 .wrap_anywhere()
                 .align(rune::Align::Center)
-                .max_w(440.0),
+                .max_w(360.0),
         )
         .child(row().pt(6.0).child(t.button("New Memory", Btn::Primary, None, |s| s.new_memory()).key("empty-new-memory")))
 }
@@ -762,7 +767,7 @@ fn search_field(s: &App, t: &Theme) -> El {
         field = field.border(0.5, t.field_border);
     }
     if !s.mem.search.text.is_empty() {
-        field = field.child(row().key("memory-search-clear").role("button").label("Clear search").on_press(|s: &mut App| {
+        field = field.child(row().key("memory-search-clear").role("button").label("Clear search").help("Clear search").on_press(|s: &mut App| {
             s.mem.search.replace_text("");
             s.memory_refresh();
         }).child(icon(&ic::XMARK_CIRCLE, 13.0).color(t.text3)));
@@ -882,11 +887,11 @@ fn proposal_row(s: &App, t: &Theme, p: &MemoryProposal) -> El {
     if busy {
         buttons = buttons.child(t.faint("Saving…"));
     } else {
-        buttons = buttons.child(t.small_button("Accept", move |s| s.resolve_proposal(&ia, true)).key(format!("proposal-accept-{id}")));
+        buttons = buttons.child(t.icon_action_tinted(&ic::CHECK, "Accept", t.ok, move |s: &mut App, _: &mut Tx| s.resolve_proposal(&ia, true)).key(format!("proposal-accept-{id}")));
         if p.action != ProposalAction::Retire {
-            buttons = buttons.child(t.small_button("Edit", move |s| s.edit_proposal(&ie)).key(format!("proposal-edit-{id}")));
+            buttons = buttons.child(t.icon_act(&ic::PENCIL, "Edit before accepting", move |s| s.edit_proposal(&ie)).key(format!("proposal-edit-{id}")));
         }
-        buttons = buttons.child(t.small_button("Reject", move |s| s.resolve_proposal(&ir, false)).key(format!("proposal-reject-{id}")));
+        buttons = buttons.child(t.icon_act(&ic::CROSS, "Reject", move |s| s.resolve_proposal(&ir, false)).key(format!("proposal-reject-{id}")));
     }
     pad(t, c.child(buttons))
 }
@@ -952,8 +957,9 @@ pub fn confirm(s: &App, t: &Theme) -> Option<El> {
         .w(if mac { 340.0 } else { 380.0 })
         .gap(if mac { 12.0 } else { 16.0 })
         .padding(if mac { 20.0 } else { 24.0 })
-        .fill(t.sheet)
-        .shadow(20.0, 50.0, Color::BLACK.alpha(0.5))
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, cancel)
         .child(text(title).font(TextStyle::new(if mac { 13.0 } else { 16.0 }, MEDIUM)).color(t.text).wrap_anywhere())
         .child(t.small("It's gone for good, and sessions won't get it. To keep it as history instead, retire it.").wrap_anywhere())
@@ -1007,7 +1013,7 @@ pub fn undo_line(s: &App, memory_id: &str, t: &Theme) -> El {
             r = r.child(t.faint("Undoing…"));
         } else {
             let id = memory_id.to_string();
-            r = r.child(t.small_button("Undo", move |s| s.undo_memory_save(&id)).key(format!("memory-undo-{memory_id}")).help("Remove it from memory, and bring back what it replaced"));
+            r = r.child(t.icon_act(&ic::UNDO, "Undo: remove it from memory, and bring back what it replaced", move |s| s.undo_memory_save(&id)).key(format!("memory-undo-{memory_id}")));
         }
     }
     r

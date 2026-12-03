@@ -128,6 +128,11 @@ pub enum Tag {
     Quiet,
 }
 
+/// A host this app just started is looked for this often, this many times (2 s in all),
+/// before the usual slower retry: it is usually listening within a few tenths of a second.
+const STARTING_RETRY: Duration = Duration::from_millis(100);
+const STARTING_TRIES: u32 = 20;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Refresh {
     None,
@@ -775,6 +780,7 @@ pub fn start(waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
                 };
                 let socket = socket_path();
                 let mut started = false; // started a host, or saw one running
+                let mut starting = 0u32; // quick tries left for a host we just started
                 loop {
                     // One link, local or through the relay, until it ends or a
                     // mode switch arrives. A try that fails says how long to
@@ -785,17 +791,23 @@ pub fn start(waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
                                 // A host is running (the service, or one we started): after a
                                 // disconnect only reconnect, so a restart doesn't race a second host.
                                 started = true;
+                                starting = 0;
                                 Ok((c, n, None, None))
                             }
                             Idle::Done(Err(e)) => {
                                 // First launch with no host running: start it.
                                 if !started && !socket.exists() && start_daemon() {
                                     started = true;
+                                    starting = STARTING_TRIES;
                                     send(FromHost::StartedHost);
+                                } else if starting > 0 {
+                                    // The host we just started isn't listening yet: look again
+                                    // soon, and don't call it disconnected before it had its time.
+                                    starting -= 1;
                                 } else {
                                     send(FromHost::Disconnected(format!("{e:#}")));
                                 }
-                                Err(Idle::Done(Duration::from_millis(700)))
+                                Err(Idle::Done(if starting > 0 { STARTING_RETRY } else { Duration::from_millis(700) }))
                             }
                             Idle::Switch(m) => Err(Idle::Switch(m)),
                             Idle::Quit => return,

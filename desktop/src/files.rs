@@ -424,19 +424,20 @@ fn refresh_button(t: &Theme) -> El {
     t.icon_button(&ic::REFRESH, if t.mac() { 13.0 } else { 15.0 }, "Refresh", |s: &mut App, _: &mut Tx| s.files_refresh()).key("files-refresh")
 }
 
-fn segment(t: &Theme, label: &'static str, key: &'static str, on: bool, mode: DiffMode) -> El {
+fn segment(t: &Theme, glyph: &'static rune::Icon, label: &'static str, key: &'static str, on: bool, mode: DiffMode) -> El {
     let r = row()
         .key(key)
         .h(if t.mac() { 22.0 } else { 28.0 })
-        .px(9.0)
-        .center_y()
+        .px(8.0)
+        .center()
         .radius(t.btn_radius - 1.0)
         .role("radio")
         .label(label)
+        .help(label)
         .checked(on)
         .focusable(true)
         .on_press(move |s: &mut App| s.browse.diff.set_mode(mode))
-        .child(text(label).font(t.font_small()).color(if on { t.text } else { t.text2 }));
+        .child(rune::icon(glyph, if t.mac() { 13.0 } else { 15.0 }).color(if on { t.text } else { t.text2 }));
     if on { r.fill(Color::WHITE.alpha(0.12)) } else { r.hover(Color::WHITE.alpha(0.05)) }
 }
 
@@ -480,8 +481,8 @@ pub fn changes(s: &App, t: &Theme, k: &Kit) -> El {
         .fill(Color::WHITE.alpha(0.06))
         .role("radiogroup")
         .label("Layout")
-        .child(segment(t, "Unified", "changes-unified", !split, DiffMode::Unified))
-        .child(segment(t, "Split", "changes-split", split, DiffMode::Split));
+        .child(segment(t, &ic::UNIFIED, "Unified: one column", "changes-unified", !split, DiffMode::Unified))
+        .child(segment(t, &ic::SPLIT, "Split: before and after, side by side", "changes-split", split, DiffMode::Split));
     let bar = strip(t).key("changes-bar").child(summary).child(el().grow(1.0)).child(modes).child(refresh_button(t));
 
     let content = match &f.changes {
