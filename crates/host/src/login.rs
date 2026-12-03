@@ -459,6 +459,11 @@ impl Logins {
         }
         {
             let s = login.get();
+            // Over, though still listed for the moment it takes to tidy up: the same answer
+            // as once it is gone, not "not waiting for a code".
+            if s.state.finished() {
+                return Err(RpcError::not_found("that sign-in is over; start again"));
+            }
             if s.state != AgentLoginState::Waiting || !s.wants_code {
                 return Err(RpcError::invalid_state(match s.state {
                     AgentLoginState::Checking => "a code is already being checked",
