@@ -836,7 +836,10 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
     }
     r = r.child(end);
     if selected {
-        r.fill(t.row_selected)
+        // Lit from above, with the accent down its leading edge: the one row you are in.
+        r.fill(Color::WHITE.alpha(0.12))
+            .box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.06), inset: true, ..Default::default() })
+            .child(el().key("selected-bar").pin(Some(0.0), Some(6.0), None, Some(6.0)).w(3.0).radius(2.0).fill(t.accent).a11y_hidden())
     } else {
         r.hover(t.row_hover)
     }
@@ -1256,9 +1259,10 @@ pub fn menu_box(t: &Theme, items: Vec<Option<Item>>, width: f32) -> El {
         .padding(if mac { 5.0 } else { 6.0 })
         .gap(if mac { 0.0 } else { 2.0 })
         .radius(t.box_radius)
-        .fill(if mac { rune::color::hex("#2c2c2e").unwrap_or(Color::BLACK) } else { rune::color::hex("#36363a").unwrap_or(Color::BLACK) })
+        .fill(t.float_fill)
+        .backdrop_blur(24.0)
         .border(if mac { 0.5 } else { 1.0 }, Color::WHITE.alpha(0.12))
-        .shadow(10.0, 30.0, Color::BLACK.alpha(0.5))
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.35)).shadow(12.0, 32.0, Color::BLACK.alpha(0.45)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .role("menu")
         .focus_group();
     for it in items {

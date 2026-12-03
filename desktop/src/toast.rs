@@ -100,6 +100,18 @@ fn act(sh: &Shown) -> impl Fn(&mut App, &mut Tx) + 'static {
 /// A toast's fill: solid and in its kind's colour (blue, amber for a request, red for an error),
 /// so it stands out from the dark window rather than sitting grey on grey, where it was easy
 /// to miss. White text reads on all three.
+/// The lighter colour a toast's fill starts from at its top edge.
+fn fill_top(t: &Theme, kind: ToastKind) -> Color {
+    let hex = match (kind, t.mac()) {
+        (ToastKind::Info, true) => "#1670e0",
+        (ToastKind::Info, false) => "#2a7cde",
+        (ToastKind::Approval, _) => "#c06708",
+        (ToastKind::Error, true) => "#d03b35",
+        (ToastKind::Error, false) => "#cf2e39",
+    };
+    rune::color::hex(hex).unwrap_or(t.accent)
+}
+
 fn fill(t: &Theme, kind: ToastKind) -> Color {
     let hex = match (kind, t.mac()) {
         (ToastKind::Info, true) => "#0a64d6",
@@ -140,8 +152,9 @@ fn mac_toast(t: &Theme, sh: &Shown) -> El {
         .py(11.0)
         .radius(t.card_radius)
         .fill(fill(t, sh.kind))
+        .gradient(fill_top(t, sh.kind), fill(t, sh.kind))
         .border(0.5, Color::WHITE.alpha(0.30))
-        .shadow(8.0, 28.0, Color::BLACK.alpha(0.55))
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.35)).shadow(12.0, 32.0, Color::BLACK.alpha(0.45)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.20), inset: true, ..Default::default() })
         .role(if sh.kind == ToastKind::Error { "alert" } else { "status" })
         .label(sh.text.clone())
         .child(icon(glyph, 16.0).color(Color::WHITE).mt(0.0))
@@ -161,8 +174,9 @@ fn gnome_toast(t: &Theme, sh: &Shown) -> El {
         .py(5.0)
         .radius(t.card_radius)
         .fill(fill(t, sh.kind))
+        .gradient(fill_top(t, sh.kind), fill(t, sh.kind))
         .border(1.0, Color::WHITE.alpha(0.22))
-        .shadow(4.0, 18.0, Color::BLACK.alpha(0.55))
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.35)).shadow(12.0, 32.0, Color::BLACK.alpha(0.45)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.20), inset: true, ..Default::default() })
         .role(if sh.kind == ToastKind::Error { "alert" } else { "status" })
         .label(sh.text.clone())
         .child(text(sh.text.clone()).font(TextStyle::new(14.5, 400.0).lh(20.0)).color(Color::WHITE).wrap_anywhere().shrink().min_w(0.0).mr(6.0));

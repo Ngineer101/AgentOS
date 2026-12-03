@@ -534,6 +534,8 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: true })
+        // Messages fade out under the toolbar and the message box, not at a line.
+        .scroll_edge_fade(28.0)
         .on_selection_change(|s: &mut App, c: &rune::SelectionChange, _: &mut Tx| s.transcript_selection(c))
         // Where it sits, and where its start is drawn as it scrolls, say when the Top button
         // shows ([`to_top_button`]).
@@ -649,13 +651,9 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
     // The whole box is the text field, as Rune's `textbox` role makes it: a press anywhere on it
     // that no control takes (its padding, the gaps between the buttons) focuses the message as
     // the button goes down, with the caret at the nearer end and the text pointer over it.
-    let mut boxc = col().key("composer-box").w_full().radius(if mac { 18.0 } else { 12.0 }).role("textbox");
-    boxc = if mac {
-        boxc.fill(Color::WHITE.alpha(0.055)).border(0.5, Color::WHITE.alpha(0.15)).shadow(6.0, 20.0, Color::BLACK.alpha(0.22))
-    } else {
-        // libadwaita's .card: a raised fill and a 1 px shade, no border line.
-        boxc.fill(t.card).box_shadow(rune::Shadow { spread: 1.0, color: Color::BLACK.alpha(0.3), ..Default::default() })
-    };
+    // Raised off the window: a solid surface with a hairline ring, lit along its top edge.
+    let boxc = col().key("composer-box").w_full().radius(14.0).role("textbox").fill(rune::color::hex("#303034").unwrap_or(Color::BLACK).alpha(0.92)).border(if mac { 0.5 } else { 1.0 }, Color::WHITE.alpha(if mac { 0.15 } else { 0.08 }));
+    let mut boxc = t.elevate(boxc, 2);
     let pad_x = if mac { 14.0 } else { 16.0 };
     let chips = file_chips(s, id, t);
     let text_top = match (chips.is_some(), mac) {
@@ -951,9 +949,10 @@ pub fn model_popover(s: &App, sess: &Session, t: &Theme) -> Vec<El> {
         .w(w)
         .padding(pad)
         .radius(t.box_radius)
-        .fill(if mac { rune::color::hex("#2f2f31").unwrap_or(Color::BLACK) } else { rune::color::hex("#36363a").unwrap_or(Color::BLACK) })
+        .fill(t.float_fill)
+        .backdrop_blur(24.0)
         .border(if mac { 0.5 } else { 1.0 }, Color::WHITE.alpha(if mac { 0.13 } else { 0.12 }))
-        .shadow(10.0, 30.0, Color::BLACK.alpha(0.5))
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.35)).shadow(12.0, 32.0, Color::BLACK.alpha(0.45)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .role("dialog")
         .label("Model")
         .focus_return("model-chip");
@@ -1342,7 +1341,7 @@ fn prompt_column(s: &App, p: &Value, t: &Theme, k: &Kit) -> El {
         c = c.child(strip);
     }
     if !body.is_empty() {
-        c = c.child(col().px(13.0).py(9.0).radius(16.0).fill(t.bubble).gap(6.0).children(body));
+        c = c.child(col().px(13.0).py(9.0).radius(16.0).fill(t.bubble).gradient(rune::color::hex("#30446a").unwrap_or(t.bubble), t.bubble).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() }).gap(6.0).children(body));
     }
     c
 }
@@ -1832,14 +1831,11 @@ fn tool_call(s: &App, e: &Event, results: &HashMap<&str, &Event>, t: &Theme) -> 
     }
     let mut c = col().w_full().radius(t.card_radius).clip_rounded(t.card_radius).child(head);
     let saved = crate::memory::saved_memory(p, res.copied());
-    if mac || open || saved.is_some() {
-        c = c.fill(t.card);
-    }
+    // A card with a surface of its own in both looks: a step you can open, not a line of text.
+    c = c.fill(Color::WHITE.alpha(0.05)).border(if mac { 0.5 } else { 1.0 }, Color::WHITE.alpha(0.08));
+    c = t.elevate(c, 1);
     if let Some(id) = &saved {
         c = c.child(crate::memory::undo_line(s, id, t));
-    }
-    if mac {
-        c = c.border(0.5, t.card_border);
     }
     if open {
         let args = match &p["arguments"] {

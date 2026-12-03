@@ -2468,8 +2468,9 @@ fn pairing_sheet(s: &App, t: &Theme) -> El {
         .px(24.0)
         .pt(24.0)
         .pb(20.0)
-        .fill(t.sheet)
-        .shadow(24.0, 60.0, Color::BLACK.alpha(0.55))
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, |s: &mut App| s.pairing = None)
         .child(c)
         .child(buttons);

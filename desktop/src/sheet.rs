@@ -239,9 +239,10 @@ fn mac_sheet(s: &App, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .corners([0.0, 0.0, 12.0, 12.0])
-        .fill(t.sheet)
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
         .border_sides([0.0, 0.5, 0.5, 0.5], Color::WHITE.alpha(0.14))
-        .shadow(24.0, 60.0, Color::BLACK.alpha(0.55))
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, |s: &mut App| s.new_open = false)
         .child(
             col()
@@ -354,9 +355,10 @@ fn gnome_dialog(s: &App, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .radius(t.dialog_radius)
-        .fill(t.sheet)
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
         .border(1.0, Color::BLACK.alpha(0.6))
-        .shadow(20.0, 60.0, Color::BLACK.alpha(0.5))
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, |s: &mut App| {
             s.new_open = false;
             s.menu = None
@@ -505,9 +507,10 @@ pub fn shortcuts(s: &App, t: &Theme) -> El {
         .max_w(920.0)
         .shrink()
         .radius(t.dialog_radius)
-        .fill(rune::color::hex("#222226").unwrap_or(Color::BLACK))
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
         .border(1.0, Color::BLACK.alpha(0.6))
-        .shadow(20.0, 60.0, Color::BLACK.alpha(0.5))
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
         .modal(true, |s: &mut App| s.shortcuts_open = false)
         .child(
             row()
