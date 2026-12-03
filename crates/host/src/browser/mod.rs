@@ -234,6 +234,9 @@ impl Drop for Attachment {
         if let Some(t) = self.task.take() {
             t.abort();
         }
+        if let Some(b) = self.browsers.upgrade() {
+            b.viewer_left(&self.tab_id);
+        }
     }
 }
 
@@ -385,6 +388,11 @@ impl Instance {
                 let st = self.st.lock().unwrap();
                 st.tabs.iter().find(|t| t.id == tab_id).ok_or_else(|| anyhow!("the tab is closed"))?.cast_params()
             };
+            // Chromium refuses a start while a screencast runs ("Screencast is already
+            // active"), whatever it is asked for: stop first, running or not.
+            if let Some(s) = self.tab_session(tab_id) {
+                self.cdp.send("Page.stopScreencast", json!({}), Some(&s));
+            }
             match self.call(tab_id, "Page.startScreencast", params).await {
                 Ok(_) => {
                     if let Some(t) = self.st.lock().unwrap().tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -683,6 +691,19 @@ impl Browsers {
         }
         ids.sort();
         BrowserList { support: self.support(), browsers: ids.iter().map(|id| self.info_for(id)).collect() }
+    }
+
+    /// A viewer of a tab went: with nobody left to see it and no recording, its screencast
+    /// stops now (a page at rest sends no frame that would show nobody is watching).
+    fn viewer_left(&self, tab_id: &str) {
+        let Ok(inst) = self.by_tab(tab_id) else { return };
+        let mut st = inst.st.lock().unwrap();
+        let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) else { return };
+        t.viewers.retain(|v| !v.gone.load(Ordering::Relaxed));
+        if t.viewers.is_empty() && t.rec.is_none() && t.casting {
+            t.casting = false;
+            inst.cdp.send("Page.stopScreencast", json!({}), Some(&t.cdp));
+        }
     }
 
     fn touch_tab(&self, tab_id: &str) {
@@ -1123,6 +1144,9 @@ impl Browsers {
         };
         if let Some(params) = restart {
             // The picture's size cap follows the page's.
+            if let Some(s) = inst.tab_session(&p.tab_id) {
+                inst.cdp.send("Page.stopScreencast", json!({}), Some(&s));
+            }
             let _ = inst.call(&p.tab_id, "Page.startScreencast", params).await;
         }
         self.publish(&inst.workspace_id);
@@ -1331,6 +1355,7 @@ async fn calm(inst: Weak<Instance>, tab_id: String) {
             if quiet >= STILL_AFTER || !t.casting {
                 (t.calming, t.moving, t.quick) = (false, false, 0);
                 if t.casting && t.rec.is_none() {
+                    i.cdp.send("Page.stopScreencast", json!({}), Some(&t.cdp));
                     i.cdp.send("Page.startScreencast", t.cast_params(), Some(&t.cdp));
                 }
                 return;
@@ -1495,6 +1520,7 @@ async fn events(b: Weak<Browsers>, inst: Weak<Instance>, mut rx: mpsc::Unbounded
                         if !tab.moving && tab.quick >= MOVING_FRAMES {
                             tab.moving = true;
                             if tab.casting && tab.rec.is_none() {
+                                i.cdp.send("Page.stopScreencast", json!({}), Some(s));
                                 i.cdp.send("Page.startScreencast", tab.cast_params(), Some(s));
                             }
                         }

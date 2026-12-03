@@ -667,8 +667,13 @@ impl App {
         // Not again by itself (it would fail again on every poll), and ask the host what it
         // has now. Said, with the host's reason: a tab that silently won't show looks broken,
         // and pressing the tab tries once more.
-        let name = self.web.browsers.values().flat_map(|b| b.tabs.iter()).find(|t| t.tab_id == id).map(tab_title).unwrap_or_else(|| "the page".into());
-        self.error = Some(format!("Could not show {}: {why}. Press its tab to try again.", clip(&name, 40)));
+        // A tab that was closed while it was coming on show is no failure: nothing to say.
+        let tab = self.web.browsers.values().flat_map(|b| b.tabs.iter()).find(|t| t.tab_id == id);
+        let closed = tab.is_none() || self.web.closing.contains_key(id) || why.contains("no such tab") || why.contains("the tab is closed");
+        if !closed {
+            let name = tab.map(tab_title).unwrap_or_else(|| "the page".into());
+            self.error = Some(format!("Could not show {}: {why}. Press its tab to try again.", clip(&name, 40)));
+        }
         self.web.failed.insert(id.to_string());
         self.web.chosen.retain(|_, t| t != id);
         for b in self.web.browsers.values_mut() {

@@ -499,6 +499,7 @@ fn unrecord(inst: &Instance, tab_id: &str) {
         inst.cdp.send("Page.stopScreencast", json!({}), Some(&t.cdp));
     } else if t.casting && !t.moving {
         // Whoever still watches gets exact pictures again.
+        inst.cdp.send("Page.stopScreencast", json!({}), Some(&t.cdp));
         inst.cdp.send("Page.startScreencast", t.cast_params(), Some(&t.cdp));
     }
 }
