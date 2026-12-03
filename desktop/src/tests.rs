@@ -6265,3 +6265,83 @@ fn the_browser_panel_belongs_to_the_session_it_was_opened_in() {
     app.open_session("ses_1");
     assert_ne!(app.panel_shown(), Some(model::PanelTab::Browser));
 }
+
+/// Files dragged from another app (a file manager, an editor's tab) attach wherever on the
+/// window they are let go, and the chat says so while they're over it. An ended session
+/// takes none.
+#[test]
+fn files_dropped_on_the_window_attach_to_the_message() {
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "composer-paste").unwrap().1;
+    ui.update(move |s, _| {
+        f(s);
+        s.files.clear();
+    });
+    ui.frame(0.016);
+    ui.frame(0.016);
+    let a = std::fs::canonicalize("Cargo.toml").unwrap();
+    let b = std::fs::canonicalize("README.md").unwrap();
+    let mid = |ui: &rune::Runtime<model::App>, key: &str| {
+        let r = ui.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+        (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+    };
+    let count = |ui: &mut rune::Runtime<model::App>| {
+        let n = std::rc::Rc::new(std::cell::Cell::new(0));
+        let n2 = n.clone();
+        ui.update_if(move |s, _| {
+            n2.set(s.files.values().map(|v| v.len()).sum());
+            false
+        });
+        n.get()
+    };
+    assert!(ui.find("drop-overlay").is_none());
+
+    // Two files over the transcript: the chat says they'll be attached, and letting go does it.
+    let at = mid(&ui, "transcript");
+    ui.drag_files(vec![a.clone(), b.clone()], Some(at));
+    ui.frame(0.016);
+    assert!(ui.find("drop-overlay").is_some(), "the chat shows where the files go");
+    assert!(ui.elements().iter().any(|e| e.text.as_deref() == Some("Drop to attach 2 files")));
+    ui.drop_files(vec![a.clone(), b.clone()], Some(at));
+    ui.frame(0.016);
+    assert_eq!(count(&mut ui), 2);
+    assert!(ui.find("drop-overlay").is_none(), "gone once dropped");
+
+    // The message box and the sidebar take them too; a drag that leaves shows nothing.
+    for key in ["prompt", "sidebar"] {
+        ui.update(|s, _| s.files.clear());
+        // A drag reaching a tree that changed this frame waits for its build.
+        ui.frame(0.016);
+        let at = mid(&ui, key);
+        ui.drag_files(vec![a.clone()], Some(at));
+        ui.frame(0.016);
+        assert!(ui.find("drop-overlay").is_some(), "{key}");
+        ui.drop_files(vec![a.clone()], Some(at));
+        ui.frame(0.016);
+        assert_eq!(count(&mut ui), 1, "dropped on {key}");
+    }
+    ui.drag_files(vec![a.clone()], Some(at));
+    ui.frame(0.016);
+    ui.drag_files_leave();
+    ui.frame(0.016);
+    assert!(ui.find("drop-overlay").is_none(), "a drag that leaves the window clears it");
+
+    // An ended session takes no files.
+    ui.update(|s, _| {
+        s.files.clear();
+        for x in s.sessions.iter_mut() {
+            x.state = SessionState::Ended;
+        }
+    });
+    ui.frame(0.016);
+    ui.frame(0.016);
+    let at = mid(&ui, "transcript");
+    ui.drag_files(vec![a.clone()], Some(at));
+    ui.frame(0.016);
+    assert!(ui.find("drop-overlay").is_none());
+    ui.drop_files(vec![a], Some(at));
+    ui.frame(0.016);
+    assert_eq!(count(&mut ui), 0);
+}

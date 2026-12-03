@@ -552,9 +552,41 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .on_drop_files(|s: &mut App, files: &[std::path::PathBuf], _: &mut Tx| s.attach(files))
         .child(transcript)
         .child(composer(s, sess, t))
+        .child(drop_overlay(s, t).unwrap_or_else(el))
+}
+
+/// Over the chat while files dragged from another app are over the window: they will go
+/// with the next message. The window takes the drop ([`crate::view::view`]'s root), so
+/// letting go anywhere attaches them; this says so.
+fn drop_overlay(s: &App, t: &Theme) -> Option<El> {
+    let n = s.drop_over?;
+    let mac = t.mac();
+    let what = match n {
+        0 | 1 => "Drop to attach".to_string(),
+        n => format!("Drop to attach {n} files"),
+    };
+    let card = col()
+        .key("drop-card")
+        .items_center()
+        .gap(6.0)
+        .px(28.0)
+        .py(20.0)
+        .child(icon(&ic::CLIP, 22.0).color(t.accent_text))
+        .child(text(what).font(TextStyle::new(t.fs_msg, MEDIUM)).color(t.text))
+        .child(t.small("They go with your next message".to_string()));
+    let card = t.floating(card.radius(t.card_radius), 3);
+    Some(
+        col()
+            .key("drop-overlay")
+            .pin(Some(12.0), Some(12.0), Some(12.0), Some(12.0))
+            .center()
+            .radius(16.0)
+            .fill(t.accent.alpha(0.08))
+            .border(if mac { 1.0 } else { 1.5 }, t.accent.alpha(0.55))
+            .child(card),
+    )
 }
 
 // ---------------------------------------------------------------------------

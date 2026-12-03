@@ -776,6 +776,9 @@ pub struct App {
     pub notice: Option<String>,
     /// Files waiting to go with the next message, by session.
     pub files: HashMap<String, Vec<PendingFile>>,
+    /// Files dragged from another app are over the window, and how many: the chat shows
+    /// where they will go ([`crate::session::drop_overlay`]).
+    pub drop_over: Option<usize>,
     /// The transcript's selected text, once the press making it is released: the Reply
     /// button floats over it.
     pub chat_selection: Option<String>,
@@ -1061,6 +1064,7 @@ pub fn init() -> App {
         error: None,
         notice: None,
         files: HashMap::new(),
+        drop_over: None,
         chat_selection: None,
         next_local_id: 1,
         voice: None,
@@ -2459,6 +2463,18 @@ impl App {
     /// Whether the host takes attachments and voice (protocol 2).
     pub fn host_has_media(&self) -> bool {
         self.info.as_ref().map(|i| i.protocol_version >= 2).unwrap_or(false)
+    }
+
+    /// Whether files dropped on the window now would go with the current session's next
+    /// message: one is open, still taking messages, and its host takes files.
+    pub fn takes_dropped_files(&self) -> bool {
+        self.settings.is_none() && self.host_has_media() && self.current().is_some_and(|x| x.archived_at.is_none() && !x.state.is_terminal())
+    }
+
+    /// Files dropped on the window from another app (a file manager, an editor's tab).
+    pub fn drop_files(&mut self, paths: &[std::path::PathBuf]) {
+        self.drop_over = None;
+        self.attach(paths);
     }
 
     /// Attach files to the current session's next message.

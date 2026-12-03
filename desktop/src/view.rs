@@ -38,7 +38,18 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
         }
     }
-    let mut root = col().key("root").w_full().h_full().fill(t.window).child(body);
+    // Files dragged from another app go with the open session's next message wherever on the
+    // window they are let go (the right panel, the sidebar, the chat), and the chat says so
+    // while they're over it.
+    let mut root = col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(t.window)
+        .on_drop_files(|s: &mut App, files: &[std::path::PathBuf], _: &mut Tx| s.drop_files(files))
+        .accepts_drag(|s: &App, _: &[std::path::PathBuf]| s.takes_dropped_files())
+        .on_drop_hover(|s: &mut App, over: bool, tx: &mut Tx| s.drop_over = over.then(|| tx.drag_paths().map_or(0, |p| p.len())))
+        .child(body);
     if let Some(b) = crate::session::to_top_button(s, &t, cx) {
         root = root.child(b);
     }
