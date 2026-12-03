@@ -1,0 +1,35 @@
+desktop/README.md
+  s_0d97e12a59b77b::t_83704aeb0124e6 29-49
+desktop/src/browser.rs
+  s_0d97e12a59b77b::t_c6a8f10123c217 1048
+desktop/src/memory.rs
+  s_0d97e12a59b77b::t_dcc5c6da626e40 765
+desktop/src/session.rs
+  s_0d97e12a59b77b::t_73809d97895446 1175
+desktop/src/settings.rs
+  s_0d97e12a59b77b::t_1216bbdcdcd3d0 1177,1877
+desktop/src/sheet.rs
+  s_0d97e12a59b77b::t_ac93bc4a43a75a 530
+desktop/src/side.rs
+  s_0d97e12a59b77b::t_ab56c809b7eb94 172
+desktop/src/toast.rs
+  s_0d97e12a59b77b::t_27f8ea14dbd2df 208
+desktop/src/view.rs
+  s_0d97e12a59b77b::t_40345c8dc8fd14 466
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "347bf963282969890b819ca9299e98523d3fbe19",
+  "prompts": {},
+  "sessions": {
+    "s_0d97e12a59b77b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_0d97e12a59b77b",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
