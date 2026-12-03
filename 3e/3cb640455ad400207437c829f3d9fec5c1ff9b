@@ -1,0 +1,23 @@
+desktop/src/model.rs
+  s_f03d4ed0d451a0::t_8b5fbe91324394 784-793,936-937,1011-1015,1604-1606,1643-1645,1647,1850-1851,2380-2385,2389-2393,2395,2405,2907,2909-2915,2919-2929,2952,2957-2968,3235-3236,3486-3491,3700-3708
+desktop/src/session.rs
+  s_f03d4ed0d451a0::t_ba6b5fbfb766c4 180-181,307-309,363-369
+desktop/src/tests.rs
+  s_f03d4ed0d451a0::t_ac8e1964621452 1124-1125,1128-1129,1134-1137,1901-1902,1905-1913
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3e3cb640455ad400207437c829f3d9fec5c1ff9b",
+  "prompts": {},
+  "sessions": {
+    "s_f03d4ed0d451a0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_f03d4ed0d451a0",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
