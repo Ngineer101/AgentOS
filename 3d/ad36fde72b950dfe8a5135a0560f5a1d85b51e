@@ -1,0 +1,367 @@
+.agents/skills/README.md
+  s_4c6a37ec6cad19::t_8e0f57de049bab 1-17
+.agents/skills/apple-design/LICENSE
+  s_4c6a37ec6cad19::t_e195ca11f5413d 1-21
+.agents/skills/apple-design/SKILL.md
+  s_4c6a37ec6cad19::t_f2caa84ab72b49 1-287
+.agents/skills/emil-design-eng/LICENSE
+  s_4c6a37ec6cad19::t_2d21aac5aae881 1-21
+.agents/skills/emil-design-eng/SKILL.md
+  s_4c6a37ec6cad19::t_9e09bb1727d4e8 1-684
+.agents/skills/gnome-gui/.gitignore
+  s_4c6a37ec6cad19::t_76911f701dbc73 1-8
+.agents/skills/gnome-gui/AGENTS.md
+  s_4c6a37ec6cad19::t_b486f7943a3aa8 1-10
+.agents/skills/gnome-gui/COMPONENT-LIBRARY.md
+  s_4c6a37ec6cad19::t_1bd0eeff9f3e45 1-81
+.agents/skills/gnome-gui/GNOME-AGENT-GUIDE.md
+  s_4c6a37ec6cad19::t_94f84be9f81408 1-44
+.agents/skills/gnome-gui/INDEX.md
+  s_4c6a37ec6cad19::t_1a9d82d606cdd6 1-77
+.agents/skills/gnome-gui/INTENT-MAP.md
+  s_4c6a37ec6cad19::t_d9388f66ca6ce9 1-311
+.agents/skills/gnome-gui/ONBOARD.md
+  s_4c6a37ec6cad19::t_478217c2081aee 1-76
+.agents/skills/gnome-gui/QUICKSTART.md
+  s_4c6a37ec6cad19::t_30363c2a21f0b6 1-128
+.agents/skills/gnome-gui/README.md
+  s_4c6a37ec6cad19::t_0c755a3d218ae3 1-96
+.agents/skills/gnome-gui/SKILL.md
+  s_4c6a37ec6cad19::t_d1c2c49075f0d0 1-63
+.agents/skills/gnome-gui/audits/TEMPLATE.md
+  s_4c6a37ec6cad19::t_bd5be25ae6a260 1-54
+.agents/skills/gnome-gui/audits/audit-framework.md
+  s_4c6a37ec6cad19::t_62dbdf80e350e6 1-71
+.agents/skills/gnome-gui/audits/baobab-scan.md
+  s_4c6a37ec6cad19::t_6a92bc1a8ed373 1-262
+.agents/skills/gnome-gui/audits/boxes-scan.md
+  s_4c6a37ec6cad19::t_18274a81f5de73 1-389
+.agents/skills/gnome-gui/audits/builder-scan.md
+  s_4c6a37ec6cad19::t_814d929844dae0 1-423
+.agents/skills/gnome-gui/audits/characters-scan.md
+  s_4c6a37ec6cad19::t_a875187c2bd533 1-144
+.agents/skills/gnome-gui/audits/connections-scan.md
+  s_4c6a37ec6cad19::t_c1d4582c984f61 1-165
+.agents/skills/gnome-gui/audits/console-scan.md
+  s_4c6a37ec6cad19::t_9f2cff45b05182 1-192
+.agents/skills/gnome-gui/audits/contacts-scan.md
+  s_4c6a37ec6cad19::t_b6a71caecb4195 1-128
+.agents/skills/gnome-gui/audits/dconf-editor-scan.md
+  s_4c6a37ec6cad19::t_b35cf302aa01e2 1-251
+.agents/skills/gnome-gui/audits/decibels-scan.md
+  s_4c6a37ec6cad19::t_555e1bdb725235 1-143
+.agents/skills/gnome-gui/audits/disk-utility-scan.md
+  s_4c6a37ec6cad19::t_4b02c4241fe0ed 1-236
+.agents/skills/gnome-gui/audits/dspy-scan.md
+  s_4c6a37ec6cad19::t_058e0fa6eb9050 1-238
+.agents/skills/gnome-gui/audits/epiphany-scan.md
+  s_4c6a37ec6cad19::t_9eb80d4ef746da 1-252
+.agents/skills/gnome-gui/audits/font-viewer-scan.md
+  s_4c6a37ec6cad19::t_eb038431929174 1-107
+.agents/skills/gnome-gui/audits/gnome-calculator.md
+  s_4c6a37ec6cad19::t_486a093e618c41 1-61
+.agents/skills/gnome-gui/audits/gnome-calendar.md
+  s_4c6a37ec6cad19::t_c7fa038137ddc3 1-36
+.agents/skills/gnome-gui/audits/gnome-clocks.md
+  s_4c6a37ec6cad19::t_372c45887c24f0 1-51
+.agents/skills/gnome-gui/audits/gnome-initial-setup.md
+  s_4c6a37ec6cad19::t_b61bb86804ae42 1-83
+.agents/skills/gnome-gui/audits/gnome-settings.md
+  s_4c6a37ec6cad19::t_ddc412febb6b7e 1-43
+.agents/skills/gnome-gui/audits/gnome-software.md
+  s_4c6a37ec6cad19::t_9b4b709aa0de5f 1-92
+.agents/skills/gnome-gui/audits/gnome-text-editor.md
+  s_4c6a37ec6cad19::t_f51b926cc9c462 1-52
+.agents/skills/gnome-gui/audits/gnome-tour.md
+  s_4c6a37ec6cad19::t_1b6ad2c16104ef 1-82
+.agents/skills/gnome-gui/audits/gnome-weather.md
+  s_4c6a37ec6cad19::t_7653934b60f18d 1-72
+.agents/skills/gnome-gui/audits/gtk-office-suite-2026-06-25.md
+  s_4c6a37ec6cad19::t_41449c7f00b404 1-73
+.agents/skills/gnome-gui/audits/logs-scan.md
+  s_4c6a37ec6cad19::t_352be6d02ae7b4 1-178
+.agents/skills/gnome-gui/audits/loupe-image-viewer.md
+  s_4c6a37ec6cad19::t_9ee88473f68e2a 1-72
+.agents/skills/gnome-gui/audits/manuals-scan.md
+  s_4c6a37ec6cad19::t_e64ea40097bcc6 1-345
+.agents/skills/gnome-gui/audits/maps-scan.md
+  s_4c6a37ec6cad19::t_cbb95f340f08cc 1-214
+.agents/skills/gnome-gui/audits/music-scan.md
+  s_4c6a37ec6cad19::t_4e513215141022 1-221
+.agents/skills/gnome-gui/audits/nautilus-files.md
+  s_4c6a37ec6cad19::t_ae2d29d39cd020 1-67
+.agents/skills/gnome-gui/audits/papers-scan.md
+  s_4c6a37ec6cad19::t_b972d3f9380ae0 1-210
+.agents/skills/gnome-gui/audits/showtime-scan.md
+  s_4c6a37ec6cad19::t_da44ce80e44a44 1-137
+.agents/skills/gnome-gui/audits/simple-scan-scan.md
+  s_4c6a37ec6cad19::t_eb63a3aa619d08 1-164
+.agents/skills/gnome-gui/audits/sysprof-scan.md
+  s_4c6a37ec6cad19::t_398fcebd743297 1-363
+.agents/skills/gnome-gui/audits/system-monitor-scan.md
+  s_4c6a37ec6cad19::t_d421debfc3bf47 1-270
+.agents/skills/gnome-gui/components/action-row.md
+  s_4c6a37ec6cad19::t_36e5228c438c96 1-108
+.agents/skills/gnome-gui/components/application-window.md
+  s_4c6a37ec6cad19::t_a6534208637783 1-71
+.agents/skills/gnome-gui/components/bottom-sheet.md
+  s_4c6a37ec6cad19::t_f9520293b3bd8c 1-16
+.agents/skills/gnome-gui/components/breakpoint.md
+  s_4c6a37ec6cad19::t_42aaa9110a2b6a 1-57
+.agents/skills/gnome-gui/components/button-row.md
+  s_4c6a37ec6cad19::t_8e89b7a0cf1f48 1-66
+.agents/skills/gnome-gui/components/button.md
+  s_4c6a37ec6cad19::t_b89c437cc950e4 1-79
+.agents/skills/gnome-gui/components/center-box.md
+  s_4c6a37ec6cad19::t_c8546ea6eef8ca 1-22
+.agents/skills/gnome-gui/components/clamp.md
+  s_4c6a37ec6cad19::t_ae108a6052b8e5 1-81
+.agents/skills/gnome-gui/components/combo-row.md
+  s_4c6a37ec6cad19::t_77191bba11103a 1-79
+.agents/skills/gnome-gui/components/expander-row.md
+  s_4c6a37ec6cad19::t_a81bdd08e602a7 1-90
+.agents/skills/gnome-gui/components/flap.md
+  s_4c6a37ec6cad19::t_d3a893f1ea16fb 1-16
+.agents/skills/gnome-gui/components/flow-box.md
+  s_4c6a37ec6cad19::t_f34e0c912addeb 1-12
+.agents/skills/gnome-gui/components/header-bar.md
+  s_4c6a37ec6cad19::t_a65097535187de 1-91
+.agents/skills/gnome-gui/components/inscription.md
+  s_4c6a37ec6cad19::t_f7c9b51b8477df 1-12
+.agents/skills/gnome-gui/components/list-header.md
+  s_4c6a37ec6cad19::t_91ee02fee8393d 1-36
+.agents/skills/gnome-gui/components/list-models.md
+  s_4c6a37ec6cad19::t_f2fd757eb19dad 1-99
+.agents/skills/gnome-gui/components/menu.md
+  s_4c6a37ec6cad19::t_8ce1e25053e54c 1-93
+.agents/skills/gnome-gui/components/multi-layout-view.md
+  s_4c6a37ec6cad19::t_1d192bc1f49af3 1-46
+.agents/skills/gnome-gui/components/navigation-view.md
+  s_4c6a37ec6cad19::t_3218b266809cac 1-31
+.agents/skills/gnome-gui/components/overlay-split-view.md
+  s_4c6a37ec6cad19::t_968723f778b9f3 1-24
+.agents/skills/gnome-gui/components/popover.md
+  s_4c6a37ec6cad19::t_5e839ae2c9e923 1-22
+.agents/skills/gnome-gui/components/preferences-group.md
+  s_4c6a37ec6cad19::t_618174214d0594 1-77
+.agents/skills/gnome-gui/components/revealer.md
+  s_4c6a37ec6cad19::t_4fc216d8f6edab 1-12
+.agents/skills/gnome-gui/components/search-entry.md
+  s_4c6a37ec6cad19::t_752031b9f0789a 1-8
+.agents/skills/gnome-gui/components/shortcut-controller.md
+  s_4c6a37ec6cad19::t_288ca40631cb4b 1-29
+.agents/skills/gnome-gui/components/spin-row.md
+  s_4c6a37ec6cad19::t_38e8a226c2690f 1-88
+.agents/skills/gnome-gui/components/spinner-paintable.md
+  s_4c6a37ec6cad19::t_7fbad650cbcc40 1-15
+.agents/skills/gnome-gui/components/split-button.md
+  s_4c6a37ec6cad19::t_0c4eb31a49f403 1-13
+.agents/skills/gnome-gui/components/stack.md
+  s_4c6a37ec6cad19::t_03ed29e753ebef 1-25
+.agents/skills/gnome-gui/components/status-page.md
+  s_4c6a37ec6cad19::t_20a332380f75f8 1-67
+.agents/skills/gnome-gui/components/switch-row.md
+  s_4c6a37ec6cad19::t_bbf7203e765fa5 1-63
+.agents/skills/gnome-gui/components/tab-view.md
+  s_4c6a37ec6cad19::t_8fbe4ad1f7931d 1-52
+.agents/skills/gnome-gui/components/toast.md
+  s_4c6a37ec6cad19::t_a75d97c7704145 1-85
+.agents/skills/gnome-gui/components/toolbar-view.md
+  s_4c6a37ec6cad19::t_b57e83763ea08d 1-60
+.agents/skills/gnome-gui/components/view-stack.md
+  s_4c6a37ec6cad19::t_cdc72829111984 1-62
+.agents/skills/gnome-gui/components/window-handle.md
+  s_4c6a37ec6cad19::t_abd82a157b6236 1-20
+.agents/skills/gnome-gui/reference/README.md
+  s_4c6a37ec6cad19::t_b8a76c2c49504d 1-82
+.agents/skills/gnome-gui/reference/anti-patterns.md
+  s_4c6a37ec6cad19::t_649104b34f7364 1-45
+.agents/skills/gnome-gui/reference/app-architecture.md
+  s_4c6a37ec6cad19::t_76639ba2af48a9 1-64
+.agents/skills/gnome-gui/reference/app-templates.md
+  s_4c6a37ec6cad19::t_0d0e4cc72aee3f 1-159
+.agents/skills/gnome-gui/reference/hig/accessibility.md
+  s_4c6a37ec6cad19::t_913edc41feb738 1-5
+.agents/skills/gnome-gui/reference/hig/adaptive.md
+  s_4c6a37ec6cad19::t_69027413ecae30 1-5
+.agents/skills/gnome-gui/reference/hig/app-icons.md
+  s_4c6a37ec6cad19::t_286e9bcc19c88f 1-5
+.agents/skills/gnome-gui/reference/hig/app-naming.md
+  s_4c6a37ec6cad19::t_f5be8249e82772 1-5
+.agents/skills/gnome-gui/reference/hig/backgrounds.md
+  s_4c6a37ec6cad19::t_ccd9e83108a83d 1-5
+.agents/skills/gnome-gui/reference/hig/banners.md
+  s_4c6a37ec6cad19::t_d5d28628442733 1-5
+.agents/skills/gnome-gui/reference/hig/boxed-lists.md
+  s_4c6a37ec6cad19::t_d887d93f10640b 1-5
+.agents/skills/gnome-gui/reference/hig/browsing.md
+  s_4c6a37ec6cad19::t_83a34de369bf81 1-5
+.agents/skills/gnome-gui/reference/hig/buttons.md
+  s_4c6a37ec6cad19::t_39f0675a8ca7e3 1-5
+.agents/skills/gnome-gui/reference/hig/checkboxes.md
+  s_4c6a37ec6cad19::t_48aa7dc94b2b40 1-5
+.agents/skills/gnome-gui/reference/hig/dialogs.md
+  s_4c6a37ec6cad19::t_7b98a472cd15ca 1-5
+.agents/skills/gnome-gui/reference/hig/drop-downs.md
+  s_4c6a37ec6cad19::t_9ac65291e7ec02 1-5
+.agents/skills/gnome-gui/reference/hig/grid-views.md
+  s_4c6a37ec6cad19::t_c9886f0a8617e9 1-5
+.agents/skills/gnome-gui/reference/hig/guidelines.md
+  s_4c6a37ec6cad19::t_0e8949b065f62b 1-5
+.agents/skills/gnome-gui/reference/hig/header-bars.md
+  s_4c6a37ec6cad19::t_945e59f1c55e6b 1-5
+.agents/skills/gnome-gui/reference/hig/keyboard-shortcuts.md
+  s_4c6a37ec6cad19::t_b6aa7f80403a86 1-5
+.agents/skills/gnome-gui/reference/hig/keyboard.md
+  s_4c6a37ec6cad19::t_4119a8bbdbe238 1-5
+.agents/skills/gnome-gui/reference/hig/list-column-views.md
+  s_4c6a37ec6cad19::t_25d1373d18f0e7 1-5
+.agents/skills/gnome-gui/reference/hig/menus.md
+  s_4c6a37ec6cad19::t_e5796672090254 1-5
+.agents/skills/gnome-gui/reference/hig/navigation.md
+  s_4c6a37ec6cad19::t_52596c7cfafdcc 1-5
+.agents/skills/gnome-gui/reference/hig/notifications.md
+  s_4c6a37ec6cad19::t_dee0fe6d19ce19 1-5
+.agents/skills/gnome-gui/reference/hig/overlaid.md
+  s_4c6a37ec6cad19::t_76f46586599536 1-5
+.agents/skills/gnome-gui/reference/hig/palette.md
+  s_4c6a37ec6cad19::t_a843f72b763321 1-5
+.agents/skills/gnome-gui/reference/hig/placeholders.md
+  s_4c6a37ec6cad19::t_eb5230ae24f797 1-5
+.agents/skills/gnome-gui/reference/hig/pointer-touch.md
+  s_4c6a37ec6cad19::t_9f6e10c44a80a2 1-5
+.agents/skills/gnome-gui/reference/hig/popovers.md
+  s_4c6a37ec6cad19::t_02072729b214d8 1-5
+.agents/skills/gnome-gui/reference/hig/principles.md
+  s_4c6a37ec6cad19::t_8b561d75eafda9 1-5
+.agents/skills/gnome-gui/reference/hig/progress-bars.md
+  s_4c6a37ec6cad19::t_2c9f7bb73e35e0 1-5
+.agents/skills/gnome-gui/reference/hig/radio-buttons.md
+  s_4c6a37ec6cad19::t_92b5929bf853f7 1-5
+.agents/skills/gnome-gui/reference/hig/search.md
+  s_4c6a37ec6cad19::t_dbc57ef4f497a8 1-5
+.agents/skills/gnome-gui/reference/hig/selection-mode.md
+  s_4c6a37ec6cad19::t_b0d884475e4a3e 1-5
+.agents/skills/gnome-gui/reference/hig/sidebars.md
+  s_4c6a37ec6cad19::t_ce400292ba2bb1 1-5
+.agents/skills/gnome-gui/reference/hig/sliders.md
+  s_4c6a37ec6cad19::t_766409f061c264 1-5
+.agents/skills/gnome-gui/reference/hig/spin-buttons.md
+  s_4c6a37ec6cad19::t_5402e3079d1c70 1-5
+.agents/skills/gnome-gui/reference/hig/spinners.md
+  s_4c6a37ec6cad19::t_f0d9b758356324 1-5
+.agents/skills/gnome-gui/reference/hig/switches.md
+  s_4c6a37ec6cad19::t_205a1ad33662b6 1-5
+.agents/skills/gnome-gui/reference/hig/tabs.md
+  s_4c6a37ec6cad19::t_99b32a778bbb39 1-5
+.agents/skills/gnome-gui/reference/hig/text-fields.md
+  s_4c6a37ec6cad19::t_e3c82f31bceee1 1-5
+.agents/skills/gnome-gui/reference/hig/toasts.md
+  s_4c6a37ec6cad19::t_6a55fd4499d6fb 1-5
+.agents/skills/gnome-gui/reference/hig/tooltips.md
+  s_4c6a37ec6cad19::t_c71aebe744c1a7 1-5
+.agents/skills/gnome-gui/reference/hig/typography.md
+  s_4c6a37ec6cad19::t_5624bb458c7f7f 1-5
+.agents/skills/gnome-gui/reference/hig/ui-icons.md
+  s_4c6a37ec6cad19::t_d6be3b33cb2576 1-5
+.agents/skills/gnome-gui/reference/hig/ui-styling.md
+  s_4c6a37ec6cad19::t_daeace92612765 1-5
+.agents/skills/gnome-gui/reference/hig/utility-panes.md
+  s_4c6a37ec6cad19::t_65c580f8fb423d 1-5
+.agents/skills/gnome-gui/reference/hig/view-switchers.md
+  s_4c6a37ec6cad19::t_c7522a15687871 1-5
+.agents/skills/gnome-gui/reference/hig/windows.md
+  s_4c6a37ec6cad19::t_dfe1274f3b1e5d 1-5
+.agents/skills/gnome-gui/reference/hig/writing-style.md
+  s_4c6a37ec6cad19::t_ad368bcb20abb2 1-5
+.agents/skills/gnome-gui/reference/icons.md
+  s_4c6a37ec6cad19::t_d013abea6a639d 1-816
+.agents/skills/gnome-gui/reference/layout-recipes.md
+  s_4c6a37ec6cad19::t_0461c843349256 1-130
+.agents/skills/gnome-gui/skills/about-dialog/SKILL.md
+  s_4c6a37ec6cad19::t_9e91897d0a5b35 1-91
+.agents/skills/gnome-gui/skills/accessibility/SKILL.md
+  s_4c6a37ec6cad19::t_d882d342ecf6aa 1-75
+.agents/skills/gnome-gui/skills/adaptive-layout/SKILL.md
+  s_4c6a37ec6cad19::t_bbf5059db83a99 1-96
+.agents/skills/gnome-gui/skills/carousel-tour/SKILL.md
+  s_4c6a37ec6cad19::t_6f6c8e0f209e79 1-152
+.agents/skills/gnome-gui/skills/delete-with-undo/SKILL.md
+  s_4c6a37ec6cad19::t_586f42571d10c6 1-138
+.agents/skills/gnome-gui/skills/empty-state/SKILL.md
+  s_4c6a37ec6cad19::t_e42cb9c897b36f 1-136
+.agents/skills/gnome-gui/skills/flatpak-packaging/SKILL.md
+  s_4c6a37ec6cad19::t_88c767b586a9fc 1-83
+.agents/skills/gnome-gui/skills/github-actions-ci/SKILL.md
+  s_4c6a37ec6cad19::t_3bf8876ae69578 1-135
+.agents/skills/gnome-gui/skills/gsettings-backend/SKILL.md
+  s_4c6a37ec6cad19::t_13ddf5859b12c5 1-112
+.agents/skills/gnome-gui/skills/header-bar/SKILL.md
+  s_4c6a37ec6cad19::t_adec5dec0f80c4 1-115
+.agents/skills/gnome-gui/skills/hig-audit/SKILL.md
+  s_4c6a37ec6cad19::t_c10c323482f19d 1-99
+.agents/skills/gnome-gui/skills/language-quickstart/SKILL.md
+  s_4c6a37ec6cad19::t_e9bcc1b3cd6c40 1-529
+.agents/skills/gnome-gui/skills/preferences-dialog/SKILL.md
+  s_4c6a37ec6cad19::t_cf5d48978af62f 1-115
+.agents/skills/gnome-gui/skills/quick-start/SKILL.md
+  s_4c6a37ec6cad19::t_773e931ac80423 1-274
+.agents/skills/gnome-gui/skills/radio-group/SKILL.md
+  s_4c6a37ec6cad19::t_871eb08bdc7688 1-99
+.agents/skills/gnome-gui/skills/search-pattern/SKILL.md
+  s_4c6a37ec6cad19::t_5732d2a08e937d 1-87
+.agents/skills/gnome-gui/skills/shortcuts-window/SKILL.md
+  s_4c6a37ec6cad19::t_b09d718690adca 1-66
+.agents/skills/gnome-gui/skills/sidebar-navigation/SKILL.md
+  s_4c6a37ec6cad19::t_a22c807d0c908b 1-80
+.agents/skills/gnome-gui/skills/tabbed-documents/SKILL.md
+  s_4c6a37ec6cad19::t_bf40b4fbd7ba86 1-90
+.agents/skills/gnome-gui/skills/toast-feedback/SKILL.md
+  s_4c6a37ec6cad19::t_bcfb6a8fe86f1b 1-105
+.agents/skills/gnome-gui/skills/view-switcher/SKILL.md
+  s_4c6a37ec6cad19::t_db156dcc8a2524 1-92
+.agents/skills/gnome-gui/skills/wizard-assistant/SKILL.md
+  s_4c6a37ec6cad19::t_096cdebd212f4c 1-115
+.agents/skills/gnome-gui/tokens/icons.md
+  s_4c6a37ec6cad19::t_d964f8eaef04a1 1-70
+.agents/skills/gnome-gui/tokens/sizing.md
+  s_4c6a37ec6cad19::t_60b0a4a448b286 1-38
+.agents/skills/gnome-gui/tokens/spacing.md
+  s_4c6a37ec6cad19::t_e6ab30bbb24f4d 1-52
+.agents/skills/gnome-gui/tokens/style-classes.md
+  s_4c6a37ec6cad19::t_b4abab5ead17f0 1-55
+.agents/skills/gnome-gui/tokens/typography.md
+  s_4c6a37ec6cad19::t_b5f6aa317433a5 1-54
+.agents/skills/macos-design-guidelines/AGENTS.md
+  s_4c6a37ec6cad19::t_032857ebdf5e3c 1-62
+.agents/skills/macos-design-guidelines/LICENSE
+  s_4c6a37ec6cad19::t_6ef64ae2c1cabf 1-21
+.agents/skills/macos-design-guidelines/SKILL.md
+  s_4c6a37ec6cad19::t_d79594ee1ca18b 1-1122
+.agents/skills/macos-design-guidelines/metadata.json
+  s_4c6a37ec6cad19::t_0f4cc808976b85 1-12
+.agents/skills/macos-design-guidelines/rules/_sections.md
+  s_4c6a37ec6cad19::t_79c27a31579208 1-187
+.agents/skills/review-animations/LICENSE
+  s_4c6a37ec6cad19::t_4af2bfbe90c5b6 1-21
+.agents/skills/review-animations/SKILL.md
+  s_4c6a37ec6cad19::t_55bc7426e8e3d3 1-113
+.agents/skills/review-animations/STANDARDS.md
+  s_4c6a37ec6cad19::t_d2440d8700284e 1-188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3dad36fde72b950dfe8a5135a0560f5a1d85b51e",
+  "prompts": {},
+  "sessions": {
+    "s_4c6a37ec6cad19": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_4c6a37ec6cad19",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
