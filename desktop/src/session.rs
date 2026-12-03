@@ -1238,19 +1238,25 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
     }
     let vp = cx.layout_with("transcript", |r| r)?;
     let between = if prompts.len() >= NAV_LONG { 3 } else { 1 };
+    // Everything in whole device pixels: on a display scaled by a fraction (1.2×, 1.5×) a
+    // 2 pt line would otherwise come out a pixel thicker in some rows than in others.
+    let scale = cx.env().scale.max(0.5);
+    let px = |pt: f32| (pt * scale).round().max(1.0) / scale;
+    let (row_h, line_h) = (px(12.0), px(2.0));
+    let line_top = px((12.0 - 2.0) / 2.0);
     let said = |e: &Event| clip(&one_line(e.payload["text"].as_str().unwrap_or("")), 60);
     let line = |key: String, tip: String, keys: String, f: Box<dyn Fn(&mut App, &mut Tx)>| {
         let hit = row()
             .key(key)
-            .size(NAV_W, 12.0)
-            .center_y()
+            .size(NAV_W, row_h)
+            .items_start()
             .role("button")
             .label(tip.clone())
             .help(tip)
             .help_side(rune::Side::Right)
             .hover_group()
             .on_press_tx(move |s: &mut App, tx: &mut Tx| f(s, tx))
-            .child(el().w(12.0).h(2.0).radius(1.0).fill(Color::WHITE.alpha(0.28)).group_color(Color::WHITE).group_opacity(0.55, 1.0));
+            .child(el().w(px(12.0)).h(line_h).mt(line_top).radius(line_h / 2.0).fill(Color::WHITE.alpha(0.28)).group_color(Color::WHITE).group_opacity(0.55, 1.0));
         t.help_keys(hit, &keys)
     };
     let mut c = col().key("transcript-nav").gap(0.0).role("navigation").label("Places in this conversation");
@@ -1261,8 +1267,8 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
         c = c.child(line(format!("nav-{i}"), said(p), String::new(), Box::new(move |_, tx| tx.scroll_into_view(key.clone()))));
     }
     c = c.child(line("to-bottom".into(), "Latest message".into(), crate::commands::label(s.look, crate::commands::Cmd::ScrollBottom), Box::new(|s, tx| s.scroll_transcript(false, tx))));
-    let h = 12.0 * (between + 2) as f32;
-    Some(c.pin(Some((vp[0] + NAV_LEFT).round()), Some((vp[1] + (vp[3] - h) / 2.0).round()), None, None))
+    let h = row_h * (between + 2) as f32;
+    Some(c.pin(Some(px(vp[0] + NAV_LEFT)), Some(px(vp[1] + (vp[3] - h) / 2.0)), None, None))
 }
 
 /// A session has the lines once you have sent this many messages, and five of them from
