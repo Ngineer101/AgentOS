@@ -63,6 +63,11 @@ fn hostname() -> String {
 
 fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     let changed = s.drain();
+    // A session just opened fills in at once: no sliding its history into place.
+    if s.settling(std::time::Instant::now()) {
+        tx.settle();
+        tx.wake_after(model::SETTLE_AFTER);
+    }
     // Every pass comes at least each 30 seconds (the wake at the end), often enough for the
     // host to keep believing it and to notice within the minute that you have stopped.
     s.tell_presence(rune::last_input(), std::time::Instant::now());

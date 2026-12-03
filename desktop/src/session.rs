@@ -545,7 +545,8 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
             tx.live_only();
         })
         .child(el().key(format!("transcript-start-{id}")).w_full().h(0.0).on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| s.transcript_start_moved(r[1], tx)))
-        .child(column(t, lines));
+        // Keyed by the session: another session's rows are other rows, not these moved.
+        .child(column(t, lines).key(format!("transcript-of-{id}")));
     col()
         .key("session")
         .w_full()

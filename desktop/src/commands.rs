@@ -618,6 +618,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             };
             let id = order[j].clone();
             s.open_session(&id);
+            tx.settle();
         }
         // In the New Session sheet the numbers are its workspaces'.
         Cmd::Jump(n) if s.new_open => s.start_in_workspace_at(n),
@@ -625,6 +626,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             if let Some(id) = s.numbered().get(n as usize - 1).cloned() {
                 s.close_overlays();
                 s.open_session(&id);
+                tx.settle();
             }
         }
         Cmd::Search => {

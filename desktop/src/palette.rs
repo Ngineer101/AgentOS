@@ -186,6 +186,7 @@ impl App {
             Target::Session(id) => {
                 self.close_overlays();
                 self.open_session(&id);
+                tx.settle();
             }
             Target::Settings(tab) => self.open_settings(tab),
             Target::NewIn(ws) => {

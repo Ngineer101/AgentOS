@@ -762,9 +762,11 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
         .label(spoken)
         .help(tip)
         .focusable(true)
-        .on_press(move |s: &mut App| {
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
             s.close_overlays();
-            s.open_session(&id)
+            s.open_session(&id);
+            // Switching is at once: nothing slides.
+            tx.settle();
         })
         .on_secondary_press({
             let id = x.session_id.clone();

@@ -788,6 +788,9 @@ pub struct App {
     pub(crate) config_undo: HashMap<(String, String), String>,
     /// Titles as they were before a rename the host hasn't answered for.
     pub(crate) rename_undo: HashMap<String, Option<String>>,
+    /// When the open session was opened, while its messages are still landing: until its
+    /// history is all here, changes apply at once instead of sliding in (see [`App::settling`]).
+    pub(crate) opened_at: Option<std::time::Instant>,
     /// The command palette (⌘K / Ctrl+K).
     pub palette: crate::palette::Palette,
     /// The transcript row picked with the keyboard, by its key (see `session::message_key`).
@@ -939,6 +942,10 @@ pub struct App {
 }
 
 /// A sidebar group shows this many sessions until "Show N more".
+/// A just-opened session's messages land without sliding for this long after its history is
+/// all here, and for no longer than [`SETTLE_MOST`] whatever the host does.
+pub const SETTLE_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+pub const SETTLE_MOST: std::time::Duration = std::time::Duration::from_secs(4);
 /// How many sessions keep their images loaded: the open one and those looked at before it.
 pub const IMAGE_SESSIONS: usize = 4;
 /// The least time between two writes of what has been seen (see `App::flush_seen`).
@@ -1017,6 +1024,7 @@ pub fn init() -> App {
         config_sent: vec![],
         config_undo: HashMap::new(),
         rename_undo: HashMap::new(),
+        opened_at: None,
         palette: Default::default(),
         msg_sel: None,
         images_scan: None,
@@ -2082,6 +2090,24 @@ impl App {
         }
     }
 
+    /// Whether the session on screen was just opened and is still filling in: its messages
+    /// then appear where they belong at once. Sliding each one into place is for a reply
+    /// arriving while you watch, not for a conversation you have just switched to. True until
+    /// the history the list knows of is here and a moment has passed, and never for long.
+    pub fn settling(&mut self, now: std::time::Instant) -> bool {
+        let Some(at) = self.opened_at else { return false };
+        let since = now.saturating_duration_since(at);
+        let here = match &self.screen {
+            Screen::Session(id) => self.session(id).is_none_or(|x| self.transcripts.get(id).is_some_and(|t| t.last_seq >= x.last_seq) || x.last_seq == 0),
+            _ => true,
+        };
+        if since > SETTLE_MOST || (here && since > SETTLE_AFTER) {
+            self.opened_at = None;
+            return false;
+        }
+        true
+    }
+
     /// Open a session: subscribe from what we already have, so nothing is lost
     /// or repeated when switching or reconnecting.
     pub fn open_session(&mut self, id: &str) {
@@ -2099,6 +2125,9 @@ impl App {
             self.session_rename = None;
         }
         self.swap_draft(id);
+        if self.screen != Screen::Session(id.to_string()) {
+            self.opened_at = Some(std::time::Instant::now());
+        }
         self.screen = Screen::Session(id.to_string());
         self.prompt.focused = true;
         self.prompt_focus_wanted = true;
