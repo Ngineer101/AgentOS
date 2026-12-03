@@ -51,6 +51,11 @@ fn setup(s: &mut App, waker: Waker) {
 
 /// This computer's name for the sidebar's host line ("workstation").
 fn hostname() -> String {
+    // Linux says without starting a program, which this would otherwise wait for before the
+    // window's first frame.
+    if let Some(h) = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().split('.').next().unwrap_or("").to_string()).filter(|h| !h.is_empty()) {
+        return h;
+    }
     let out = std::process::Command::new("hostname").arg("-s").output().or_else(|_| std::process::Command::new("hostname").output());
     out.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_default()
 }
