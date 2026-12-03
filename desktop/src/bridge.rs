@@ -730,7 +730,7 @@ fn frame_decoder(shown: crate::browser::Shown, acks: mpsc::UnboundedSender<ToHos
             };
             let Ok(f) = serde_json::from_value::<agenthost_proto::BrowserFrame>(v) else { continue };
             if shown.tab().as_deref() == Some(f.tab_id.as_str()) {
-                if let Some((w, h, px)) = base64::engine::general_purpose::STANDARD.decode(f.data.as_bytes()).ok().and_then(|j| crate::browser::decode_jpeg(&j)) {
+                if let Some((w, h, px)) = base64::engine::general_purpose::STANDARD.decode(f.data.as_bytes()).ok().and_then(|j| crate::browser::decode_picture(&j)) {
                     shown.show(&f.tab_id, f.frame_id, w, h, px, (f.page_width, f.page_height));
                 }
             }

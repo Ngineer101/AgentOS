@@ -1,7 +1,16 @@
 //! The right panel's Browser tab: the host's browser for a workspace, which agents drive and
 //! you watch and use here. The host runs Chromium without a window and sends the tab on
-//! screen as JPEG frames; the bridge decodes them straight into a [`rune::NativeSurface`]
-//! ([`Shown`]), and clicks, wheel and keys go back as `browser.input`.
+//! screen as pictures (exact PNG while the page is still, JPEG while it moves); the bridge
+//! decodes them straight into a [`rune::NativeSurface`] ([`Shown`]), and clicks, wheel and
+//! keys go back as `browser.input`.
+//!
+//! The page is drawn at the display's own pixels and its picture shown pixel for pixel, as a
+//! browser's window is: every tab on show is kept at the view's size and the display's
+//! sharpness ([`App::browser_refit`]), and never stretched to fit ([`App::browser_placed`]).
+//!
+//! Tabs behave as a browser's do: they share the strip and shrink, the one beside a closed tab
+//! takes its place, a page's new tab opens next to it and comes to the front, they reorder by
+//! drag and close with a middle click, and the usual keys work (new tab, close, reopen, next).
 //!
 //! Each workspace has its own browser profile, so you sign in to a site once per workspace
 //! and its sessions find you signed in. The panel shows the open session's workspace's
@@ -19,6 +28,7 @@ use crate::view::clip;
 use agenthost_proto::methods as m;
 use agenthost_proto::*;
 use rune::{col, el, icon, row, text, Color, El, Key, KeyEvent, TextEdit, TextStyle, Tx};
+use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabWords};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -38,6 +48,8 @@ struct ShownState {
     tab: Option<String>,
     /// The page's size in CSS pixels, as of the latest frame.
     page: Option<(u32, u32)>,
+    /// The latest frame's own size, in its pixels.
+    picture: Option<(u32, u32)>,
     frames: u64,
 }
 
@@ -52,12 +64,18 @@ impl Shown {
         if st.tab != tab {
             st.tab = tab;
             st.page = None;
+            st.picture = None;
             self.surface.clear();
         }
     }
 
     pub fn page(&self) -> Option<(u32, u32)> {
         self.state.lock().unwrap().page
+    }
+
+    /// The latest picture's size in its own pixels.
+    pub fn picture(&self) -> Option<(u32, u32)> {
+        self.state.lock().unwrap().picture
     }
 
     /// How many frames have been drawn (tests).
@@ -77,6 +95,7 @@ impl Shown {
             return false;
         }
         st.page = Some(page);
+        st.picture = Some((width, height));
         st.frames += 1;
         true
     }
@@ -93,6 +112,92 @@ pub fn decode_jpeg(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h) = d.dimensions()?;
     (px.len() == w * h * 4).then_some((w as u32, h as u32, px))
 }
+
+/// A frame's picture as BGRA pixels, and its size: a PNG (a page at rest) or a JPEG (a page
+/// that moves).
+pub fn decode_picture(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if data.starts_with(&[0x89, b'P', b'N', b'G']) { decode_png(data) } else { decode_jpeg(data) }
+}
+
+fn decode_png(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h, mut px) = png_rgba(data)?;
+    px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    Some((w, h, px))
+}
+
+/// A PNG as RGBA pixels, and its size.
+fn png_rgba(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut d = png::Decoder::new(data);
+    d.set_transformations(png::Transformations::normalize_to_color8());
+    let mut r = d.read_info().ok()?;
+    let (w, h) = (r.info().width, r.info().height);
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return None;
+    }
+    let mut buf = vec![0; r.output_buffer_size()];
+    let info = r.next_frame(&mut buf).ok()?;
+    let n = (w as usize) * (h as usize);
+    let out = match info.color_type {
+        png::ColorType::Rgba => {
+            buf.truncate(n * 4);
+            buf
+        }
+        png::ColorType::Rgb => buf.get(..n * 3)?.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::Grayscale => buf.get(..n)?.iter().flat_map(|g| [*g, *g, *g, 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buf.get(..n * 2)?.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Indexed => return None,
+    };
+    (out.len() == n * 4).then_some((w, h, out))
+}
+
+/// A site's icon as the host sends it (a small PNG, base64), ready to draw.
+fn favicon_pixels(data: &str) -> Option<rune::Pixels> {
+    use base64::Engine as _;
+    let png = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
+    let (w, h, rgba) = png_rgba(&png).filter(|(w, h, _)| *w <= 256 && *h <= 256)?;
+    let px = rune::Pixels::new();
+    px.set(w, h, rgba);
+    Some(px)
+}
+
+/// The pointer a page asks for, by its CSS name.
+fn page_cursor(name: Option<&str>) -> rune::Cursor {
+    use rune::Cursor as C;
+    match name.unwrap_or("default") {
+        "pointer" => C::Pointer,
+        "text" | "vertical-text" => C::Text,
+        "grab" => C::Grab,
+        "grabbing" => C::Grabbing,
+        "not-allowed" | "no-drop" => C::NotAllowed,
+        "move" | "all-scroll" => C::Move,
+        "col-resize" => C::ResizeColumn,
+        "row-resize" => C::ResizeRow,
+        "ew-resize" => C::ResizeEw,
+        "ns-resize" => C::ResizeNs,
+        "nwse-resize" => C::ResizeNwse,
+        "nesw-resize" => C::ResizeNesw,
+        "n-resize" => C::ResizeN,
+        "e-resize" => C::ResizeE,
+        "s-resize" => C::ResizeS,
+        "w-resize" => C::ResizeW,
+        "alias" => C::Alias,
+        "copy" => C::Copy,
+        "crosshair" => C::Crosshair,
+        "cell" => C::Cell,
+        "zoom-in" => C::ZoomIn,
+        "zoom-out" => C::ZoomOut,
+        "help" => C::Help,
+        "progress" | "wait" => C::Progress,
+        "none" => C::Hidden,
+        _ => C::Default,
+    }
+}
+
+/// Closed tabs kept for "reopen closed tab".
+const CLOSED_KEPT: usize = 20;
+/// A tab you closed is out of the strip at once; if the host still lists it this long after,
+/// the close did not happen and it shows again.
+const CLOSING_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 
 // ---- state ------------------------------------------------------------------------------
 
@@ -116,6 +221,23 @@ pub struct Browse {
     pub opening: bool,
     /// The view's size in points, once laid out.
     pub view: Option<(f32, f32)>,
+    /// The display's pixels per point, as of the view's last layout (0 before it).
+    pub scale: f32,
+    /// The size and sharpness last asked of the host for a tab: not asked again while the
+    /// answer is on its way.
+    fitted: Option<(String, u32, u32, f32)>,
+    /// The tab strip's gestures (a drag to reorder, a closing tab's held width).
+    pub tab_drag: rune_kit::shell::TabDragState,
+    /// The strip's width in points, which the tabs share.
+    strip_w: Option<f32>,
+    /// Each workspace's tabs in the order you put them (the host lists them oldest first).
+    order: HashMap<String, Vec<String>>,
+    /// Tabs you closed that the host has yet to say are gone, and when.
+    closing: HashMap<String, std::time::Instant>,
+    /// The workspace and address of tabs you closed, newest last, for reopening.
+    closed: Vec<(String, String)>,
+    /// Each tab's site icon, decoded, with the data it was decoded from.
+    icons: HashMap<String, (String, rune::Pixels)>,
     /// A mouse button is down in the view.
     pressed: bool,
     /// Tabs this connection could not attach to: not tried again until it reconnects.
@@ -208,15 +330,62 @@ impl App {
         self.new_ws.clone().filter(|w| self.workspace(w).is_some()).unwrap_or_else(|| QUICK_WORKSPACE_ID.to_string())
     }
 
-    fn browser_tabs(&self) -> &[BrowserTab] {
-        self.web.browsers.get(&self.browser_ws()).map(|b| b.tabs.as_slice()).unwrap_or_default()
+    /// The tabs in the strip, in its order: a workspace's, as you arranged them, without
+    /// the ones you just closed.
+    pub fn browser_tabs_of(&self, ws: &str) -> Vec<&BrowserTab> {
+        let Some(b) = self.web.browsers.get(ws) else { return vec![] };
+        let order = self.web.order.get(ws).map(Vec::as_slice).unwrap_or_default();
+        let place = |t: &BrowserTab| order.iter().position(|id| id == &t.tab_id).unwrap_or(usize::MAX);
+        let mut tabs: Vec<&BrowserTab> = b.tabs.iter().filter(|t| !self.web.closing.get(&t.tab_id).is_some_and(|at| at.elapsed() < CLOSING_FOR)).collect();
+        tabs.sort_by_key(|t| place(t));
+        tabs
+    }
+
+    pub fn browser_tabs(&self) -> Vec<&BrowserTab> {
+        self.browser_tabs_of(&self.browser_ws())
+    }
+
+    /// Keep the strip's order of `ws` in step with the host's list: a tab a page opened goes
+    /// right after that page's, any other new one at the end.
+    fn browser_order_sync(&mut self, ws: &str) {
+        let tabs: Vec<(String, Option<String>)> = self.web.browsers.get(ws).map(|b| b.tabs.iter().map(|t| (t.tab_id.clone(), t.opener_id.clone())).collect()).unwrap_or_default();
+        let order = self.web.order.entry(ws.to_string()).or_default();
+        order.retain(|id| tabs.iter().any(|t| &t.0 == id));
+        for (id, opener) in &tabs {
+            if order.contains(id) {
+                continue;
+            }
+            match opener.as_ref().and_then(|o| order.iter().position(|x| x == o)) {
+                Some(i) => order.insert(i + 1, id.clone()),
+                None => order.push(id.clone()),
+            }
+        }
+        if order.is_empty() {
+            self.web.order.remove(ws);
+        }
+        // Their sites' icons, decoded once each.
+        let icons: Vec<(String, Option<String>)> = self.web.browsers.values().flat_map(|b| b.tabs.iter().map(|t| (t.tab_id.clone(), t.favicon.clone()))).collect();
+        self.web.icons.retain(|id, (data, _)| icons.iter().any(|(t, f)| t == id && f.as_ref() == Some(data)));
+        for (id, data) in icons {
+            if let Some(data) = data.filter(|_| !self.web.icons.contains_key(&id)) {
+                if let Some(px) = favicon_pixels(&data) {
+                    self.web.icons.insert(id, (data, px));
+                }
+            }
+        }
+        let browsers = &self.web.browsers;
+        self.web.closing.retain(|id, _| browsers.values().any(|b| b.tabs.iter().any(|t| &t.tab_id == id)));
     }
 
     /// The tab on show in the panel's browser.
     pub fn browser_tab(&self) -> Option<&BrowserTab> {
         let ws = self.browser_ws();
         let id = self.web.chosen.get(&ws)?;
-        self.browser_tabs().iter().find(|t| &t.tab_id == id)
+        self.browser_tabs_of(&ws).into_iter().find(|t| &t.tab_id == id)
+    }
+
+    fn display_scale(&self) -> f32 {
+        if self.web.scale.is_finite() && self.web.scale > 0.0 { self.web.scale.clamp(1.0, BROWSER_MAX_SCALE) } else { 1.0 }
     }
 
     /// Show or hide the Browser tab.
@@ -252,6 +421,9 @@ impl App {
             self.web.shown.set_tab(want);
             self.web.pressed = false;
         }
+        if shown {
+            self.browser_refit();
+        }
         // The address field follows the page, unless you're typing in it.
         if !self.web.url.focused {
             let now = self.browser_tab().map(|t| (t.tab_id.clone(), t.url.clone()));
@@ -267,13 +439,15 @@ impl App {
     /// Keep a tab chosen for `ws` while it has any: the one you picked, else the open
     /// session's newest, else the newest.
     fn choose_tab(&mut self, ws: &str) {
-        let Some(b) = self.web.browsers.get(ws) else { return };
-        let ok = |t: &&BrowserTab| !self.web.failed.contains(&t.tab_id);
-        if self.web.chosen.get(ws).is_some_and(|id| b.tabs.iter().filter(ok).any(|t| &t.tab_id == id)) {
+        if !self.web.browsers.contains_key(ws) {
+            return;
+        }
+        let tabs: Vec<&BrowserTab> = self.browser_tabs_of(ws).into_iter().filter(|t| !self.web.failed.contains(&t.tab_id)).collect();
+        if self.web.chosen.get(ws).is_some_and(|id| tabs.iter().any(|t| &t.tab_id == id)) {
             return;
         }
         let session = self.current().map(|x| x.session_id.clone());
-        let pick = b.tabs.iter().filter(ok).rev().find(|t| t.session_id.is_some() && t.session_id == session).or(b.tabs.iter().filter(ok).last()).map(|t| t.tab_id.clone());
+        let pick = tabs.iter().rev().find(|t| t.session_id.is_some() && t.session_id == session).or(tabs.last()).map(|t| t.tab_id.clone());
         match pick {
             Some(id) => self.web.chosen.insert(ws.to_string(), id),
             None => self.web.chosen.remove(ws),
@@ -287,6 +461,9 @@ impl App {
             Ok(l) => {
                 self.web.support = Some(l.support);
                 self.web.browsers = l.browsers.into_iter().map(|b| (b.workspace_id.clone(), b)).collect();
+                for ws in self.web.browsers.keys().cloned().collect::<Vec<_>>() {
+                    self.browser_order_sync(&ws);
+                }
             }
             Err(e) => self.web.support = Some(BrowserSupport { available: false, detail: e }),
         }
@@ -298,7 +475,11 @@ impl App {
         // The open session's agent opened a tab: the panel follows it there.
         let session = self.current().filter(|x| x.workspace_id == ws).map(|x| x.session_id.clone());
         let known: Vec<String> = self.web.browsers.get(&ws).map(|o| o.tabs.iter().map(|t| t.tab_id.clone()).collect()).unwrap_or_default();
-        if let Some(new) = b.tabs.iter().rev().find(|t| !known.contains(&t.tab_id) && t.session_id.is_some() && t.session_id == session) {
+        // So does a tab the page on show opened (a link that opens a new tab, a sign-in popup),
+        // as a browser brings it to the front.
+        let front = self.web.chosen.get(&ws).cloned();
+        let follows = |t: &&BrowserTab| !known.contains(&t.tab_id) && ((t.session_id.is_some() && t.session_id == session) || (t.opener_id.is_some() && t.opener_id == front));
+        if let Some(new) = b.tabs.iter().rev().find(follows) {
             self.web.chosen.insert(ws.clone(), new.tab_id.clone());
         }
         // Its window on the computer closed: the page that was here comes back, signed in.
@@ -309,6 +490,7 @@ impl App {
         } else {
             self.web.browsers.insert(ws.clone(), b);
         }
+        self.browser_order_sync(&ws);
         if let Some(url) = back.filter(|_| ws == self.browser_ws() && self.conn == Conn::Connected) {
             self.browser_new_tab(Some(url));
         }
@@ -471,6 +653,8 @@ impl App {
         self.web.listing = false;
         self.web.opening = false;
         self.web.failed.clear();
+        self.web.fitted = None;
+        self.web.closing.clear();
         self.web.sent.clear();
         self.web.shown.set_tab(None);
         // An Allow whose answer went with the old connection is asked about again.
@@ -539,7 +723,8 @@ impl App {
             return;
         }
         let (w, h) = self.view_size();
-        let mut p = json!({"workspace_id": self.browser_ws(), "width": w, "height": h});
+        // As sharp as the display from its first picture.
+        let mut p = json!({"workspace_id": self.browser_ws(), "width": w, "height": h, "scale": self.display_scale()});
         if let Some(u) = url {
             p["url"] = json!(u);
         }
@@ -557,8 +742,9 @@ impl App {
                 if !b.tabs.iter().any(|x| x.tab_id == t.tab_id) {
                     b.tabs.push(t.clone());
                 }
-                self.web.chosen.insert(ws, t.tab_id);
+                self.web.chosen.insert(ws.clone(), t.tab_id);
                 self.web.url_of = None;
+                self.browser_order_sync(&ws);
             }
             Err(e) => self.error = Some(format!("Could not open the browser: {e}")),
         }
@@ -571,8 +757,87 @@ impl App {
         self.web.chosen.insert(ws, id.to_string());
     }
 
+    /// Close a tab: it leaves the strip at once, and if it was the one on show the tab to
+    /// its right takes its place, else the one to its left, as in a browser.
     pub fn close_browser_tab(&mut self, id: &str) {
+        let ws = self.web.browsers.iter().find(|(_, b)| b.tabs.iter().any(|t| t.tab_id == id)).map(|(ws, _)| ws.clone()).unwrap_or_else(|| self.browser_ws());
+        let tabs: Vec<(String, String)> = self.browser_tabs_of(&ws).iter().map(|t| (t.tab_id.clone(), t.url.clone())).collect();
+        if let Some(i) = tabs.iter().position(|t| t.0 == id) {
+            if self.web.chosen.get(&ws).map(String::as_str) == Some(id) {
+                match tabs.get(i + 1).or_else(|| i.checked_sub(1).and_then(|j| tabs.get(j))) {
+                    Some(next) => self.web.chosen.insert(ws.clone(), next.0.clone()),
+                    None => self.web.chosen.remove(&ws),
+                };
+            }
+            if page_host(&tabs[i].1).is_some() {
+                self.web.closed.push((ws.clone(), tabs[i].1.clone()));
+                let over = self.web.closed.len().saturating_sub(CLOSED_KEPT);
+                self.web.closed.drain(..over);
+            }
+            self.web.closing.insert(id.to_string(), std::time::Instant::now());
+        }
         self.act("Close the tab", m::BROWSER_CLOSE_TAB, json!({"tab_id": id}), crate::bridge::Refresh::None);
+    }
+
+    /// Open the tab you closed last again (its address; the page starts afresh).
+    pub fn browser_reopen(&mut self) {
+        let ws = self.browser_ws();
+        if let Some(i) = self.web.closed.iter().rposition(|c| c.0 == ws) {
+            let (_, url) = self.web.closed.remove(i);
+            self.browser_new_tab(Some(url));
+        }
+    }
+
+    /// The next tab along the strip (`by` 1) or the one before (-1), round the ends.
+    pub fn browser_cycle(&mut self, by: i32) {
+        let ids: Vec<String> = self.browser_tabs().iter().map(|t| t.tab_id.clone()).collect();
+        let Some(i) = self.browser_tab().and_then(|t| ids.iter().position(|id| id == &t.tab_id)) else { return };
+        let next = (i as i32 + by).rem_euclid(ids.len() as i32) as usize;
+        self.select_browser_tab(&ids[next]);
+    }
+
+    /// The `n`th tab of the strip, from 1; 9 is the last, as in a browser.
+    pub fn browser_pick(&mut self, n: usize) {
+        let ids: Vec<String> = self.browser_tabs().iter().map(|t| t.tab_id.clone()).collect();
+        let id = if n >= 9 { ids.last() } else { ids.get(n.saturating_sub(1)) };
+        if let Some(id) = id {
+            self.select_browser_tab(&id.clone());
+        }
+    }
+
+    /// A drag dropped tab `id` at place `to` of the strip.
+    pub fn move_browser_tab(&mut self, id: &str, to: usize) {
+        let ws = self.browser_ws();
+        let mut ids: Vec<String> = self.browser_tabs_of(&ws).iter().map(|t| t.tab_id.clone()).collect();
+        let Some(from) = ids.iter().position(|x| x == id) else { return };
+        let moved = ids.remove(from);
+        ids.insert(to.min(ids.len()), moved);
+        self.web.order.insert(ws, ids);
+    }
+
+    /// The keys a browser's tabs answer to, from the page and from the address field (the
+    /// window's keys send them here while that field has the keyboard): new tab, close,
+    /// reopen, next and previous, and a tab by its number.
+    pub fn browser_tab_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == Key::Tab && ev.mods.ctrl {
+            self.browser_cycle(if ev.mods.shift { -1 } else { 1 });
+            return true;
+        }
+        let Key::Command(c) = &ev.key else { return false };
+        match c.to_ascii_lowercase() {
+            't' if ev.mods.shift => self.browser_reopen(),
+            't' => {
+                self.browser_new_tab(None);
+                tx.focus("browser-url", false);
+            }
+            'w' => match self.browser_tab().map(|t| t.tab_id.clone()) {
+                Some(id) => self.close_browser_tab(&id),
+                None => return false,
+            },
+            n @ '1'..='9' => self.browser_pick(n as usize - '0' as usize),
+            _ => return false,
+        }
+        true
     }
 
     pub fn browser_action(&mut self, a: BrowserAction) {
@@ -631,34 +896,80 @@ impl App {
         }
     }
 
-    /// The view was laid out `w` by `h` points: a tab you opened follows the panel's size
-    /// (an agent's keeps its own and is scaled to fit).
-    /// The page takes the view's size, and the display's sharpness: `scale` is the display's
-    /// pixels per point, so on a HiDPI screen the page is drawn (and its picture sent) at the
-    /// screen's own pixels instead of being stretched.
+    /// The view was laid out `w` by `h` points on a display with `scale` pixels to the point.
     pub fn browser_fit(&mut self, w: f32, h: f32, scale: f32) {
         self.web.view = Some((w, h));
-        let scale = if scale.is_finite() { scale.clamp(1.0, BROWSER_MAX_SCALE) } else { 1.0 };
-        let size = self.view_size();
-        let Some(t) = self.browser_tab() else { return };
-        if t.session_id.is_some() || (t.width.abs_diff(size.0) < 2 && t.height.abs_diff(size.1) < 2 && (t.scale - scale).abs() < 0.01) {
-            return;
-        }
-        let tab = t.tab_id.clone();
-        self.browser_send(BrowserCmd::Resize { tab, width: size.0, height: size.1, scale });
+        self.web.scale = if scale.is_finite() { scale.clamp(1.0, BROWSER_MAX_SCALE) } else { 1.0 };
+        self.browser_refit();
     }
 
-    /// A point in the view, in the page's CSS pixels: the picture is fitted and centred.
-    pub fn browser_point(&self, x: f32, y: f32) -> Option<(f32, f32, f32)> {
+    /// Keep the tab on show drawn for this view: run when the view is laid out and on every
+    /// poll, so a tab just opened, switched to or opened by a page is fitted too, not only the
+    /// one that was there when the panel last changed size.
+    ///
+    /// A tab of yours takes the view's size and the display's sharpness: the page is drawn
+    /// (and its picture sent) at the screen's own pixels instead of being stretched. An agent's
+    /// keeps the size the agent works at, and is drawn as sharp as it is shown here (in steps,
+    /// so dragging the panel's edge doesn't redraw it at every point).
+    pub fn browser_refit(&mut self) {
+        let Some((vw, vh)) = self.web.view else { return };
+        if self.conn != Conn::Connected {
+            return;
+        }
+        let k = self.display_scale();
+        let size = self.view_size();
+        let Some(t) = self.browser_tab() else { return };
+        let want = if t.session_id.is_some() {
+            let shown = (vw * k / t.width.max(1) as f32).min(vh * k / t.height.max(1) as f32);
+            (t.width, t.height, ((shown * 4.0).ceil() / 4.0).clamp(1.0, BROWSER_MAX_SCALE))
+        } else {
+            (size.0, size.1, k)
+        };
+        if t.width.abs_diff(want.0) < 2 && t.height.abs_diff(want.1) < 2 && (t.scale - want.2).abs() < 0.01 {
+            return;
+        }
+        let asked = (t.tab_id.clone(), want.0, want.1, want.2);
+        if self.web.fitted.as_ref() == Some(&asked) {
+            return;
+        }
+        self.web.fitted = Some(asked.clone());
+        self.browser_send(BrowserCmd::Resize { tab: asked.0, width: asked.1, height: asked.2, scale: asked.3 });
+    }
+
+    /// Where the page's picture is drawn in the view, in points: left, top, width, height.
+    ///
+    /// A tab of yours was drawn for this view at the display's own pixels, so its picture goes
+    /// pixel for pixel from the top left and is never stretched: stretching it by even one
+    /// pixel softens all of it. While the panel changes size the page keeps its own until the
+    /// new picture comes, as a browser's does. An agent's tab, which has a size of its own, is
+    /// fitted and centred.
+    pub fn browser_placed(&self) -> Option<[f32; 4]> {
         let (vw, vh) = self.web.view?;
-        let (pw, ph) = self.web.shown.page().or_else(|| self.browser_tab().map(|t| (t.width, t.height)))?;
+        let t = self.browser_tab();
+        let (pw, ph) = self.web.shown.page().or_else(|| t.map(|t| (t.width, t.height)))?;
         let (pw, ph) = (pw as f32, ph as f32);
         if pw < 1.0 || ph < 1.0 {
             return None;
         }
-        let scale = (vw / pw).min(vh / ph);
-        let (ox, oy) = ((vw - pw * scale) / 2.0, (vh - ph * scale) / 2.0);
-        let (px, py) = ((x - ox) / scale, (y - oy) / scale);
+        let k = self.display_scale();
+        if let (Some((fw, fh)), Some(t)) = (self.web.shown.picture(), t) {
+            let (fw, fh) = (fw as f32, fh as f32);
+            let made_for_here = t.session_id.is_none() && (t.scale - k).abs() < 0.01 && (fw - pw * k).abs() < 2.5 && (fh - ph * k).abs() < 2.5;
+            if made_for_here {
+                return Some([0.0, 0.0, fw / k, fh / k]);
+            }
+        }
+        let fit = (vw / pw).min(vh / ph);
+        Some([(vw - pw * fit) / 2.0, (vh - ph * fit) / 2.0, pw * fit, ph * fit])
+    }
+
+    /// A point in the view, in the page's CSS pixels, and the view's points per CSS pixel.
+    pub fn browser_point(&self, x: f32, y: f32) -> Option<(f32, f32, f32)> {
+        let [ox, oy, w, h] = self.browser_placed()?;
+        let (pw, ph) = self.web.shown.page().or_else(|| self.browser_tab().map(|t| (t.width, t.height)))?;
+        let (pw, ph) = (pw as f32, ph as f32);
+        let scale = w / pw;
+        let (px, py) = ((x - ox) / scale, (y - oy) / (h / ph));
         (px >= 0.0 && py >= 0.0 && px <= pw && py <= ph).then_some((px, py, scale))
     }
 
@@ -733,6 +1044,18 @@ impl App {
             if crate::commands::matches(self.look, cmd, ev, tx) {
                 return false;
             }
+        }
+        if self.browser_tab_key(ev, tx) {
+            return true;
+        }
+        // The page is asking something: Return says OK, Escape Cancel, nothing else gets through.
+        if self.browser_tab().is_some_and(|t| t.dialog.is_some()) {
+            match ev.key {
+                Key::Enter => self.browser_action(BrowserAction::AcceptDialog),
+                Key::Escape => self.browser_action(BrowserAction::DismissDialog),
+                _ => {}
+            }
+            return true;
         }
         let mods = BrowserMods { shift: ev.mods.shift, ctrl: ev.mods.ctrl, alt: ev.mods.alt, meta: ev.mods.logo };
         if let Key::Command(c) = &ev.key {
@@ -837,16 +1160,43 @@ pub fn body(s: &App, t: &Theme) -> El {
     let info = s.web.browsers.get(&ws);
     let tab = s.browser_tab();
 
-    // The tabs, and "+" for another.
-    let mut strip = row().key("browser-tabs").w_full().gap(if mac { 4.0 } else { 6.0 }).px(8.0).py(6.0).center_y().role("tablist").focus_group();
-    for x in info.map(|b| b.tabs.as_slice()).unwrap_or_default() {
-        strip = strip.child(chip(s, t, x, tab.is_some_and(|c| c.tab_id == x.tab_id)));
-    }
-    let new = t.icon_button(&ic::PLUS, if mac { 12.0 } else { 14.0 }, "New Tab", |s: &mut App, tx: &mut Tx| {
+    // The tabs, as a browser's: they share the strip and shrink as more open, the one on
+    // show stands out, a loading one spins, they reorder by drag and close with their button
+    // or a middle click, and "+" for another follows the last.
+    let k = t.kit();
+    let tabs = s.browser_tabs();
+    let new = t.icon_button(&ic::PLUS, if mac { 12.0 } else { 14.0 }, &format!("New Tab ({})", if mac { "⌘T" } else { "Ctrl+T" }), |s: &mut App, tx: &mut Tx| {
         s.browser_new_tab(None);
         tx.focus("browser-url", false);
     });
-    strip = strip.child(el().grow(1.0)).child(new.key("browser-new"));
+    let items = tabs.iter().map(|x| {
+        let title = tab_title(x);
+        let who = x.session_id.as_deref().and_then(|id| s.session(id)).and_then(|ss| ss.title.clone()).map(|t| format!(" (opened by {t})")).unwrap_or_default();
+        let help = format!("{title} — {}{who}", browser_file_path(&x.url).unwrap_or_else(|| x.url.clone()));
+        // The site's own icon, as a browser's tab shows; an agent's tab without one a bolt.
+        let item = TabItem::new(x.tab_id.clone(), title).icon(if x.session_id.is_some() { &ic::BOLT } else { &ic::GLOBE });
+        let item = match s.web.icons.get(&x.tab_id) {
+            Some((_, px)) => item.avatar(el().size(16.0, 16.0).radius(3.0).pixels(px)),
+            None => item,
+        };
+        item.status(x.loading.then_some(TabItemStatus::Busy))
+            .decorate(move |el: El, _| el.help(help))
+    });
+    let tab_strip = TabStrip::new("browser-tabs", TabOrientation::Horizontal)
+        .tabs(items)
+        .active(tab.map(|x| x.tab_id.as_str()))
+        .viewport_width(s.web.strip_w)
+        .overflow(TabOverflow::ShrinkThenScroll { min_width: 36.0, max_width: 200.0, pinned_width: 36.0, fade_width: 24.0 })
+        .drag_state(&s.web.tab_drag, |s: &mut App| &mut s.web.tab_drag)
+        .trailing_action(new.key("browser-new"))
+        .fill(bg)
+        .words(TabWords { close: "Close Tab", busy: "Loading", ..TabWords::default() })
+        .label("Browser tabs")
+        .on_select(|s: &mut App, id: &str, _: &mut Tx| s.select_browser_tab(id))
+        .on_close(|s: &mut App, id: &str, _: &mut Tx| s.close_browser_tab(id))
+        .on_reorder(|s: &mut App, r: TabReorder, _: &mut Tx| s.move_browser_tab(&r.id, r.to))
+        .build(&k);
+    let mut strip = row().key("browser-strip").w_full().px(8.0).pt(6.0).pb(4.0).center_y().on_layout(|s: &mut App, r: [f32; 4]| s.web.strip_w = Some((r[2] - 16.0).max(0.0))).child(tab_strip);
     if mac {
         strip = strip.border_sides([0.0, 0.0, 0.5, 0.0], t.sep);
     }
@@ -856,12 +1206,7 @@ pub fn body(s: &App, t: &Theme) -> El {
     let nav = |i: &'static rune::Icon, label: &str, on: bool, a: BrowserAction, key: &str| {
         t.icon_button(i, if mac { 12.0 } else { 14.0 }, label, move |s: &mut App, _: &mut Tx| s.browser_action(a)).key(key.to_string()).disabled(!on).opacity(if on { 1.0 } else { 0.4 })
     };
-    let field = t
-        .field_submit(&s.web.url, &format!("Search or enter an address ({ws_name})"), |s| &mut s.web.url, |s: &mut App, tx: &mut Tx| {
-            s.browser_go();
-            tx.focus("browser-view", false);
-        })
-        .key("browser-url");
+    let field = omnibox(s, t, tab, &ws_name);
     let bar = row()
         .key("browser-bar")
         .w_full()
@@ -892,16 +1237,21 @@ pub fn body(s: &App, t: &Theme) -> El {
         Some(x) => {
             let waiting = s.web.shown.page().is_none();
             let label = format!("Web page: {}", tab_title(x));
+            // The picture has its own place in the view (`browser_placed`): pixel for pixel
+            // for a tab of yours, fitted for an agent's.
+            let picture = s.browser_placed().map(|[x, y, w, h]| el().key("browser-picture").absolute(x, y).size(w, h).native_surface(&s.web.shown.surface, rune::SurfaceFit::Fill));
             let mut v = col()
                 .key("browser-view")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .center()
+                .clip_rounded(0.0)
                 .fill(Color::BLACK.alpha(0.25))
-                .native_surface(&s.web.shown.surface, rune::SurfaceFit::Fit)
+                .children(picture)
                 .role("group")
                 .label(label)
+                .cursor(page_cursor(x.cursor.as_deref()))
                 .focusable(true)
                 .on_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| s.browser_key(ev, tx))
                 .on_drag(|s: &mut App, d: &mut rune::Drag, tx: &mut Tx| s.browser_drag(d, tx))
@@ -925,6 +1275,10 @@ pub fn body(s: &App, t: &Theme) -> El {
     let asks = s.browser_asks(&ws);
     if let Some(host) = asks.first() {
         body = body.child(ask_bar(t, host, &ws_name, asks.len() - 1));
+    }
+    // The page's own question (alert, confirm, prompt): it waits for the answer.
+    if let Some((x, d)) = tab.and_then(|x| Some((x, x.dialog.as_ref()?))) {
+        body = body.child(dialog_bar(t, x, d));
     }
     if let Some(site) = s.browser_allowing_all(&ws) {
         body = body.child(
@@ -1021,46 +1375,89 @@ fn ask_bar(t: &Theme, host: &str, ws_name: &str, more: usize) -> El {
     bar
 }
 
-/// One tab in the strip: an agent's shows a bolt.
-fn chip(s: &App, t: &Theme, tab: &BrowserTab, on: bool) -> El {
+/// The address field, as a browser's: a pill with the site's standing before the address (a
+/// lock for an encrypted page, a note for one that is not, a page for a local file).
+fn omnibox(s: &App, t: &Theme, tab: Option<&BrowserTab>, ws_name: &str) -> El {
     let mac = t.mac();
-    let id = tab.tab_id.clone();
-    let id2 = id.clone();
-    let title = tab_title(tab);
-    let glyph = if tab.session_id.is_some() { &ic::BOLT } else { &ic::GLOBE };
-    let who = tab.session_id.as_deref().and_then(|x| s.session(x)).and_then(|x| x.title.clone()).map(|t| format!(" (opened by {t})")).unwrap_or_default();
-    let r = row()
-        .key(format!("browser-tab-{id}"))
-        .h(if mac { 24.0 } else { 32.0 })
+    let edit = &s.web.url;
+    let hint = format!("Enter an address ({ws_name})");
+    let style = TextStyle::new(t.fs, 400.0).lh((t.fs * 1.3).round());
+    let input = rune::text_input(edit, style)
+        .single_line()
+        .label(hint.clone())
+        .grow(1.0)
         .min_w(0.0)
-        .shrink()
-        .max_w(if mac { 170.0 } else { 180.0 })
-        .gap(6.0)
-        .pl(if mac { 8.0 } else { 10.0 })
-        .pr(4.0)
+        .color(t.text)
+        .placeholder(hint, t.text3)
+        .caret(t.text, t.accent.alpha(0.35))
+        .on_edit(|s: &mut App| &mut s.web.url)
+        .on_submit(|s: &mut App, tx: &mut Tx| {
+            s.browser_go();
+            tx.focus("browser-view", false);
+        });
+    let url = tab.map(|x| x.url.as_str()).unwrap_or("");
+    let (glyph, tint, says) = if browser_file_path(url).is_some() {
+        (&ic::DOC, t.text2, "A file on this computer")
+    } else if url.starts_with("https://") {
+        (&ic::LOCK, t.text2, "The connection to this site is encrypted")
+    } else if url.starts_with("http://") {
+        (&ic::INFO, t.warn, "Not secure: the connection to this site is not encrypted")
+    } else {
+        (&ic::GLOBE, t.text3, "No page yet")
+    };
+    let h = if mac { 26.0 } else { 34.0 };
+    let mut b = row()
+        .key("browser-url")
+        .h(h)
+        .w_full()
+        .pl(if mac { 9.0 } else { 12.0 })
+        .pr(if mac { 10.0 } else { 14.0 })
+        .gap(if mac { 6.0 } else { 8.0 })
         .center_y()
-        .radius(t.btn_radius)
-        .role("tab")
-        .label(title.clone())
-        .help(format!("{title} — {}{who}", tab.url))
-        .checked(on)
-        .focusable(true)
-        .on_press(move |s: &mut App| s.select_browser_tab(&id))
-        .child(icon(glyph, 12.0).color(if on { t.text } else { t.text2 }))
-        .child(text(clip(&title, 40)).font(TextStyle::new(if mac { 12.0 } else { 13.5 }, if on && !mac { 700.0 } else { 400.0 })).color(if on { t.text } else { t.text2 }).truncate().shrink().min_w(0.0))
+        .radius(h / 2.0)
+        .fill(t.field)
+        .child(icon(glyph, if mac { 12.0 } else { 13.0 }).color(tint).key("browser-site").help(says))
+        .child(input);
+    if mac {
+        b = b.border(0.5, t.field_border);
+    }
+    if edit.focused {
+        b = b.box_shadow(rune::Shadow { spread: 2.0, color: t.focus, ..Default::default() });
+    }
+    b
+}
+
+/// "example.com says: …": the page's alert, confirm or prompt, with its answers.
+fn dialog_bar(t: &Theme, tab: &BrowserTab, d: &BrowserDialog) -> El {
+    let mac = t.mac();
+    let who = page_host(&tab.url).or_else(|| browser_file_path(&tab.url).map(|_| "This page".to_string())).unwrap_or_else(|| "The page".into());
+    let mut said = clip(d.message.trim(), 600);
+    if let Some(answer) = d.default_text.as_deref().filter(|a| !a.is_empty()) {
+        said.push_str(&format!(" (OK answers \u{201c}{}\u{201d})", clip(answer, 80)));
+    }
+    let mut bar = row()
+        .key("browser-dialog")
+        .w_full()
+        .gap(if mac { 10.0 } else { 12.0 })
+        .px(12.0)
+        .py(if mac { 8.0 } else { 10.0 })
+        .center_y()
+        .fill(Color::WHITE.alpha(0.06))
+        .role("alertdialog")
+        .label(format!("{who} says"))
         .child(
-            row()
-                .key(format!("browser-close-{id2}"))
-                .size(18.0, 18.0)
-                .center()
-                .radius(t.btn_radius)
-                .role("button")
-                .label(format!("Close {}", clip(&title, 40))).help("Close Tab")
-                .hover(Color::WHITE.alpha(0.1))
-                .on_press(move |s: &mut App| s.close_browser_tab(&id2))
-                .child(icon(&ic::CLOSE, 8.0).color(t.text2)),
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(text(format!("{who} says")).font(TextStyle::new(t.fs, crate::look::MEDIUM)).color(t.text).truncate())
+                .child(t.small(said).wrap_anywhere()),
         );
-    if on { r.fill(Color::WHITE.alpha(0.10)) } else { r.hover(Color::WHITE.alpha(0.05)) }
+    if d.kind != "alert" {
+        bar = bar.child(t.small_button("Cancel", |s| s.browser_action(BrowserAction::DismissDialog)).key("browser-dialog-cancel"));
+    }
+    bar = bar.child(t.small_button("OK", |s| s.browser_action(BrowserAction::AcceptDialog)).key("browser-dialog-ok"));
+    bar.border_sides([0.0, 0.0, 0.5, 0.0], t.sep)
 }
 
 /// The toolbar's button for the browser.
@@ -1074,6 +1471,24 @@ pub fn toggle_button(s: &App, t: &Theme) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_png_becomes_bgra() {
+        for (color, bytes, want) in [
+            (png::ColorType::Rgb, vec![10u8, 20, 30, 40, 50, 60], vec![30u8, 20, 10, 255, 60, 50, 40, 255]),
+            (png::ColorType::Rgba, vec![10, 20, 30, 255, 40, 50, 60, 255], vec![30, 20, 10, 255, 60, 50, 40, 255]),
+        ] {
+            let mut file = vec![];
+            {
+                let mut e = png::Encoder::new(&mut file, 2, 1);
+                e.set_color(color);
+                e.set_depth(png::BitDepth::Eight);
+                e.write_header().unwrap().write_image_data(&bytes).unwrap();
+            }
+            assert_eq!(decode_picture(&file), Some((2, 1, want)), "{color:?}");
+        }
+        assert_eq!(decode_picture(b"\x89PNG not one"), None);
+    }
 
     #[test]
     fn a_jpeg_becomes_bgra() {

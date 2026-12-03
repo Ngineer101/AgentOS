@@ -296,6 +296,38 @@ is refused. The host listened on no TCP port throughout.
   not run on macOS. Not built: reaching a dev server in a session's sandbox
   (it has its own network namespace), iOS, file uploads, cursor shapes, IME.
 
+- **The browser tab, closer to a browser** (3 Dec 2026, no protocol bump:
+  `BrowserOpenParams.scale` and `BrowserTab.opener_id` are optional). Sharpness:
+  only the first tab opened used to be drawn at the display's pixels (the size
+  was asked for only when the view was laid out); now every tab on show is
+  fitted on each poll (`browser_refit`), a new tab opens at the display's scale,
+  a page's popup takes its opener's size and scale, an agent's tab keeps its
+  size but is drawn as sharp as it is shown (the agent's screenshots stay 1×),
+  and your own tab's picture is drawn pixel for pixel instead of fitted
+  (`browser_placed`). Pictures are PNG while the page is still or changes now
+  and then, JPEG after three frames in quick succession, PNG again 300 ms after
+  the last (`calm`); recordings stay JPEG. Tabs: rune-kit's `TabStrip` (shared
+  shrinking widths, spinner while loading, drag to reorder, middle click
+  closes), a closed tab leaves at once and its right neighbour comes forward, a
+  page's new tab opens beside it and comes to the front, and ⌘/Ctrl+T, W,
+  Shift+T, 1–9 and Ctrl+Tab work from the page and the address field. Headless
+  desktop tests cover all of that on a 1.5× display. Also: each tab's site icon
+  (`BrowserTab.favicon`, a 32 px PNG the page's own browser draws), the pointer
+  the page wants under yours (`BrowserTab.cursor`: a hand over links, an I-beam
+  over text), a menu for `<select>` boxes drawn in the page (a browser without
+  a window draws none), all three from one script the host adds to every page
+  in a world of its own (`browser/page.js`); a page's alert, confirm or prompt
+  waits in a bar for your answer in a tab of yours that you watch
+  (`BrowserTab.dialog`, `browser.navigate` with `accept_dialog` /
+  `dismiss_dialog`; an agent's is still answered yes at once; a prompt is
+  answered with its default text); and the address field is a pill with a lock,
+  a "not secure" mark or a file mark. **Not run: real Chromium**
+  (`pictures_are_as_sharp_as_the_display_and_exact_when_the_page_is_still` and
+  `a_page_has_its_icon_its_pointer_a_select_menu_and_dialogs_that_wait` in
+  `tests/browser_core.rs`, with `AGENTHOST_TEST_BROWSER=1`), **and nothing seen
+  on screen.** Not built: downloads (still refused, on purpose: where they go
+  and whether agents may start them needs deciding), typing a prompt's answer,
+  the pointer and select menu inside cross-site frames.
 - **Files from agents, and recordings of the browser** (26 Nov 2026,
   protocol 13). `agenthost__send_file` sends the user a file from the
   session's folder, its temp folder or a quick task's scratch folder

@@ -477,6 +477,11 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return crate::palette::key(s, ev, tx);
     }
+    // With the browser's address field holding the keyboard, a browser's tab keys (new,
+    // close, reopen, next, a tab by number) are the browser's, as they are from its page.
+    if s.web.url.focused && s.panel_shown() == Some(crate::model::PanelTab::Browser) && s.browser_tab_key(ev, tx) {
+        return true;
+    }
     // A message picked with the keyboard takes the keys that act on it.
     if s.msg_sel.is_some() && crate::session::message_key(s, ev, tx) {
         return true;
