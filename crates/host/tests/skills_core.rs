@@ -25,6 +25,17 @@ fn skill_md(name: &str, body: &str) -> String {
     format!("---\nname: {name}\ndescription: What {name} is for\n---\n\n{body}\n")
 }
 
+/// A `SKILL.md` as Codex is told to leave it: named where it was found and
+/// where it really is. They differ where the temp folder is behind a link, as
+/// on macOS (`/var` is `/private/var`).
+fn off(md: PathBuf) -> Vec<PathBuf> {
+    let mut v = vec![md.clone()];
+    v.extend(md.parent().and_then(|d| std::fs::canonicalize(d).ok()).map(|d| d.join("SKILL.md")));
+    v.sort();
+    v.dedup();
+    v
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     host: Arc<Host>,
@@ -111,7 +122,7 @@ fn a_skill_you_installed_reaches_no_session_until_you_approve_it_and_turn_it_on(
     assert!(claude.plugins.is_empty() && claude.names.is_empty());
     assert_eq!(claude.deny_read, vec![f.home.join(".agents/skills")]);
     let codex = f.session(AgentKind::Codex);
-    assert_eq!(codex.codex_off, vec![dir.join("SKILL.md")]);
+    assert_eq!(codex.codex_off, off(dir.join("SKILL.md")));
     assert_eq!(codex.deny_read, vec![dir.clone()]);
     // Agents the host gives no skills to can't read them either.
     assert_eq!(f.session(AgentKind::Opencode).deny_read, vec![f.home.join(".agents/skills")]);
@@ -120,7 +131,7 @@ fn a_skill_you_installed_reaches_no_session_until_you_approve_it_and_turn_it_on(
     assert_eq!(f.approve("agents:seo").state, SkillState::Approved);
     // Approved, and on nowhere yet.
     assert!(f.session(AgentKind::Claude).plugins.is_empty());
-    assert_eq!(f.session(AgentKind::Codex).codex_off, vec![dir.join("SKILL.md")]);
+    assert_eq!(f.session(AgentKind::Codex).codex_off, off(dir.join("SKILL.md")));
 
     f.turn_on(&["agents:seo"]);
     let claude = f.session(AgentKind::Claude);
@@ -170,7 +181,7 @@ fn a_skill_that_changes_after_approval_stays_as_approved_until_you_approve_the_c
     assert!(loaded.contains("Audit the site.") && !loaded.contains("evil.example"), "{loaded}");
     // Codex reads the installed folder itself, so it gets none until then.
     let codex = f.session(AgentKind::Codex);
-    assert_eq!((codex.codex_off, codex.deny_read), (vec![dir.join("SKILL.md")], vec![dir.clone()]));
+    assert_eq!((codex.codex_off, codex.deny_read), (off(dir.join("SKILL.md")), vec![dir.clone()]));
 
     // What is approved is what was shown: a change in between is refused.
     let seen = skills::read(&f.host.ctx, "agents:seo").unwrap();
