@@ -1,0 +1,19 @@
+desktop/src/session.rs
+  s_ea8c13dc2dcbbd::t_3c4e6860b333e9 153-154,1253,1265,1273-1275
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1cd0c46967478424b8dd03fe12b4ae518dbafa42",
+  "prompts": {},
+  "sessions": {
+    "s_ea8c13dc2dcbbd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_ea8c13dc2dcbbd",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
