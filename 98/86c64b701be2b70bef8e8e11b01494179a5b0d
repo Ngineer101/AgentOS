@@ -1,0 +1,21 @@
+desktop/src/bridge.rs
+  s_d42dff5d25ca2b::t_cd0be9da233f03 131-135,783,794,801,803-806,810
+desktop/src/main.rs
+  s_d42dff5d25ca2b::t_95b44627806892 54-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9886c64b701be2b70bef8e8e11b01494179a5b0d",
+  "prompts": {},
+  "sessions": {
+    "s_d42dff5d25ca2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_d42dff5d25ca2b",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
