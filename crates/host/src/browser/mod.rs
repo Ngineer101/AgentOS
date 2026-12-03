@@ -59,6 +59,8 @@ const STILL_AFTER: Duration = Duration::from_millis(300);
 pub const WINDOW_OPEN: &str = "this workspace's browser is open in a window of its own on the computer (the user is signing in there); it can be used here again once that window is closed";
 /// How long a page that can't be screencast yet is asked again (see `Instance::start_cast`).
 const CAST_TRIES: u32 = 40;
+/// How long a viewer waits for the browser before it is given what there is.
+const CAST_PATIENCE: Duration = Duration::from_secs(3);
 const CAST_RETRY: Duration = Duration::from_millis(150);
 
 /// The host's script in every page, kept in a world of its own that the page's scripts
@@ -1013,7 +1015,10 @@ impl Browsers {
     async fn new_tab(&self, inst: &Arc<Instance>, session_id: Option<&str>, w: u32, h: u32, scale: f32) -> Result<String> {
         self.make_room(inst).await;
         // The page's size is set below (a size here is only for new windows).
-        let r = inst.cdp.call("Target.createTarget", json!({"url": "about:blank"}), None).await?;
+        // A window of its own (there is nothing to see of it): a tab behind another in the
+        // same window is not drawn at all, so the one you switched away from, or an agent's
+        // while you look at yours, would stand still and send no picture.
+        let r = inst.cdp.call("Target.createTarget", json!({"url": "about:blank", "newWindow": true}), None).await?;
         let id = r["targetId"].as_str().ok_or_else(|| anyhow!("no target id"))?.to_string();
         self.adopt(inst, &id, session_id.map(str::to_string), None, w, h, scale).await?;
         Ok(id)
@@ -1166,11 +1171,27 @@ impl Browsers {
                 inner.offer(f.clone());
             }
         }
-        if let Err(e) = inst.start_cast(tab_id).await {
-            // Nothing is left behind: a viewer kept here would make the next attach look
-            // served while no pictures come.
-            inner.gone.store(true, Ordering::Relaxed);
-            return Err(rpc(e));
+        // A tab a page opened shares its opener's window: in front, so that it is drawn.
+        let _ = tokio::time::timeout(CAST_PATIENCE, inst.call(tab_id, "Page.bringToFront", json!({}))).await;
+        match tokio::time::timeout(CAST_PATIENCE, inst.start_cast(tab_id)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                // Nothing is left behind: a viewer kept here would make the next attach look
+                // served while no pictures come.
+                inner.gone.store(true, Ordering::Relaxed);
+                return Err(rpc(e));
+            }
+            // The browser is slow to answer: the viewer gets the last picture now and the
+            // rest when the screencast does start, instead of waiting here with nothing.
+            Err(_) => {
+                tracing::warn!("browser: the screencast of {tab_id} is slow to start");
+                let (inst, id) = (inst.clone(), tab_id.to_string());
+                tokio::spawn(async move {
+                    if let Err(e) = inst.start_cast(&id).await {
+                        tracing::warn!("browser: the screencast of {id} did not start: {e:#}");
+                    }
+                });
+            }
         }
         Ok(Attachment { tab_id: tab_id.to_string(), workspace_id: inst.workspace_id.clone(), inner, browsers: self.me.clone(), task: None })
     }
