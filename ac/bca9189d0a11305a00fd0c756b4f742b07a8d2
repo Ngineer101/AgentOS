@@ -1,0 +1,25 @@
+desktop/src/model.rs
+  s_ac77f8c8634806::t_e7d71bd5be8e2a 779-781,1067,2468-2479
+desktop/src/session.rs
+  s_ac77f8c8634806::t_5496eab23c51c6 557-589
+desktop/src/tests.rs
+  s_ac77f8c8634806::t_29302ed8837d47 6268-6347
+desktop/src/view.rs
+  s_ac77f8c8634806::t_c92f5097733767 41-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "acbca9189d0a11305a00fd0c756b4f742b07a8d2",
+  "prompts": {},
+  "sessions": {
+    "s_ac77f8c8634806": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_ac77f8c8634806",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
