@@ -1,0 +1,19 @@
+crates/host/tests/m1_host_core.rs
+  s_e1fd7cd46c617a::t_14c3ddc7e0eec3 474-477
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a4d4d14ef2c7a04a0a96c222649cbf61ecc63c27",
+  "prompts": {},
+  "sessions": {
+    "s_e1fd7cd46c617a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_e1fd7cd46c617a",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
