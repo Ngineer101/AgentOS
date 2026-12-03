@@ -1,0 +1,37 @@
+desktop/src/agentfile.rs
+  s_30fe626d1be454::t_93ac7da4449f9e 494
+desktop/src/automations.rs
+  s_30fe626d1be454::t_9f20fba3165291 196,206,329,335,795
+desktop/src/browser.rs
+  s_30fe626d1be454::t_d5c1104aff8ec9 871,930,950,969-970
+desktop/src/files.rs
+  s_30fe626d1be454::t_dc78a220953dff 427,431-432,436,440,484-485
+desktop/src/icons.rs
+  s_30fe626d1be454::t_1c5bec12d1e414 98-114
+desktop/src/look.rs
+  s_30fe626d1be454::t_a6adf29c46e268 33-34,319-327,342,344-345,373-375,381,411-414,418-438,440,449,453-481
+desktop/src/memory.rs
+  s_30fe626d1be454::t_33e83ddce97f9a 885,887,889,1010
+desktop/src/panel.rs
+  s_30fe626d1be454::t_958834ebdb6097 109-117,120-124,128,131,141-144,146,148
+desktop/src/session.rs
+  s_30fe626d1be454::t_80414b1ff82fd9 1065,1197-1198,1203,1205-1206,1210,1213,1216,1228-1229,1233,1235,1242,1244,1521-1522,1533,1548
+desktop/src/view.rs
+  s_30fe626d1be454::t_402f90db205baf 19,1161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6239118e56bebf1c86ea7e8eb666bc051977c350",
+  "prompts": {},
+  "sessions": {
+    "s_30fe626d1be454": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_30fe626d1be454",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
