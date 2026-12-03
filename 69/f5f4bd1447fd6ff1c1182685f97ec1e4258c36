@@ -1,0 +1,53 @@
+crates/fake-agent/src/main.rs
+  s_213211741a1227::t_52f6fbf5286e69 34-35,120-143,335,339
+crates/host/src/push.rs
+  s_213211741a1227::t_84a9a3585a3239 1001,1196
+crates/host/src/session.rs
+  s_213211741a1227::t_6f9d65fb7d6989 256,789-825,1657-1662,1775-1789,2854-2860
+crates/host/src/store.rs
+  s_213211741a1227::t_26483e3f93510b 365-368,373,431,984-991,2190
+crates/host/tests/commands_core.rs
+  s_213211741a1227::t_05748030571441 1-142
+crates/host/tests/session_start_core.rs
+  s_213211741a1227::t_b4327ab5e1b7d0 148
+crates/proto/src/lib.rs
+  s_213211741a1227::t_0da1af5d8446b6 67-69
+crates/proto/src/types.rs
+  s_213211741a1227::t_b49427993074c9 455-459,557-569
+desktop/src/demo.rs
+  s_213211741a1227::t_c0d497468db604 150,179,546,565-585,1144,1709
+desktop/src/model.rs
+  s_213211741a1227::t_e2e52c233940b1 427-464,466-476,835-839,1053-1054,1355-1403
+desktop/src/session.rs
+  s_213211741a1227::t_2b86a2f5792719 354-357,412,414-415,458-465,470-478,480,482-483,489-492,497-498,500,503-506
+desktop/src/tests.rs
+  s_213211741a1227::t_ad53618fb1d7e9 622-761
+docs/status.md
+  s_213211741a1227::t_9a75b9f0b572b3 43
+ios/AgentHost/App/DemoData.swift
+  s_213211741a1227::t_2c2fec9001285e 11,40-41,240-250,262
+ios/AgentHost/Core/ProtocolModels.swift
+  s_213211741a1227::t_bce19e7c5fcf84 196-198,240,257-266
+ios/AgentHost/Core/SlashCommands.swift
+  s_213211741a1227::t_354d0bc006fdc1 1-55
+ios/AgentHost/Views/SessionView.swift
+  s_213211741a1227::t_a143c86a03b68d 95-107,301-304,450-457,496-498,514,2102-2155
+ios/AgentHost/Views/SessionsView.swift
+  s_213211741a1227::t_fc9b11aa79a21d 294
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "69f5f4bd1447fd6ff1c1182685f97ec1e4258c36",
+  "prompts": {},
+  "sessions": {
+    "s_213211741a1227": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_213211741a1227",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
