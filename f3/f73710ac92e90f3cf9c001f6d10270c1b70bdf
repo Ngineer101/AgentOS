@@ -1,0 +1,41 @@
+crates/host/src/browser/agent.rs
+  s_e4c0d72ede1f95::t_e8f50b3b4789c3 66,303-306,308-311,415,479-480,500-502,506-519
+crates/host/src/browser/mod.rs
+  s_e4c0d72ede1f95::t_0458763ab4ad22 48,50-57,64-70,262-279,305-308,312-317,384,386,388,405-436,983,992,997,1001,1018,1025-1035,1051-1054,1110,1122,1124,1126,1158-1165,1203-1242,1304,1306-1341,1365-1372,1405-1423,1450,1452,1456-1457,1459,1490-1504,1515,1525,1534-1538,1545-1558
+crates/host/src/browser/page.js
+  s_e4c0d72ede1f95::t_676c0f3e4a45b2 1-220
+crates/host/tests/browser_core.rs
+  s_e4c0d72ede1f95::t_d750c48b23b94e 151,173,375,386,419-562
+crates/proto/src/browser.rs
+  s_e4c0d72ede1f95::t_3e7cb670b5dca3 10-11,91-116,139-141,183-185,321-322
+desktop/src/bridge.rs
+  s_e4c0d72ede1f95::t_2c9b556a94c37e 733
+desktop/src/browser.rs
+  s_e4c0d72ede1f95::t_149323da357f5f 3-13,31,51-52,67,76-80,98,116-201,224-240,333-377,384-388,424-426,442-446,450,464-466,478-482,493,656-657,726-727,745,747,760-761,763-778,782-842,899,902-919,922-928,931-946,948-949,954-972,1048-1059,1163-1168,1172-1199,1209,1240-1242,1249,1251,1254,1279-1282,1378-1380,1382-1388,1390-1415,1417-1447,1449-1454,1456-1460,1475-1492
+desktop/src/commands.rs
+  s_e4c0d72ede1f95::t_7c976b8c4b9fb4 480-484
+desktop/src/demo.rs
+  s_e4c0d72ede1f95::t_6d64a006c2b747 878-881
+desktop/src/icons.rs
+  s_e4c0d72ede1f95::t_e91860fa949acd 30
+desktop/src/tests.rs
+  s_e4c0d72ede1f95::t_a94229bda2229a 3673,3780,3790,3823,3830,3838,3854-4064
+docs/status.md
+  s_e4c0d72ede1f95::t_9cc69b8d4778f4 299-330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f3f73710ac92e90f3cf9c001f6d10270c1b70bdf",
+  "prompts": {},
+  "sessions": {
+    "s_e4c0d72ede1f95": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_e4c0d72ede1f95",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
