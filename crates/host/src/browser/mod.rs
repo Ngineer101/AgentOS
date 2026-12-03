@@ -45,14 +45,30 @@ const LOG_KEPT: usize = 200;
 /// The largest picture side sent to a viewer.
 /// The longest side of a picture, in pixels (the desktop decodes up to this).
 const MAX_FRAME_SIDE: u32 = 8192;
-/// JPEG quality of the panel's pictures: text stays clean at this, and they only cross a
-/// local socket.
+/// JPEG quality of the panel's pictures while the page moves: they only cross a local socket.
 const FRAME_QUALITY: u32 = 92;
+/// Frames closer together than this are the page moving (a scroll, a video, an animation).
+const MOVING_GAP: Duration = Duration::from_millis(120);
+/// This many such frames in a row and the pictures become JPEG, which keeps up with movement;
+/// a caret blinking or a clock ticking never gets there, and stays exact.
+const MOVING_FRAMES: u8 = 2;
+/// A page that has not changed for this long is still: its pictures become PNG again, every
+/// pixel as the browser drew it (JPEG smears the edges of small coloured text).
+const STILL_AFTER: Duration = Duration::from_millis(300);
 /// What agents and the panel are told while the browser is open as a window.
 pub const WINDOW_OPEN: &str = "this workspace's browser is open in a window of its own on the computer (the user is signing in there); it can be used here again once that window is closed";
 /// How long a page that can't be screencast yet is asked again (see `Instance::start_cast`).
 const CAST_TRIES: u32 = 40;
+/// How long a viewer waits for the browser before it is given what there is.
+const CAST_PATIENCE: Duration = Duration::from_secs(3);
 const CAST_RETRY: Duration = Duration::from_millis(150);
+
+/// The host's script in every page, kept in a world of its own that the page's scripts
+/// can't see: the pointer's look, the site's icon, and a menu for `<select>` boxes.
+const PAGE_JS: &str = include_str!("page.js");
+const PAGE_WORLD: &str = "agenthost";
+/// How long a page gets to hand over its icon.
+const FAVICON_WAIT: Duration = Duration::from_secs(8);
 
 /// Linux browsers that speak the DevTools protocol, by command name.
 const LINUX_BROWSERS: &[&str] = &["chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave-browser", "brave", "microsoft-edge-stable"];
@@ -220,6 +236,9 @@ impl Drop for Attachment {
         if let Some(t) = self.task.take() {
             t.abort();
         }
+        if let Some(b) = self.browsers.upgrade() {
+            b.viewer_left(&self.tab_id);
+        }
     }
 }
 
@@ -245,6 +264,24 @@ struct Tab {
     viewers: Vec<Arc<ViewerInner>>,
     last_frame: Option<Arc<Frame>>,
     casting: bool,
+    /// The page is moving, so its pictures are JPEG ([`MOVING_FRAMES`]); PNG otherwise.
+    moving: bool,
+    /// When the last picture came, and how many in a row came quickly.
+    frame_at: Option<Instant>,
+    quick: u8,
+    /// Something is waiting for the page to be still, to go back to PNG.
+    calming: bool,
+    /// The tab whose page opened this one.
+    opener: Option<String>,
+    favicon: Option<String>,
+    cursor: Option<String>,
+    dialog: Option<BrowserDialog>,
+    /// The host's own script world in the page ([`PAGE_JS`]), while the page lasts.
+    world: Option<i64>,
+    /// Where the pointer last was, and whether something is asking the page what it
+    /// should look like there.
+    pointer: (f32, f32),
+    probing: bool,
     /// A session's recording of this tab ([`record`]): it gets every frame.
     rec: Option<Arc<record::Sink>>,
     /// The button held down, so moves while it is drag.
@@ -270,7 +307,17 @@ impl Tab {
             scale: self.scale,
             can_go_back: self.back,
             can_go_forward: self.forward,
+            opener_id: self.opener.clone(),
+            favicon: self.favicon.clone(),
+            cursor: self.cursor.clone(),
+            dialog: self.dialog.clone(),
         }
+    }
+
+    /// What to ask the screencast for now: JPEG while the page moves or is being recorded
+    /// (a recording is made of JPEG frames), exact PNG otherwise.
+    fn cast_params(&self) -> Value {
+        screencast_params(self.width, self.height, self.scale, self.moving || self.rec.is_some())
     }
 
     fn note(&mut self, line: String) {
@@ -339,12 +386,16 @@ impl Instance {
     async fn start_cast(&self, tab_id: &str) -> Result<()> {
         let mut tries = 0;
         loop {
-            let (w, h, k) = {
+            let params = {
                 let st = self.st.lock().unwrap();
-                let t = st.tabs.iter().find(|t| t.id == tab_id).ok_or_else(|| anyhow!("the tab is closed"))?;
-                (t.width, t.height, t.scale)
+                st.tabs.iter().find(|t| t.id == tab_id).ok_or_else(|| anyhow!("the tab is closed"))?.cast_params()
             };
-            match self.call(tab_id, "Page.startScreencast", screencast_params(w, h, k)).await {
+            // Chromium refuses a start while a screencast runs ("Screencast is already
+            // active"), whatever it is asked for: stop first, running or not.
+            if let Some(s) = self.tab_session(tab_id) {
+                self.cdp.send("Page.stopScreencast", json!({}), Some(&s));
+            }
+            match self.call(tab_id, "Page.startScreencast", params).await {
                 Ok(_) => {
                     if let Some(t) = self.st.lock().unwrap().tabs.iter_mut().find(|t| t.id == tab_id) {
                         t.casting = true;
@@ -359,6 +410,38 @@ impl Instance {
                 }
             }
         }
+    }
+
+    /// Run `expression` in the host's own world of a tab's page, with [`PAGE_JS`] there
+    /// (`__agenthost`). The world is found once per page and again after a navigation.
+    async fn in_world(&self, tab_id: &str, expression: &str, wait: bool) -> Result<Value> {
+        for _ in 0..2 {
+            let known = self.st.lock().unwrap().tabs.iter().find(|t| t.id == tab_id).ok_or_else(|| anyhow!("the tab is closed"))?.world;
+            let ctx = match known {
+                Some(c) => c,
+                None => {
+                    let r = self.call(tab_id, "Page.createIsolatedWorld", json!({"frameId": tab_id, "worldName": PAGE_WORLD})).await?;
+                    let c = r["executionContextId"].as_i64().ok_or_else(|| anyhow!("no world"))?;
+                    if let Some(t) = self.st.lock().unwrap().tabs.iter_mut().find(|t| t.id == tab_id) {
+                        t.world = Some(c);
+                    }
+                    c
+                }
+            };
+            let source = format!("{PAGE_JS}\n;{expression}");
+            match self.call(tab_id, "Runtime.evaluate", json!({"expression": source, "contextId": ctx, "returnByValue": true, "awaitPromise": wait})).await {
+                Ok(r) if r.get("exceptionDetails").is_none() => return Ok(r["result"]["value"].clone()),
+                Ok(r) => return Err(anyhow!("{}", r["exceptionDetails"]["text"].as_str().unwrap_or("the page's script failed"))),
+                // The page moved on and took the world with it: find the new one.
+                Err(e) if known.is_none() => return Err(e),
+                Err(_) => {
+                    if let Some(t) = self.st.lock().unwrap().tabs.iter_mut().find(|t| t.id == tab_id) {
+                        t.world = None;
+                    }
+                }
+            }
+        }
+        Err(anyhow!("the page keeps changing"))
     }
 
     fn stderr_tail(&self) -> String {
@@ -610,6 +693,19 @@ impl Browsers {
         }
         ids.sort();
         BrowserList { support: self.support(), browsers: ids.iter().map(|id| self.info_for(id)).collect() }
+    }
+
+    /// A viewer of a tab went: with nobody left to see it and no recording, its screencast
+    /// stops now (a page at rest sends no frame that would show nobody is watching).
+    fn viewer_left(&self, tab_id: &str) {
+        let Ok(inst) = self.by_tab(tab_id) else { return };
+        let mut st = inst.st.lock().unwrap();
+        let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) else { return };
+        t.viewers.retain(|v| !v.gone.load(Ordering::Relaxed));
+        if t.viewers.is_empty() && t.rec.is_none() && t.casting {
+            t.casting = false;
+            inst.cdp.send("Page.stopScreencast", json!({}), Some(&t.cdp));
+        }
     }
 
     fn touch_tab(&self, tab_id: &str) {
@@ -907,7 +1003,7 @@ impl Browsers {
         let url = p.url.as_deref().map(browser_url).transpose().map_err(RpcError::invalid_params)?;
         let inst = self.ensure(&p.workspace_id).await?;
         let (w, h) = clamp_size(p.width, p.height);
-        let tab = self.new_tab(&inst, None, w, h).await.map_err(rpc)?;
+        let tab = self.new_tab(&inst, None, w, h, clamp_scale(p.scale)).await.map_err(rpc)?;
         if let Some(u) = url {
             inst.call(&tab, "Page.navigate", json!({"url": u})).await.map_err(rpc)?;
         }
@@ -916,16 +1012,19 @@ impl Browsers {
     }
 
     /// Open a tab and set it up: events on, its size, an ordinary user agent.
-    async fn new_tab(&self, inst: &Arc<Instance>, session_id: Option<&str>, w: u32, h: u32) -> Result<String> {
+    async fn new_tab(&self, inst: &Arc<Instance>, session_id: Option<&str>, w: u32, h: u32, scale: f32) -> Result<String> {
         self.make_room(inst).await;
         // The page's size is set below (a size here is only for new windows).
-        let r = inst.cdp.call("Target.createTarget", json!({"url": "about:blank"}), None).await?;
+        // A window of its own (there is nothing to see of it): a tab behind another in the
+        // same window is not drawn at all, so the one you switched away from, or an agent's
+        // while you look at yours, would stand still and send no picture.
+        let r = inst.cdp.call("Target.createTarget", json!({"url": "about:blank", "newWindow": true}), None).await?;
         let id = r["targetId"].as_str().ok_or_else(|| anyhow!("no target id"))?.to_string();
-        self.adopt(inst, &id, session_id.map(str::to_string), w, h).await?;
+        self.adopt(inst, &id, session_id.map(str::to_string), None, w, h, scale).await?;
         Ok(id)
     }
 
-    async fn adopt(&self, inst: &Arc<Instance>, target_id: &str, session_id: Option<String>, w: u32, h: u32) -> Result<()> {
+    async fn adopt(&self, inst: &Arc<Instance>, target_id: &str, session_id: Option<String>, opener: Option<String>, w: u32, h: u32, scale: f32) -> Result<()> {
         let r = inst.cdp.call("Target.attachToTarget", json!({"targetId": target_id, "flatten": true}), None).await?;
         let s = r["sessionId"].as_str().ok_or_else(|| anyhow!("no session id"))?.to_string();
         {
@@ -942,13 +1041,24 @@ impl Browsers {
                 session_id,
                 width: w,
                 height: h,
-                scale: 1.0,
+                scale,
                 back: false,
                 forward: false,
                 used: Instant::now(),
                 viewers: vec![],
                 last_frame: None,
                 casting: false,
+                moving: false,
+                frame_at: None,
+                quick: 0,
+                calming: false,
+                opener,
+                favicon: None,
+                cursor: None,
+                dialog: None,
+                world: None,
+                pointer: (0.0, 0.0),
+                probing: false,
                 rec: None,
                 pressed: None,
                 log: VecDeque::new(),
@@ -964,7 +1074,10 @@ impl Browsers {
         c("Page.enable", json!({})).await?;
         c("Runtime.enable", json!({})).await?;
         c("Log.enable", json!({})).await?;
-        c("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false})).await?;
+        // Our helpers, in every page and frame from its start (the <select> menu has to be
+        // there before the first press).
+        c("Page.addScriptToEvaluateOnNewDocument", json!({"source": PAGE_JS, "worldName": PAGE_WORLD, "runImmediately": true})).await?;
+        c("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": scale, "mobile": false})).await?;
         if !inst.user_agent.is_empty() {
             c("Emulation.setUserAgentOverride", json!({"userAgent": inst.user_agent})).await?;
         }
@@ -1020,7 +1133,7 @@ impl Browsers {
         let inst = self.by_tab(&p.tab_id)?;
         let (w, h) = clamp_size(Some(p.width), Some(p.height));
         let k = match p.scale {
-            Some(k) if k.is_finite() => k.clamp(1.0, BROWSER_MAX_SCALE),
+            Some(k) if k.is_finite() => clamp_scale(Some(k)),
             _ => inst.describe_tab(&p.tab_id).map(|t| t.scale).unwrap_or(1.0),
         };
         // The page is drawn at the display's own pixels, as a browser window on it would be:
@@ -1032,11 +1145,14 @@ impl Browsers {
             t.width = w;
             t.height = h;
             t.scale = k;
-            t.casting
+            t.casting.then(|| t.cast_params())
         };
-        if restart {
+        if let Some(params) = restart {
             // The picture's size cap follows the page's.
-            let _ = inst.call(&p.tab_id, "Page.startScreencast", screencast_params(w, h, k)).await;
+            if let Some(s) = inst.tab_session(&p.tab_id) {
+                inst.cdp.send("Page.stopScreencast", json!({}), Some(&s));
+            }
+            let _ = inst.call(&p.tab_id, "Page.startScreencast", params).await;
         }
         self.publish(&inst.workspace_id);
         inst.describe_tab(&p.tab_id).ok_or_else(|| RpcError::not_found("the tab closed"))
@@ -1055,11 +1171,27 @@ impl Browsers {
                 inner.offer(f.clone());
             }
         }
-        if let Err(e) = inst.start_cast(tab_id).await {
-            // Nothing is left behind: a viewer kept here would make the next attach look
-            // served while no pictures come.
-            inner.gone.store(true, Ordering::Relaxed);
-            return Err(rpc(e));
+        // A tab a page opened shares its opener's window: in front, so that it is drawn.
+        let _ = tokio::time::timeout(CAST_PATIENCE, inst.call(tab_id, "Page.bringToFront", json!({}))).await;
+        match tokio::time::timeout(CAST_PATIENCE, inst.start_cast(tab_id)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                // Nothing is left behind: a viewer kept here would make the next attach look
+                // served while no pictures come.
+                inner.gone.store(true, Ordering::Relaxed);
+                return Err(rpc(e));
+            }
+            // The browser is slow to answer: the viewer gets the last picture now and the
+            // rest when the screencast does start, instead of waiting here with nothing.
+            Err(_) => {
+                tracing::warn!("browser: the screencast of {tab_id} is slow to start");
+                let (inst, id) = (inst.clone(), tab_id.to_string());
+                tokio::spawn(async move {
+                    if let Err(e) = inst.start_cast(&id).await {
+                        tracing::warn!("browser: the screencast of {id} did not start: {e:#}");
+                    }
+                });
+            }
         }
         Ok(Attachment { tab_id: tab_id.to_string(), workspace_id: inst.workspace_id.clone(), inner, browsers: self.me.clone(), task: None })
     }
@@ -1068,6 +1200,14 @@ impl Browsers {
         let inst = self.by_tab(&p.tab_id)?;
         inst.touch();
         let s = inst.tab_session(&p.tab_id).ok_or_else(|| RpcError::not_found("no such tab"))?;
+        // A page waiting on its dialog takes nothing else (the browser would hold the
+        // click until it is answered, and everything after it).
+        if inst.st.lock().unwrap().tabs.iter().any(|t| t.id == p.tab_id && t.dialog.is_some()) {
+            return Ok(());
+        }
+        if let BrowserInput::Mouse { x, y, .. } | BrowserInput::Wheel { x, y, .. } = &p.input {
+            self.pointer_at(&inst, &p.tab_id, *x, *y);
+        }
         let events: Vec<(&str, Value)> = match p.input {
             BrowserInput::Mouse { phase, x, y, button, clicks, mods } => {
                 let held = {
@@ -1103,6 +1243,46 @@ impl Browsers {
             inst.cdp.call(m, params, Some(&s)).await.map_err(rpc)?;
         }
         Ok(())
+    }
+
+    /// The pointer is at (x, y) of a tab: ask the page what it should look like there, one
+    /// question at a time, the newest place last.
+    fn pointer_at(&self, inst: &Arc<Instance>, tab_id: &str, x: f32, y: f32) {
+        {
+            let mut st = inst.st.lock().unwrap();
+            let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) else { return };
+            t.pointer = (x, y);
+            if t.probing {
+                return;
+            }
+            t.probing = true;
+        }
+        let (me, inst, tab_id) = (self.me.clone(), inst.clone(), tab_id.to_string());
+        tokio::spawn(async move {
+            loop {
+                let Some(at) = inst.st.lock().unwrap().tabs.iter().find(|t| t.id == tab_id).map(|t| t.pointer) else { return };
+                let look = inst.in_world(&tab_id, &format!("__agenthost.cursorAt({}, {})", at.0, at.1), false).await.ok();
+                let look = look.as_ref().and_then(Value::as_str).filter(|c| !matches!(*c, "default" | "auto" | "")).map(str::to_string);
+                let changed = {
+                    let mut st = inst.st.lock().unwrap();
+                    let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) else { return };
+                    let changed = t.cursor != look;
+                    t.cursor = look;
+                    if t.pointer == at {
+                        t.probing = false;
+                    }
+                    (changed, t.pointer == at)
+                };
+                if changed.0 {
+                    if let Some(b) = me.upgrade() {
+                        b.publish(&inst.workspace_id);
+                    }
+                }
+                if changed.1 {
+                    return;
+                }
+            }
+        });
     }
 
     pub async fn selection(&self, tab_id: &str) -> Result<BrowserSelection, RpcError> {
@@ -1166,9 +1346,45 @@ impl Browsers {
     }
 }
 
-fn screencast_params(w: u32, h: u32, scale: f32) -> Value {
+fn screencast_params(w: u32, h: u32, scale: f32, jpeg: bool) -> Value {
     let px = |v: u32| ((v as f32 * scale).ceil() as u32).min(MAX_FRAME_SIDE);
-    json!({"format": "jpeg", "quality": FRAME_QUALITY, "maxWidth": px(w), "maxHeight": px(h), "everyNthFrame": 1})
+    let mut p = json!({"format": if jpeg { "jpeg" } else { "png" }, "maxWidth": px(w), "maxHeight": px(h), "everyNthFrame": 1});
+    if jpeg {
+        p["quality"] = json!(FRAME_QUALITY);
+    }
+    p
+}
+
+/// Whether a picture (base64) is a JPEG; the others are PNG.
+fn is_jpeg(data: &str) -> bool {
+    data.starts_with("/9j/")
+}
+
+fn clamp_scale(k: Option<f32>) -> f32 {
+    k.filter(|k| k.is_finite()).map_or(1.0, |k| k.clamp(1.0, BROWSER_MAX_SCALE))
+}
+
+/// Wait for a moving page to be still, then ask for exact pictures again. Asking makes the
+/// browser send one, so the last thing shown of a page at rest is exact.
+async fn calm(inst: Weak<Instance>, tab_id: String) {
+    loop {
+        let wait = {
+            let Some(i) = inst.upgrade() else { return };
+            let mut st = i.st.lock().unwrap();
+            let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) else { return };
+            let quiet = t.frame_at.map_or(STILL_AFTER, |at| at.elapsed());
+            if quiet >= STILL_AFTER || !t.casting {
+                (t.calming, t.moving, t.quick) = (false, false, 0);
+                if t.casting && t.rec.is_none() {
+                    i.cdp.send("Page.stopScreencast", json!({}), Some(&t.cdp));
+                    i.cdp.send("Page.startScreencast", t.cast_params(), Some(&t.cdp));
+                }
+                return;
+            }
+            STILL_AFTER - quiet
+        };
+        tokio::time::sleep(wait).await;
+    }
 }
 
 fn button_name(b: BrowserButton) -> &'static str {
@@ -1192,6 +1408,14 @@ async fn go(inst: &Instance, tab_id: &str, a: BrowserAction) -> Result<()> {
     match a {
         BrowserAction::Reload => inst.call(tab_id, "Page.reload", json!({})).await.map(drop),
         BrowserAction::Stop => inst.call(tab_id, "Page.stopLoading", json!({})).await.map(drop),
+        BrowserAction::AcceptDialog | BrowserAction::DismissDialog => {
+            let asked = inst.st.lock().unwrap().tabs.iter().find(|t| t.id == tab_id).and_then(|t| t.dialog.clone()).ok_or_else(|| anyhow!("the page is not asking anything"))?;
+            let mut answer = json!({"accept": a == BrowserAction::AcceptDialog});
+            if let Some(text) = asked.default_text.filter(|_| a == BrowserAction::AcceptDialog) {
+                answer["promptText"] = json!(text);
+            }
+            inst.call(tab_id, "Page.handleJavaScriptDialog", answer).await.map(drop)
+        }
         BrowserAction::Back | BrowserAction::Forward => {
             let h = inst.call(tab_id, "Page.getNavigationHistory", json!({})).await?;
             let i = h["currentIndex"].as_i64().unwrap_or(0) + if a == BrowserAction::Back { -1 } else { 1 };
@@ -1215,6 +1439,25 @@ async fn refresh_history(b: Weak<Browsers>, inst: Weak<Instance>, tab_id: String
         let (back, fwd) = (cur > 0, cur + 1 < n);
         let changed = (t.back, t.forward) != (back, fwd);
         (t.back, t.forward) = (back, fwd);
+        changed
+    };
+    if changed {
+        if let Some(b) = b.upgrade() {
+            b.publish(&i.workspace_id);
+        }
+    }
+}
+
+/// The site's icon, once the page has loaded (`__agenthost.favicon`).
+async fn refresh_favicon(b: Weak<Browsers>, inst: Weak<Instance>, tab_id: String) {
+    let Some(i) = inst.upgrade() else { return };
+    let icon = tokio::time::timeout(FAVICON_WAIT, i.in_world(&tab_id, "__agenthost.favicon()", true)).await.ok().and_then(Result::ok);
+    let icon = icon.as_ref().and_then(Value::as_str).filter(|d| !d.is_empty() && d.len() < 40_000).map(str::to_string);
+    let changed = {
+        let mut st = i.st.lock().unwrap();
+        let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) else { return };
+        let changed = t.favicon != icon;
+        t.favicon = icon;
         changed
     };
     if changed {
@@ -1250,16 +1493,16 @@ async fn events(b: Weak<Browsers>, inst: Weak<Instance>, mut rx: mpsc::Unbounded
                 // A page a tab opened (a sign-in popup) belongs with it.
                 let t = &p["targetInfo"];
                 let opener = t["openerId"].as_str().unwrap_or("");
+                // It is as large and as sharp as the tab it came from.
                 let owner = if t["type"] == "page" && !opener.is_empty() {
-                    i.st.lock().unwrap().tabs.iter().find(|x| x.id == opener).map(|x| x.session_id.clone())
+                    i.st.lock().unwrap().tabs.iter().find(|x| x.id == opener).map(|x| (x.session_id.clone(), x.width, x.height, x.scale))
                 } else {
                     None
                 };
-                if let (Some(owner), Some(id)) = (owner, t["targetId"].as_str()) {
-                    let (br2, i2, id) = (br.clone(), i.clone(), id.to_string());
+                if let (Some((owner, w, h, k)), Some(id)) = (owner, t["targetId"].as_str()) {
+                    let (br2, i2, id, opener) = (br.clone(), i.clone(), id.to_string(), opener.to_string());
                     tokio::spawn(async move {
-                        let (w, h) = BROWSER_DEFAULT_SIZE;
-                        if let Err(e) = br2.adopt(&i2, &id, owner, w, h).await {
+                        if let Err(e) = br2.adopt(&i2, &id, owner, Some(opener), w, h, k).await {
                             tracing::debug!("browser: popup not adopted: {e:#}");
                         }
                     });
@@ -1290,6 +1533,22 @@ async fn events(b: Weak<Browsers>, inst: Weak<Instance>, mut rx: mpsc::Unbounded
                     "Page.screencastFrame" => {
                         i.cdp.send("Page.screencastFrameAck", json!({"sessionId": p["sessionId"]}), Some(s));
                         let Some(data) = p["data"].as_str() else { continue };
+                        // Pictures coming quickly are the page moving: JPEG keeps up with
+                        // that, and they turn exact again once it is still (`calm`).
+                        let now = Instant::now();
+                        tab.quick = if tab.frame_at.is_some_and(|at| now.duration_since(at) < MOVING_GAP) { tab.quick.saturating_add(1) } else { 0 };
+                        tab.frame_at = Some(now);
+                        if !tab.moving && tab.quick >= MOVING_FRAMES {
+                            tab.moving = true;
+                            if tab.casting && tab.rec.is_none() {
+                                i.cdp.send("Page.stopScreencast", json!({}), Some(s));
+                                i.cdp.send("Page.startScreencast", tab.cast_params(), Some(s));
+                            }
+                        }
+                        if tab.moving && !tab.calming {
+                            tab.calming = true;
+                            tokio::spawn(calm(inst.clone(), tab.id.clone()));
+                        }
                         let md = &p["metadata"];
                         let f = Arc::new(Frame {
                             data: Arc::from(data),
@@ -1300,7 +1559,7 @@ async fn events(b: Weak<Browsers>, inst: Weak<Instance>, mut rx: mpsc::Unbounded
                         for v in &tab.viewers {
                             v.offer(f.clone());
                         }
-                        if let Some(r) = &tab.rec {
+                        if let Some(r) = tab.rec.as_ref().filter(|_| is_jpeg(&f.data)) {
                             r.offer(f.data.clone());
                         }
                         tab.last_frame = Some(f);
@@ -1310,6 +1569,7 @@ async fn events(b: Weak<Browsers>, inst: Weak<Instance>, mut rx: mpsc::Unbounded
                         }
                     }
                     "Page.frameStartedLoading" if p["frameId"] == tab.id.as_str() => {
+                        tab.world = None;
                         tab.loading = true;
                         publish = true;
                     }
@@ -1318,13 +1578,31 @@ async fn events(b: Weak<Browsers>, inst: Weak<Instance>, mut rx: mpsc::Unbounded
                         tab.loads.send_modify(|n| *n += 1);
                         publish = true;
                         tokio::spawn(refresh_history(b.clone(), inst.clone(), tab.id.clone()));
+                        tokio::spawn(refresh_favicon(b.clone(), inst.clone(), tab.id.clone()));
+                    }
+                    "Runtime.executionContextsCleared" => tab.world = None,
+                    "Page.javascriptDialogClosed" => {
+                        publish = tab.dialog.take().is_some();
                     }
                     "Page.navigatedWithinDocument" => {
                         tokio::spawn(refresh_history(b.clone(), inst.clone(), tab.id.clone()));
                     }
                     "Page.javascriptDialogOpening" => {
-                        // Nobody sees a dialog in a headless browser: say yes, and say so.
                         let kind = p["type"].as_str().unwrap_or("dialog");
+                        // In a tab of yours that you are watching, the page waits for your
+                        // answer, as in any browser (leaving a page is never held up).
+                        tab.viewers.retain(|v| !v.gone.load(Ordering::Relaxed));
+                        if tab.session_id.is_none() && !tab.viewers.is_empty() && kind != "beforeunload" {
+                            tab.dialog = Some(BrowserDialog {
+                                kind: kind.to_string(),
+                                message: snapshot_short(p["message"].as_str().unwrap_or("")),
+                                default_text: (kind == "prompt").then(|| p["defaultPrompt"].as_str().unwrap_or("").to_string()),
+                            });
+                            drop(st);
+                            br.publish(&i.workspace_id);
+                            continue;
+                        }
+                        // Nobody sees an agent's: say yes, and say so.
                         tab.note(format!("[dialog] a {kind} said {:?} and was accepted", p["message"].as_str().unwrap_or("")));
                         let mut answer = json!({"accept": true});
                         if kind == "prompt" {

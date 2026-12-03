@@ -7,7 +7,8 @@
 //! nothing has for a while; the profile stays.
 //!
 //! The browser runs without a window. A client sees a tab by attaching to
-//! it: the host sends its picture as JPEG frames (`browser.frame`), at most
+//! it: the host sends its picture as frames (`browser.frame`: exact PNG ones while the page
+//! is still or changes now and then, JPEG ones while it moves), at most
 //! [`BROWSER_FRAMES_AHEAD`] past the last one the client acknowledged
 //! (`browser.ack`), and newer frames replace ones not yet sent. A client
 //! clicks and types with `browser.input`.
@@ -87,6 +88,32 @@ pub struct BrowserTab {
     pub scale: f32,
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    /// The tab whose page opened this one (a link that opens a new tab, a sign-in popup).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener_id: Option<String>,
+    /// The site's icon: a small PNG, base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favicon: Option<String>,
+    /// The pointer the page wants where yours last was, as CSS names it ("pointer", "text",
+    /// "grab"); none for the ordinary arrow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// The page is asking something and waits for your answer (`browser.navigate` with
+    /// `accept_dialog` or `dismiss_dialog`). Only in a tab of yours that someone watches: an
+    /// agent's is answered yes at once, as nobody may be there to see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<BrowserDialog>,
+}
+
+/// A page's `alert`, `confirm` or `prompt`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BrowserDialog {
+    /// "alert", "confirm" or "prompt".
+    pub kind: String,
+    pub message: String,
+    /// What a prompt starts with; accepting answers with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_text: Option<String>,
 }
 
 /// `browser.list` result.
@@ -109,6 +136,9 @@ pub struct BrowserOpenParams {
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// The display's pixels per point, as in [`BrowserResizeParams::scale`]; 1 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
 }
 
 /// `browser.window`: open a workspace's browser as an ordinary window on the host's own
@@ -150,6 +180,9 @@ pub enum BrowserAction {
     Forward,
     Reload,
     Stop,
+    /// Answer the page's dialog ([`BrowserTab::dialog`]): OK, or Cancel.
+    AcceptDialog,
+    DismissDialog,
 }
 
 /// `browser.navigate`: go to `url` (http or https; a bare host gets
@@ -285,7 +318,8 @@ pub struct BrowserFrame {
     pub tab_id: String,
     /// Counts up per attachment; acknowledge it with `browser.ack`.
     pub frame_id: u64,
-    /// Base64 JPEG.
+    /// Base64 JPEG while the page moves (scrolling, video), base64 PNG once it is still:
+    /// tell them apart by their first bytes.
     pub data: String,
     /// The page's size in CSS pixels, which the picture shows all of.
     pub page_width: u32,

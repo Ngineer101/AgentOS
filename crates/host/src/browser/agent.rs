@@ -63,7 +63,7 @@ impl Browsers {
             }
         }
         let (w, h) = BROWSER_DEFAULT_SIZE;
-        let id = self.new_tab(&inst, Some(session_id), w, h).await?;
+        let id = self.new_tab(&inst, Some(session_id), w, h, 1.0).await?;
         self.session_tabs.lock().unwrap().insert(session_id.to_string(), id.clone());
         // Its tab closed while recording: the recording carries on here.
         self.follow_recording(&inst, session_id, &id).await;
@@ -300,12 +300,15 @@ impl Browsers {
     pub async fn agent_screenshot(&self, session_id: &str, workspace_id: &str, full_page: bool) -> Result<AgentOut> {
         let (inst, tab) = self.session_tab(session_id, workspace_id).await?;
         let mut p = json!({"format": "jpeg", "quality": 80});
-        if full_page {
+        // A tab someone watches on a sharp display is drawn with several pixels to each of
+        // the page's; the agent's picture stays one to one, the size it always was.
+        let k = inst.describe_tab(&tab).map(|t| t.scale).filter(|k| *k > 1.0);
+        if full_page || k.is_some() {
             let m = inst.call(&tab, "Page.getLayoutMetrics", json!({})).await?;
-            let size = &m["cssContentSize"];
-            let (w, h) = (size["width"].as_f64().unwrap_or(1280.0), size["height"].as_f64().unwrap_or(800.0).min(16_000.0));
-            p["captureBeyondViewport"] = json!(true);
-            p["clip"] = json!({"x": 0, "y": 0, "width": w, "height": h, "scale": 1});
+            p["clip"] = screenshot_clip(&m, full_page, k.unwrap_or(1.0));
+            if full_page {
+                p["captureBeyondViewport"] = json!(true);
+            }
         }
         let r = inst.call(&tab, "Page.captureScreenshot", p).await?;
         let data = r["data"].as_str().ok_or_else(|| anyhow!("no picture came back"))?.to_string();
@@ -409,7 +412,7 @@ impl Browsers {
             return Err(anyhow!("already recording: call browser_record_stop to send it first"));
         }
         let (inst, tab) = self.session_tab(session_id, workspace_id).await?;
-        let first = inst.st.lock().unwrap().tabs.iter().find(|t| t.id == tab && t.casting).and_then(|t| t.last_frame.as_ref().map(|f| f.data.clone()));
+        let first = inst.st.lock().unwrap().tabs.iter().find(|t| t.id == tab && t.casting).and_then(|t| t.last_frame.as_ref().filter(|f| super::is_jpeg(&f.data)).map(|f| f.data.clone()));
         let recorder = record::Recorder::start(first)?;
         let sink = recorder.sink.clone();
         {
@@ -473,7 +476,8 @@ impl Browsers {
             let mut st = inst.st.lock().unwrap();
             let t = st.tabs.iter_mut().find(|t| t.id == tab_id).ok_or_else(|| anyhow!("the tab closed"))?;
             if t.casting {
-                if let Some(f) = &t.last_frame {
+                // A recording is made of JPEG pictures: a still page's exact one is not.
+                if let Some(f) = t.last_frame.as_ref().filter(|f| super::is_jpeg(&f.data)) {
                     sink.offer(f.data.clone());
                 }
             }
@@ -493,7 +497,25 @@ fn unrecord(inst: &Instance, tab_id: &str) {
     if t.viewers.is_empty() && t.casting {
         t.casting = false;
         inst.cdp.send("Page.stopScreencast", json!({}), Some(&t.cdp));
+    } else if t.casting && !t.moving {
+        // Whoever still watches gets exact pictures again.
+        inst.cdp.send("Page.stopScreencast", json!({}), Some(&t.cdp));
+        inst.cdp.send("Page.startScreencast", t.cast_params(), Some(&t.cdp));
     }
+}
+
+/// The part of the page a screenshot shows, from `Page.getLayoutMetrics`: all of it, or what
+/// is in view, at one picture pixel per CSS pixel whatever `scale` the tab is drawn at.
+fn screenshot_clip(metrics: &Value, full_page: bool, scale: f32) -> Value {
+    let n = |v: &Value, d: f64| v.as_f64().unwrap_or(d);
+    let (x, y, w, h) = if full_page {
+        let size = &metrics["cssContentSize"];
+        (0.0, 0.0, n(&size["width"], 1280.0), n(&size["height"], 800.0).min(16_000.0))
+    } else {
+        let v = &metrics["cssVisualViewport"];
+        (n(&v["pageX"], 0.0), n(&v["pageY"], 0.0), n(&v["clientWidth"], 1280.0), n(&v["clientHeight"], 800.0))
+    };
+    json!({"x": x, "y": y, "width": w, "height": h, "scale": 1.0 / scale.max(1.0) as f64})
 }
 
 fn mark_used(inst: &Instance, tab_id: &str) {

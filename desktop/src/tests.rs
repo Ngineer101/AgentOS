@@ -3670,7 +3670,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
     let scenes: [(&str, &[&str], &[&str]); 4] = [
         (
             "browser",
-            &["panel", "panel-tab-browser", "panel-tab-terminal", "browser-tabs", "browser-tab-tab_agent", "browser-tab-tab_mine", "browser-close-tab_agent", "browser-new", "browser-back", "browser-forward", "browser-reload", "browser-url", "browser-view", "browser-ask", "browser-allow", "browser-deny", "browser-owner", "browser-clear", "toggle-browser"],
+            &["panel", "panel-tab-browser", "panel-tab-terminal", "browser-tabs", "t-tab_agent", "t-tab_mine", "browser-new", "browser-back", "browser-forward", "browser-reload", "browser-url", "browser-view", "browser-ask", "browser-allow", "browser-deny", "browser-owner", "browser-clear", "toggle-browser"],
             &["browser-note", "browser-error", "browser-clear-confirm"],
         ),
         ("browser-empty", &["panel", "browser-note", "browser-url", "browser-new", "browser-clear"], &["browser-view", "browser-owner"]),
@@ -3777,7 +3777,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
         assert!(read(&mut ui, &|s| s.web.url.focused), "{look:?}: the address field has the keyboard");
 
         // Your own tab: it follows the panel's size, and waits for its own picture.
-        click(&mut ui, "browser-tab-tab_mine");
+        click(&mut ui, "t-tab_mine");
         assert!(read(&mut ui, &|s| s.web.attached.as_deref() == Some("tab_mine") && s.web.shown.page().is_none()), "{look:?}");
         assert!(read(&mut ui, &|s| {
             let (w, h) = s.web.view.unwrap();
@@ -3787,7 +3787,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
         // The open session's agent opens another tab: the panel follows it.
         ui.update(|s, _| {
             let mut b = s.web.browsers["ws_relay"].clone();
-            b.tabs.push(BrowserTab { tab_id: "tab_new".into(), url: "https://accounts.example.com/".into(), title: "Sign in".into(), loading: true, session_id: Some("ses_1".into()), width: 1280, height: 800, scale: 1.0, can_go_back: false, can_go_forward: false });
+            b.tabs.push(BrowserTab { tab_id: "tab_new".into(), url: "https://accounts.example.com/".into(), title: "Sign in".into(), loading: true, session_id: Some("ses_1".into()), width: 1280, height: 800, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None });
             s.browser_changed(b);
         });
         ui.frame(0.016);
@@ -3820,14 +3820,14 @@ fn the_browser_lays_out_and_sends_what_you_do() {
     assert!(read(&mut ui, &|s| s.web.attached.as_deref() == Some("tab_mine")), "the other tab is shown instead");
     ui.update(|s, _| {
         let mut b = s.web.browsers["ws_relay"].clone();
-        b.tabs.push(BrowserTab { tab_id: "tab_agent".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false });
+        b.tabs.push(BrowserTab { tab_id: "tab_agent".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None });
         s.browser_changed(b);
     });
     ui.frame(0.016);
     ui.frame(0.016);
     assert!(read(&mut ui, &|s| s.web.attached.as_deref() == Some("tab_mine")), "and not picked again by itself");
     // Pressing its tab is asking for it: it is tried once more.
-    click(&mut ui, "browser-tab-tab_agent");
+    click(&mut ui, "t-tab_agent");
     assert!(read(&mut ui, &|s| s.web.attached.as_deref() == Some("tab_agent")), "pressed, so tried again");
     // With every tab unshowable, the panel says so instead of inviting you to type an address.
     ui.update(|s, _| {
@@ -3835,7 +3835,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
         s.browser_attach_failed("tab_mine", "no such tab");
         s.error = None;
         let mut b = s.web.browsers["ws_relay"].clone();
-        b.tabs = vec![BrowserTab { tab_id: "tab_mine".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false }];
+        b.tabs = vec![BrowserTab { tab_id: "tab_mine".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None }];
         s.browser_changed(b);
     });
     ui.frame(0.016);
@@ -3850,6 +3850,218 @@ fn the_browser_lays_out_and_sends_what_you_do() {
     assert_eq!(app.browser_point(300.0, 300.0), Some((600.0, 300.0, 0.5)));
     assert_eq!(app.browser_point(0.0, 150.0), Some((0.0, 0.0, 0.5)));
     assert_eq!(app.browser_point(300.0, 100.0), None, "above the picture is not the page");
+    std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}
+
+/// Every tab on show is drawn for the display, not only the first one opened, and the tabs
+/// behave as a browser's: a page's new tab opens beside it and comes to the front, closing
+/// one shows its neighbour at once, and the usual keys work.
+#[test]
+fn the_browser_keeps_every_tab_sharp_and_its_tabs_behave_like_a_browsers() {
+    use crate::bridge::BrowserCmd;
+    use rune::{Key, KeyEvent, Mods};
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    // A display with one and a half pixels to the point (a 4K screen at 150%).
+    let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::new(true, 1.5));
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "browser").unwrap().1;
+    ui.update(move |s, _| f(s));
+    let settle = |ui: &mut rune::Runtime<model::App>| (0..3).for_each(|_| { ui.frame(0.016); });
+    settle(&mut ui);
+    fn get<T: 'static>(ui: &mut rune::Runtime<model::App>, f: impl Fn(&model::App) -> T + 'static) -> T {
+        let r = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let r2 = r.clone();
+        ui.update_if(move |s, _| {
+            *r2.borrow_mut() = Some(f(s));
+            false
+        });
+        r.take().unwrap()
+    }
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        (0..3).for_each(|_| { ui.frame(0.016); });
+    };
+    let resizes = |ui: &mut rune::Runtime<model::App>, of: &'static str| -> Vec<(u32, u32, f32)> {
+        get(ui, move |s| s.web.sent.iter().filter_map(|c| match c {
+            BrowserCmd::Resize { tab, width, height, scale } if tab == of => Some((*width, *height, *scale)),
+            _ => None,
+        }).collect())
+    };
+    let tab = |id: &str, w: u32, h: u32, scale: f32, opener: Option<&str>| BrowserTab { tab_id: id.into(), url: format!("https://{id}.example/"), title: id.into(), loading: false, session_id: None, width: w, height: h, scale, can_go_back: false, can_go_forward: false, opener_id: opener.map(str::to_string), favicon: None, cursor: None, dialog: None };
+    let strip = |ui: &mut rune::Runtime<model::App>| -> Vec<String> { get(ui, |s| s.browser_tabs().iter().map(|t| t.tab_id.clone()).collect()) };
+    let front = |ui: &mut rune::Runtime<model::App>| -> Option<String> { get(ui, |s| s.browser_tab().map(|t| t.tab_id.clone())) };
+
+    // The agent's tab keeps the size the agent works at; only its sharpness may follow.
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_agent"));
+    assert!(resizes(&mut ui, "tab_agent").iter().all(|r| (r.0, r.1) == (1280, 800) && r.2 >= 1.0 && r.2 <= 3.0), "{:?}", resizes(&mut ui, "tab_agent"));
+
+    // Your own tab takes the view's size at the display's 1.5.
+    click(&mut ui, "t-tab_mine");
+    let (vw, vh) = get(&mut ui, |s| s.web.view.unwrap());
+    let (w, h) = (vw.round() as u32, vh.round() as u32);
+    // (Twice at most: the view grows as the agent tab's "Opened by" line goes.)
+    let asked = resizes(&mut ui, "tab_mine");
+    assert!(asked.len() <= 2 && asked.last() == Some(&(w, h, 1.5)) && asked.iter().all(|r| r.2 == 1.5), "the view's size at the display's sharpness: {asked:?}");
+    // The host did it. The page then opens a tab of its own: it is as large and as sharp,
+    // stands right after its opener, and comes to the front.
+    ui.update(move |s, _| {
+        let mut b = s.web.browsers["ws_relay"].clone();
+        let mine = b.tabs.iter_mut().find(|t| t.tab_id == "tab_mine").unwrap();
+        (mine.width, mine.height, mine.scale) = (w, h, 1.5);
+        b.tabs.push(tab("tab_pop", w, h, 1.5, Some("tab_mine")));
+        s.browser_changed(b);
+    });
+    settle(&mut ui);
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_pop"));
+    assert_eq!(strip(&mut ui), ["tab_mine", "tab_pop", "tab_agent"]);
+    assert!(resizes(&mut ui, "tab_pop").is_empty(), "already fitted, nothing to ask");
+
+    // A tab that isn't sharp yet (opened by an older host, or left at another size) is
+    // fitted when it comes on show, though the view itself has not changed size.
+    ui.update(move |s, _| {
+        let mut b = s.web.browsers["ws_relay"].clone();
+        b.tabs.push(tab("tab_soft", w, h, 1.0, None));
+        s.browser_changed(b);
+        s.select_browser_tab("tab_soft");
+    });
+    settle(&mut ui);
+    assert_eq!(resizes(&mut ui, "tab_soft"), vec![(w, h, 1.5)]);
+
+    // Its picture, made for this view, is drawn pixel for pixel from the top left: 1.5
+    // picture pixels to the point, not stretched to the view.
+    ui.update(move |s, _| {
+        let mut b = s.web.browsers["ws_relay"].clone();
+        b.tabs.iter_mut().find(|t| t.tab_id == "tab_soft").unwrap().scale = 1.5;
+        s.browser_changed(b);
+        let (pw, ph) = ((w as f32 * 1.5).round() as u32, (h as f32 * 1.5).round() as u32);
+        assert!(s.web.shown.show("tab_soft", 1, pw, ph, vec![0; (pw * ph * 4) as usize], (w, h)));
+        let [x, y, dw, dh] = s.browser_placed().unwrap();
+        assert_eq!((x, y), (0.0, 0.0));
+        assert!((dw * 1.5 - pw as f32).abs() < 0.01 && (dh * 1.5 - ph as f32).abs() < 0.01, "{dw}x{dh} points for {pw}x{ph} pixels");
+        let (px, py, _) = s.browser_point(100.0, 50.0).unwrap();
+        assert!((px - 100.0).abs() < 0.5 && (py - 50.0).abs() < 0.5, "a point of the view is that point of the page: ({px}, {py})");
+    });
+    settle(&mut ui);
+    assert!(ui.find("browser-picture").is_some());
+
+    // The page's own icon is in its tab, the pointer is the one the page asks for, and a
+    // question the page asks waits in a bar with its answers.
+    ui.update(|s, _| {
+        use base64::Engine as _;
+        let mut file = vec![];
+        {
+            let mut e = png::Encoder::new(&mut file, 2, 2);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            e.write_header().unwrap().write_image_data(&[255; 16]).unwrap();
+        }
+        let mut b = s.web.browsers["ws_relay"].clone();
+        let t = b.tabs.iter_mut().find(|t| t.tab_id == "tab_soft").unwrap();
+        t.favicon = Some(base64::engine::general_purpose::STANDARD.encode(&file));
+        t.cursor = Some("pointer".into());
+        t.dialog = Some(BrowserDialog { kind: "confirm".into(), message: "Leave the queue?".into(), default_text: None });
+        s.browser_changed(b);
+    });
+    settle(&mut ui);
+    for k in ["browser-dialog", "browser-dialog-ok", "browser-dialog-cancel", "browser-site", "browser-url"] {
+        assert!(ui.find(k).is_some(), "{k} is not on screen");
+    }
+    assert!(ui.elements().iter().any(|e| e.text.as_deref() == Some("Leave the queue?")), "the page's question shows");
+    let (x, y) = ui.find("browser-view").unwrap();
+    ui.pointer_move(x, y);
+    settle(&mut ui);
+    assert_eq!(ui.cursor(), rune::Cursor::Pointer, "the hand the page asked for");
+    ui.update(|s, _| {
+        let mut b = s.web.browsers["ws_relay"].clone();
+        let t = b.tabs.iter_mut().find(|t| t.tab_id == "tab_soft").unwrap();
+        (t.cursor, t.dialog) = (None, None);
+        s.browser_changed(b);
+    });
+    settle(&mut ui);
+    assert!(ui.find("browser-dialog").is_none());
+    assert_eq!(ui.cursor(), rune::Cursor::Default);
+
+    // Closing the tab on show brings its right neighbour forward, at once; the last one's
+    // left neighbour.
+    assert_eq!(strip(&mut ui), ["tab_mine", "tab_pop", "tab_agent", "tab_soft"]);
+    ui.update(|s, _| {
+        s.select_browser_tab("tab_pop");
+        s.close_browser_tab("tab_pop");
+    });
+    settle(&mut ui);
+    assert_eq!((strip(&mut ui), front(&mut ui).as_deref()), (vec!["tab_mine".to_string(), "tab_agent".into(), "tab_soft".into()], Some("tab_agent")), "gone before the host says so");
+    ui.update(|s, _| {
+        s.select_browser_tab("tab_soft");
+        s.close_browser_tab("tab_soft");
+    });
+    settle(&mut ui);
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_agent"));
+    // A tab in the background closes without the one on show changing.
+    ui.update(|s, _| s.close_browser_tab("tab_mine"));
+    settle(&mut ui);
+    assert_eq!((strip(&mut ui), front(&mut ui).as_deref()), (vec!["tab_agent".to_string()], Some("tab_agent")));
+    // The host says they are gone.
+    ui.update(|s, _| {
+        let mut b = s.web.browsers["ws_relay"].clone();
+        b.tabs.retain(|t| t.tab_id == "tab_agent");
+        b.tabs.push(tab("tab_b", 800, 600, 1.5, None));
+        b.tabs.push(tab("tab_c", 800, 600, 1.5, None));
+        s.browser_changed(b);
+    });
+    settle(&mut ui);
+    assert_eq!(strip(&mut ui), ["tab_agent", "tab_b", "tab_c"]);
+
+    // The keys, with the page holding the keyboard: next and previous tab, a tab by number,
+    // close, new, and reopen the one closed last.
+    click(&mut ui, "browser-view");
+    let none = Mods::default();
+    let ctrl = Mods { cmd: true, ctrl: true, ..none };
+    let mut key = |ui: &mut rune::Runtime<model::App>, key: Key, mods: Mods| {
+        ui.key(KeyEvent { key, mods });
+        (0..3).for_each(|_| { ui.frame(0.016); });
+    };
+    key(&mut ui, Key::Tab, Mods { ctrl: true, ..none });
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_b"));
+    key(&mut ui, Key::Tab, Mods { ctrl: true, shift: true, ..none });
+    key(&mut ui, Key::Tab, Mods { ctrl: true, shift: true, ..none });
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_c"), "round the end");
+    key(&mut ui, Key::Command('1'), ctrl);
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_agent"));
+    key(&mut ui, Key::Command('9'), ctrl);
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_c"), "9 is the last tab");
+    key(&mut ui, Key::Command('w'), ctrl);
+    assert_eq!((strip(&mut ui), front(&mut ui).as_deref()), (vec!["tab_agent".to_string(), "tab_b".into()], Some("tab_b")));
+    assert!(!get(&mut ui, |s| s.web.opening));
+    click(&mut ui, "browser-view");
+    key(&mut ui, Key::Command('t'), Mods { shift: true, ..ctrl });
+    assert!(get(&mut ui, |s| s.web.opening), "the closed tab's page is being opened again");
+    ui.update(|s, _| s.browser_opened(Ok(tab("tab_c2", 800, 600, 1.5, None))));
+    settle(&mut ui);
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_c2"));
+    click(&mut ui, "browser-view");
+    key(&mut ui, Key::Command('t'), ctrl);
+    assert!(get(&mut ui, |s| s.web.opening && s.web.url.focused), "a new tab is opening, and the address field has the keyboard");
+    assert!(get(&mut ui, |s| s.web.url.text.is_empty()), "and is empty, not the last page's address");
+    // The tabs' keys work from the address field too.
+    key(&mut ui, Key::Tab, Mods { ctrl: true, ..none });
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_agent"), "next tab, round the end, from the address field");
+    key(&mut ui, Key::Tab, Mods { ctrl: true, ..none });
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_b"));
+    key(&mut ui, Key::Tab, Mods { ctrl: true, ..none });
+    assert_eq!(front(&mut ui).as_deref(), Some("tab_c2"));
+
+    // A drag along the strip puts a tab where it is dropped.
+    ui.update(|s, _| s.move_browser_tab("tab_c2", 0));
+    settle(&mut ui);
+    assert_eq!(strip(&mut ui), ["tab_c2", "tab_agent", "tab_b"]);
+    // A middle click on a tab closes it.
+    let (x, y) = ui.find("t-tab_b").unwrap();
+    ui.button_down(x, y, rune::PointerButton::Middle);
+    ui.button_up(x, y, rune::PointerButton::Middle);
+    settle(&mut ui);
+    assert_eq!(strip(&mut ui), ["tab_c2", "tab_agent"]);
     std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
 }
 

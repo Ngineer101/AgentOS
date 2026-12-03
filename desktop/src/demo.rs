@@ -875,6 +875,10 @@ fn browser(s: &mut App) {
         scale: 1.0,
         can_go_back: session.is_some(),
         can_go_forward: false,
+        opener_id: None,
+        favicon: None,
+        cursor: None,
+        dialog: None,
     };
     s.browsers_listed(Ok(BrowserList {
         support: BrowserSupport { available: true, detail: "/usr/bin/chromium".into() },

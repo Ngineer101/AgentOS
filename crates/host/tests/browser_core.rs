@@ -148,7 +148,7 @@ async fn an_agent_fills_a_form_and_the_panel_sees_it() {
     });
     let f = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("a first frame").unwrap();
     let pic = base64::engine::general_purpose::STANDARD.decode(&f.data).unwrap();
-    assert_eq!(&pic[..2], &[0xFF, 0xD8]);
+    assert!(pic_size(&pic).is_some(), "a PNG (the page is still) or a JPEG");
     assert_eq!((f.page_width, f.page_height), BROWSER_DEFAULT_SIZE);
     a.ack(f.frame_id);
 
@@ -170,7 +170,7 @@ async fn an_agent_fills_a_form_and_the_panel_sees_it() {
     drop(a);
 
     // The panel's own tab, resized to the panel, and back/forward.
-    let mine = b.open(BrowserOpenParams { workspace_id: ws.clone(), url: Some("about:blank".into()), width: Some(500), height: Some(700) }).await.unwrap();
+    let mine = b.open(BrowserOpenParams { workspace_id: ws.clone(), url: Some("about:blank".into()), width: Some(500), height: Some(700), scale: None }).await.unwrap();
     assert_eq!((mine.width, mine.height, mine.session_id.clone()), (500, 700, None));
     let mine2 = b.resize(BrowserResizeParams { tab_id: mine.tab_id.clone(), width: 640, height: 480, scale: None }).await.unwrap();
     assert_eq!((mine2.width, mine2.height), (640, 480));
@@ -372,7 +372,7 @@ async fn what_the_panel_gets_of_a_real_site() {
             Ok(Some(f)) => {
                 frames += 1;
                 let jpeg = base64::engine::general_purpose::STANDARD.decode(&f.data).unwrap_or_default();
-                let px = jpeg_size(&jpeg);
+                let px = pic_size(&jpeg);
                 // Only the first few and the odd one out: hundreds follow on a page that moves.
                 if frames <= 5 || frames % 50 == 0 {
                     say(format!("frame {} page {}x{} CSS, picture {px:?} pixels, jpeg {} bytes", f.frame_id, f.page_width, f.page_height, jpeg.len()));
@@ -383,7 +383,7 @@ async fn what_the_panel_gets_of_a_real_site() {
                 if let Some(o) = &out {
                     // An absolute path: tests run in the crate's folder, not where cargo was started.
                     std::fs::create_dir_all(o).expect("the folder for frames");
-                    std::fs::write(format!("{o}/frame-{}-{}.jpg", if open_web { "open" } else { "rules" }, if frames == 1 { "first" } else { "last" }), &jpeg).expect("a frame saved");
+                    std::fs::write(format!("{o}/frame-{}-{}.{}", if open_web { "open" } else { "rules" }, if frames == 1 { "first" } else { "last" }, if is_png(&jpeg) { "png" } else { "jpg" }), &jpeg).expect("a frame saved");
                 }
                 a.ack(f.frame_id);
             }
@@ -413,6 +413,150 @@ async fn what_the_panel_gets_of_a_real_site() {
     say(format!("{frames} frames in all; allowed {allowed:?}"));
     assert!(frames > 0, "the panel got no picture of {url}");
     assert!(sharp, "no picture came at {scale} pixels per CSS pixel of a 1510x1650 page");
+    host.browsers.close_all().await;
+}
+
+/// A picture's size in pixels, PNG or JPEG.
+fn pic_size(d: &[u8]) -> Option<(u32, u32)> {
+    if is_png(d) {
+        return (d.len() > 24).then(|| (u32::from_be_bytes([d[16], d[17], d[18], d[19]]), u32::from_be_bytes([d[20], d[21], d[22], d[23]])));
+    }
+    jpeg_size(d)
+}
+
+fn is_png(d: &[u8]) -> bool {
+    d.starts_with(&[0x89, b'P', b'N', b'G'])
+}
+
+/// A tab opened for a sharp display is drawn that sharp from its first picture; a still page's
+/// picture is an exact PNG, a moving one's JPEG, and exact again once it stops; the agent's
+/// own screenshot stays one pixel to each of the page's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pictures_are_as_sharp_as_the_display_and_exact_when_the_page_is_still() {
+    if !wanted() {
+        return;
+    }
+    use base64::Engine as _;
+    let dir = tempdir();
+    let (host, ws) = open(dir.path());
+    let b = &host.browsers;
+    let decode = |f: &BrowserFrame| base64::engine::general_purpose::STANDARD.decode(&f.data).unwrap();
+
+    // Your own tab, opened at 1.5 pixels per point.
+    let mine = b.open(BrowserOpenParams { workspace_id: ws.clone(), url: None, width: Some(500), height: Some(400), scale: Some(1.5) }).await.unwrap();
+    assert_eq!(mine.scale, 1.5);
+    let mut a = b.attach(&mine.tab_id).await.unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BrowserFrame>();
+    a.start(move |f| {
+        let tx = tx.clone();
+        async move { tx.send(f).is_ok() }
+    });
+    let f = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("a first frame").unwrap();
+    let pic = decode(&f);
+    println!("first frame of a 500x400 tab at 1.5: {} {:?}", if is_png(&pic) { "png" } else { "jpeg" }, pic_size(&pic));
+    assert!(is_png(&pic), "a still page's picture is a PNG");
+    assert_eq!(pic_size(&pic), Some((750, 600)));
+    drop(a);
+
+    // The agent's tab, watched on a display with 2 pixels per point.
+    b.agent_navigate("ses_s", &ws, Some("about:blank"), None).await.expect("navigate");
+    let tab = b.list().browsers[0].tabs.iter().find(|t| t.session_id.as_deref() == Some("ses_s")).unwrap().clone();
+    b.resize(BrowserResizeParams { tab_id: tab.tab_id.clone(), width: tab.width, height: tab.height, scale: Some(2.0) }).await.unwrap();
+    let shot = b.agent_screenshot("ses_s", &ws, false).await.unwrap();
+    let shot = base64::engine::general_purpose::STANDARD.decode(shot.image.unwrap()).unwrap();
+    assert_eq!(pic_size(&shot), Some((tab.width, tab.height)), "the agent's screenshot is not doubled");
+    let mut a = b.attach(&tab.tab_id).await.unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BrowserFrame>();
+    a.start(move |f| {
+        let tx = tx.clone();
+        async move { tx.send(f).is_ok() }
+    });
+    // The page moves for a second and a half, then stops.
+    b.agent_evaluate("ses_s", &ws, "(() => { const t0 = performance.now(); const step = () => { const t = performance.now() - t0; document.body.style.background = `hsl(${Math.round(t / 4) % 360} 80% 50%)`; if (t < 1500) requestAnimationFrame(step); else document.body.style.background = 'white'; }; step(); return 'started'; })()").await.unwrap();
+    let (mut kinds, mut last_size) = (String::new(), None);
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until {
+        if let Ok(Some(f)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+            let pic = decode(&f);
+            kinds.push(if is_png(&pic) { 'P' } else { 'J' });
+            last_size = pic_size(&pic);
+            a.ack(f.frame_id);
+        }
+    }
+    println!("frames while the page moved and after (P png, J jpeg): {kinds}");
+    assert!(kinds.contains('J'), "a moving page's pictures are JPEG: {kinds}");
+    assert!(kinds.ends_with('P'), "the last picture of a page at rest is a PNG: {kinds}");
+    assert_eq!(last_size, Some((tab.width * 2, tab.height * 2)));
+    host.browsers.close_all().await;
+}
+
+/// What makes the tab feel like a browser's: the site's icon, the pointer the page wants, a
+/// menu for a `<select>` (a browser without a window draws none), and a dialog that waits
+/// for your answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_has_its_icon_its_pointer_a_select_menu_and_dialogs_that_wait() {
+    if !wanted() {
+        return;
+    }
+    let dir = tempdir();
+    let (host, ws) = open(dir.path());
+    let b = &host.browsers;
+    let page = dir.path().join("work/page.html");
+    std::fs::write(
+        &page,
+        r##"<!doctype html><title>Page</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='red'/%3E%3C/svg%3E">
+<style>* { position: absolute; margin: 0 } a { left: 20px; top: 20px; width: 100px; height: 20px } select { left: 20px; top: 80px; width: 150px; height: 24px } button { left: 20px; top: 140px; width: 100px; height: 24px }</style>
+<a href="#x">A link</a>
+<select onchange="document.title = 'picked ' + this.value"><option>Apple</option><option>Banana</option><option>Cherry</option></select>
+<button onclick="document.title = 'said ' + confirm('Sure?')">Ask</button>"##,
+    )
+    .unwrap();
+    let tab = b.open(BrowserOpenParams { workspace_id: ws.clone(), url: Some(page.to_str().unwrap().into()), width: Some(800), height: Some(600), scale: None }).await.unwrap();
+    let id = tab.tab_id.clone();
+    let mut a = b.attach(&id).await.unwrap();
+    a.start(|_| async { true });
+    let now = || b.list().browsers.into_iter().flat_map(|x| x.tabs).find(|t| t.tab_id == id).unwrap();
+    let until = |what: &str, ok: &dyn Fn(&BrowserTab) -> bool| {
+        let (what, t0) = (what.to_string(), std::time::Instant::now());
+        loop {
+            let t = now();
+            if ok(&t) {
+                return t;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(10), "{what}: {t:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let mouse = |phase, x: f32, y: f32| BrowserInputParams { tab_id: id.clone(), input: BrowserInput::Mouse { phase, x, y, button: (phase != BrowserPointer::Move).then_some(BrowserButton::Left), clicks: Some(1), mods: BrowserMods::default() } };
+    let key = |k: &str| BrowserInputParams { tab_id: id.clone(), input: BrowserInput::Key { key: k.into(), text: None, mods: BrowserMods::default() } };
+
+    let t = until("the page's icon", &|t| !t.loading && t.favicon.is_some());
+    use base64::Engine as _;
+    let icon = base64::engine::general_purpose::STANDARD.decode(t.favicon.unwrap()).unwrap();
+    assert_eq!(pic_size(&icon), Some((32, 32)), "a 32 pixel PNG");
+
+    b.input(mouse(BrowserPointer::Move, 30.0, 30.0)).await.unwrap();
+    until("a hand over the link", &|t| t.cursor.as_deref() == Some("pointer"));
+    b.input(mouse(BrowserPointer::Move, 400.0, 400.0)).await.unwrap();
+    until("the arrow over nothing", &|t| t.cursor.is_none());
+
+    // A press on the select opens the host's menu; the arrow and Return pick from it.
+    b.input(mouse(BrowserPointer::Down, 40.0, 90.0)).await.unwrap();
+    b.input(mouse(BrowserPointer::Up, 40.0, 90.0)).await.unwrap();
+    b.input(key("ArrowDown")).await.unwrap();
+    b.input(key("Enter")).await.unwrap();
+    until("the select's menu picked Banana", &|t| t.title == "picked Banana");
+
+    // The page asks: it waits, the tab says what it asks, and Cancel is its answer.
+    b.input(mouse(BrowserPointer::Down, 40.0, 150.0)).await.unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), b.input(mouse(BrowserPointer::Up, 40.0, 150.0))).await;
+    let t = until("the page's question", &|t| t.dialog.is_some());
+    let d = t.dialog.unwrap();
+    assert_eq!((d.kind.as_str(), d.message.as_str()), ("confirm", "Sure?"));
+    b.navigate(BrowserNavigateParams { tab_id: id.clone(), url: None, action: Some(BrowserAction::DismissDialog) }).await.unwrap();
+    until("Cancel reached the page", &|t| t.dialog.is_none() && t.title == "said false");
+    drop(a);
     host.browsers.close_all().await;
 }
 

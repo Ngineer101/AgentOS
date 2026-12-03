@@ -471,6 +471,10 @@ async fn session_end_and_list_watch() {
             states.push(note.params["state"].as_str().unwrap().to_string());
         }
     }
+    // A session is told of again while it stays in a state when something else about it
+    // changes (the agent's slash commands may arrive just after it turns idle): what is
+    // checked here is the order of the states.
+    states.dedup();
     assert_eq!(states, vec!["created", "starting", "idle", "ended"]);
 }
 
