@@ -205,7 +205,7 @@ fn gnome_toast(t: &Theme, sh: &Shown) -> El {
             .center()
             .radius(t.btn_radius)
             .role("button")
-            .label("Dismiss")
+            .label("Dismiss").help("Dismiss")
             .focusable(true)
             .hover(Color::WHITE.alpha(0.16))
             .on_press(dismiss(sh))

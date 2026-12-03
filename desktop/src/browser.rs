@@ -1045,7 +1045,7 @@ fn chip(s: &App, t: &Theme, tab: &BrowserTab, on: bool) -> El {
                 .center()
                 .radius(t.btn_radius)
                 .role("button")
-                .label(format!("Close {}", clip(&title, 40)))
+                .label(format!("Close {}", clip(&title, 40))).help("Close Tab")
                 .hover(Color::WHITE.alpha(0.1))
                 .on_press(move |s: &mut App| s.close_browser_tab(&id2))
                 .child(icon(&ic::CLOSE, 8.0).color(t.text2)),

@@ -762,7 +762,7 @@ fn search_field(s: &App, t: &Theme) -> El {
         field = field.border(0.5, t.field_border);
     }
     if !s.mem.search.text.is_empty() {
-        field = field.child(row().key("memory-search-clear").role("button").label("Clear search").on_press(|s: &mut App| {
+        field = field.child(row().key("memory-search-clear").role("button").label("Clear search").help("Clear search").on_press(|s: &mut App| {
             s.mem.search.replace_text("");
             s.memory_refresh();
         }).child(icon(&ic::XMARK_CIRCLE, 13.0).color(t.text3)));

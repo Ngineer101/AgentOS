@@ -1174,7 +1174,7 @@ fn workspace_detail(s: &App, w: &Workspace, t: &Theme) -> El {
             chip = chip.child(
                 row()
                     .role("button")
-                    .label(format!("Remove {h}"))
+                    .label(format!("Remove {h}")).help("Remove this host")
                     .on_press(move |s: &mut App| {
                         let mut n = net.clone();
                         n.custom_hosts.retain(|x| *x != h2);
@@ -1874,7 +1874,7 @@ fn add_connector(s: &App, t: &Theme) -> El {
         field = field.border(0.5, t.field_border);
     }
     if !s.conn_search.text.is_empty() {
-        field = field.child(row().role("button").label("Clear search").on_press(|s: &mut App| {
+        field = field.child(row().role("button").label("Clear search").help("Clear search").on_press(|s: &mut App| {
             s.conn_search.replace_text("");
             s.search_edited(std::time::Instant::now());
         }).child(icon(&ic::XMARK_CIRCLE, 13.0).color(t.text3)));

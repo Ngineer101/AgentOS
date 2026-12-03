@@ -1172,7 +1172,7 @@ fn file_chips(s: &App, id: &str, t: &Theme) -> Option<El> {
                 .child(
                     row()
                         .role("button")
-                        .label(format!("Remove {}", f.name))
+                        .label(format!("Remove {}", f.name)).help("Remove this file")
                         .on_press(move |s: &mut App| s.remove_file(lid))
                         .child(icon(&ic::XMARK_CIRCLE, 14.0).color(Color::WHITE.alpha(0.18))),
                 ),

@@ -463,7 +463,7 @@ fn search_field(s: &App, t: &Theme) -> El {
             row()
                 .key("search-clear")
                 .role("button")
-                .label("Clear search")
+                .label("Clear search").help("Clear search")
                 .on_press(|s: &mut App| s.search.replace_text(""))
                 .child(icon(&ic::XMARK_CIRCLE, 13.0).color(t.text3)),
         );

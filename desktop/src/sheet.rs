@@ -527,7 +527,7 @@ pub fn shortcuts(s: &App, t: &Theme) -> El {
                         .center()
                         .fill(Color::WHITE.alpha(0.1))
                         .role("button")
-                        .label("Close")
+                        .label("Close").help("Close")
                         .on_press(|s: &mut App| s.shortcuts_open = false)
                         .child(icon(&ic::CLOSE, 10.0).color(t.text)),
                 ),
