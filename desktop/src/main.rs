@@ -94,6 +94,9 @@ fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     if let Some(left) = s.tick_toasts(now) {
         tx.wake_after(left);
     }
+    if let Some(left) = s.flush_seen(now) {
+        tx.wake_after(left);
+    }
     let was_searching = s.searching;
     if let Some(left) = s.search_if_due(now) {
         tx.wake_after(left);

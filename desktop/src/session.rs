@@ -90,6 +90,17 @@ pub(crate) fn reply_with_copy(key: &str, src: &str, width: Option<f32>, t: &Them
     c
 }
 
+/// A finished reply's row, built once and kept between commits: what it shows depends only on
+/// its text, the look and the column's width (its own layout reads are tracked by the memo),
+/// so a long session doesn't build every reply again for each word of the one arriving.
+fn settled_reply(e: &Event, t: &Theme, k: &Kit) -> El {
+    let key = format!("ev-{}", e.seq);
+    let src = e.payload["text"].as_str().unwrap_or("");
+    let width = text_width("transcript-rows");
+    if std::env::var_os("NO_MEMO").is_some() { return reply_with_copy(&key, src, width, t, k); }
+    rune::memo(key.clone(), (src, t.look as u8, width.map(f32::to_bits)), || reply_with_copy(&key, src, width, t, k))
+}
+
 /// [`reply`], before it is built.
 fn reply_markdown(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: &Kit) -> Markdown {
     let mut st = MarkdownStyle::from_kit(k)
@@ -142,39 +153,80 @@ fn column(t: &Theme, inner: El) -> El {
     row().w_full().px(20.0).justify_center().child(inner.w_full().max_w(t.column))
 }
 
-pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
-    let Some(sess) = s.session(id) else { return el() };
+/// One row of the transcript, as [`plan`] lays the session's events out: which events it
+/// draws, by their place in the session's list. Only the rows near the part of the transcript
+/// on screen are built ([`transcript_row`]), so a long session costs what its visible part costs.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    /// A message where its turn began, or (`not_sent`, with whether it can go again) where it
+    /// was dropped.
+    Moved { prompt: usize, not_sent: Option<bool> },
+    /// Subagents started together, by their calls.
+    Agents { key: String, calls: Vec<String> },
+    /// Tool calls and thoughts in a row, folded into one line: each with the event after it's
+    /// time and its result.
+    Activity(Vec<(usize, Option<i64>, Option<usize>)>),
+    /// One event's own row.
+    Event { at: usize, next_ts: Option<i64>, result: Option<usize> },
+    /// The reply arriving now.
+    Live,
+    Working(&'static str),
+    /// "N messages held", while the queue is paused.
+    Held(usize),
+    /// A message waiting for its turn; `queued` while it can still be changed or taken back.
+    Waiting { prompt: usize, queued: bool },
+    /// A message just sent, which the host hasn't answered for yet.
+    Pending(usize),
+    Empty,
+}
+
+/// Whether [`event_row`] draws anything for `e`. What it says no to is never a row.
+fn shows(e: &Event) -> bool {
+    let p = &e.payload;
+    match e.kind {
+        EventType::ToolResult | EventType::SideQuestion | EventType::SideMessage | EventType::SideEnd | EventType::SubagentMessage | EventType::PromptDropped => false,
+        EventType::AgentFile => crate::agentfile::parse(e).is_some(),
+        EventType::SessionState => matches!(p["state"].as_str(), Some("failed" | "ended")),
+        EventType::TurnEnd => p["stop_reason"].as_str() != Some("end_turn"),
+        _ => true,
+    }
+}
+
+/// The transcript's rows, top to bottom, each with its key.
+fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
     let tr = s.transcripts.get(id);
     let events: &[Event] = tr.map(|t| t.events.as_slice()).unwrap_or(&[]);
-    let mut results: HashMap<&str, &Event> = HashMap::new();
-    for e in events {
+    let mut results: HashMap<&str, usize> = HashMap::new();
+    let mut place: HashMap<i64, usize> = HashMap::with_capacity(events.len());
+    for (i, e) in events.iter().enumerate() {
+        place.insert(e.seq, i);
         if e.kind == EventType::ToolResult {
             if let Some(cid) = e.payload["tool_call_id"].as_str() {
-                results.insert(cid, e);
+                results.insert(cid, i);
             }
         }
     }
-    let mut lines = col().key("transcript-rows").gap(if t.mac() { 16.0 } else { 14.0 }).py(20.0);
+    let result_of = |e: &Event| e.payload["tool_call_id"].as_str().and_then(|c| results.get(c).copied());
+    let mut rows: Vec<(String, Row)> = vec![];
     // Subagents started together share a row of cards; what they do stays in their panel.
     let mut agents: Vec<String> = vec![];
     let mut agents_key = String::new();
-    let flush = |lines: El, agents: &mut Vec<String>, key: &str| {
-        if agents.is_empty() {
-            return lines;
+    let flush = |rows: &mut Vec<(String, Row)>, agents: &mut Vec<String>, key: &str| {
+        if !agents.is_empty() {
+            rows.push((format!("row-{key}"), Row::Agents { key: key.to_string(), calls: std::mem::take(agents) }));
         }
-        let g = crate::agents::group(s, id, agents, t).key(key.to_string());
-        agents.clear();
-        lines.child(g)
     };
     // Tool calls and thoughts in a row fold into one line; see `activity`.
-    let mut run: Vec<(&Event, Option<i64>)> = vec![];
-    let fold = |lines: El, run: &mut Vec<(&Event, Option<i64>)>| {
+    let mut run: Vec<(usize, Option<i64>, Option<usize>)> = vec![];
+    let fold = |rows: &mut Vec<(String, Row)>, run: &mut Vec<(usize, Option<i64>, Option<usize>)>| {
         if run.is_empty() {
-            return lines;
+            return;
         }
-        let rows = activity(s, sess, run, &results, t, k);
-        run.clear();
-        rows.into_iter().fold(lines, |l, r| l.child(r))
+        if run.len() < 2 || !run.iter().any(|(i, ..)| events[*i].kind == EventType::ToolCall) {
+            rows.extend(run.drain(..).map(|(at, next_ts, result)| (format!("row-ev-{}", events[at].seq), Row::Event { at, next_ts, result })));
+        } else {
+            rows.push((format!("row-act-{}", events[run[0].0].seq), Row::Activity(std::mem::take(run))));
+        }
     };
     // A message shows where its turn began, or where it was dropped; while it waits, under
     // what the agent is doing now (see `PromptFates`).
@@ -184,18 +236,20 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
             continue;
         }
         let moved = match (fates.begun_by(e), fates.not_sent_by(e)) {
-            (Some(p), _) => Some(prompt_row(s, p, None, t, k).key(format!("ev-{}", p.seq))),
-            (_, Some((p, again))) => Some(prompt_row(s, p, Some(not_sent_line(id, p.seq, again, t)), t, k).key(format!("ev-{}", p.seq))),
+            (Some(p), _) => Some((p, None)),
+            (_, Some((p, again))) => Some((p, Some(again))),
             _ => None,
         };
-        if let Some(r) = moved {
-            lines = flush(lines, &mut agents, &agents_key);
-            lines = fold(lines, &mut run);
-            lines = lines.child(r);
+        if let Some((p, not_sent)) = moved {
+            flush(&mut rows, &mut agents, &agents_key);
+            fold(&mut rows, &mut run);
+            if let Some(&prompt) = place.get(&p.seq) {
+                rows.push((format!("row-ev-{}", p.seq), Row::Moved { prompt, not_sent }));
+            }
             continue;
         }
         if e.kind == EventType::ToolCall && crate::model::is_subagent_call(&e.payload) {
-            lines = fold(lines, &mut run);
+            fold(&mut rows, &mut run);
             if agents.is_empty() {
                 agents_key = format!("ev-{}", e.seq);
             }
@@ -205,21 +259,21 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
         let next_ts = events.get(i + 1).map(|n| n.ts);
         // A memory save keeps its own card, with its Undo in view.
         if matches!(e.kind, EventType::ToolCall | EventType::AgentThought) && !crate::memory::is_save_call(e) {
-            lines = flush(lines, &mut agents, &agents_key);
-            run.push((e, next_ts));
+            flush(&mut rows, &mut agents, &agents_key);
+            run.push((i, next_ts, result_of(e)));
             continue;
         }
-        if let Some(r) = event_row(s, sess, e, next_ts, &results, t, k) {
-            lines = flush(lines, &mut agents, &agents_key);
-            lines = fold(lines, &mut run);
-            lines = lines.child(r.key(format!("ev-{}", e.seq)));
+        if shows(e) {
+            flush(&mut rows, &mut agents, &agents_key);
+            fold(&mut rows, &mut run);
+            rows.push((format!("row-ev-{}", e.seq), Row::Event { at: i, next_ts, result: result_of(e) }));
         }
     }
-    lines = flush(lines, &mut agents, &agents_key);
-    lines = fold(lines, &mut run);
-    let live = tr.map(|t| t.live.as_str()).filter(|l| !l.is_empty());
-    if let Some(live) = live {
-        lines = lines.child(reply(live, true, text_width("transcript-rows"), t, k).key("live"));
+    flush(&mut rows, &mut agents, &agents_key);
+    fold(&mut rows, &mut run);
+    let live = tr.is_some_and(|t| !t.live.is_empty());
+    if live {
+        rows.push(("row-live".into(), Row::Live));
     }
     let pending = tr.map(|t| t.pending.as_slice()).unwrap_or(&[]);
     let waiting = fates.waiting();
@@ -227,28 +281,113 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
     // Held back, nothing is on its way to the agent unless something was just sent.
     let quiet = if sess.queue_paused && sess.state == SessionState::Idle && pending.is_empty() { None } else { crate::model::quiet_work(sess.state, events, !pending.is_empty()) };
     // The turn's "Working…" stays with the turn: above what waits behind it.
-    if let (true, None, Some(label)) = (working, live, quiet) {
-        lines = lines.child(working_row(label, t).key("working"));
+    if let (true, false, Some(label)) = (working, live, quiet) {
+        rows.push(("row-working".into(), Row::Working(label)));
     }
     if sess.queue_paused && !waiting.is_empty() {
-        lines = lines.child(held_line(id, waiting.len(), t).key("queue-held"));
+        rows.push(("row-queue-held".into(), Row::Held(waiting.len())));
     }
     // Queued behind a turn or held back, a message can still be changed or taken back.
     // Otherwise the agent is about to get it, and it looks sent.
     let queued = working || sess.queue_paused;
     for p in &waiting {
-        let under = queued.then(|| queued_line(id, p.seq, s.can_prompt(), t));
-        lines = lines.child(prompt_row(s, p, under, t, k).key(format!("ev-{}", p.seq)));
+        if let Some(&prompt) = place.get(&p.seq) {
+            rows.push((format!("row-ev-{}", p.seq), Row::Waiting { prompt, queued }));
+        }
     }
-    for p in pending {
-        lines = lines.child(row().w_full().key(format!("pending-{}", p.prompt_id)).child(el().grow(1.0)).child(prompt_column(s, &p.payload, t, k)));
+    for (i, p) in pending.iter().enumerate() {
+        rows.push((format!("row-pending-{}", p.prompt_id), Row::Pending(i)));
     }
-    if let (false, None, Some(label)) = (working, live, quiet) {
-        lines = lines.child(working_row(label, t).key("working"));
+    if let (false, false, Some(label)) = (working, live, quiet) {
+        rows.push(("row-working".into(), Row::Working(label)));
     }
     if events.is_empty() && pending.is_empty() {
-        lines = lines.child(t.small("No messages yet.").pt(20.0));
+        rows.push(("row-empty".into(), Row::Empty));
     }
+    rows
+}
+
+/// What one planned row draws. The plan is of the commit that asked for the row, so its
+/// places are good for the events as they are; one that isn't draws nothing.
+fn transcript_row(s: &App, id: &str, what: &Row, t: &Theme, k: &Kit) -> El {
+    let Some(sess) = s.session(id) else { return el() };
+    let tr = s.transcripts.get(id);
+    let events: &[Event] = tr.map(|t| t.events.as_slice()).unwrap_or(&[]);
+    fn call_id(e: &Event) -> Option<&str> {
+        e.payload["tool_call_id"].as_str()
+    }
+    match what {
+        Row::Moved { prompt, not_sent } => {
+            let Some(p) = events.get(*prompt) else { return el() };
+            prompt_row(s, p, not_sent.map(|again| not_sent_line(id, p.seq, again, t)), t, k).key(format!("ev-{}", p.seq))
+        }
+        Row::Agents { key, calls } => crate::agents::group(s, id, calls, t).key(key.clone()),
+        Row::Activity(run) => {
+            let mut results: HashMap<&str, &Event> = HashMap::new();
+            let mut steps: Vec<(&Event, Option<i64>)> = vec![];
+            for (at, next_ts, result) in run {
+                let Some(e) = events.get(*at) else { return el() };
+                if let (Some(c), Some(r)) = (call_id(e), result.and_then(|r| events.get(r))) {
+                    results.insert(c, r);
+                }
+                steps.push((e, *next_ts));
+            }
+            activity(s, sess, &steps, &results, t, k).into_iter().fold(col().w_full().gap(if t.mac() { 16.0 } else { 14.0 }), |c, r| c.child(r))
+        }
+        Row::Event { at, next_ts, result } => {
+            let Some(e) = events.get(*at) else { return el() };
+            let mut results: HashMap<&str, &Event> = HashMap::new();
+            if let (Some(c), Some(r)) = (call_id(e), result.and_then(|r| events.get(r))) {
+                results.insert(c, r);
+            }
+            event_row(s, sess, e, *next_ts, &results, t, k).map(|r| r.key(format!("ev-{}", e.seq))).unwrap_or_else(el)
+        }
+        Row::Live => match tr.map(|t| t.live.as_str()).filter(|l| !l.is_empty()) {
+            Some(live) => reply(live, true, text_width("transcript-rows"), t, k).key("live"),
+            None => el(),
+        },
+        Row::Working(label) => working_row(label, t).key("working"),
+        Row::Held(n) => held_line(id, *n, t).key("queue-held"),
+        Row::Waiting { prompt, queued } => {
+            let Some(p) = events.get(*prompt) else { return el() };
+            prompt_row(s, p, queued.then(|| queued_line(id, p.seq, s.can_prompt(), t)), t, k).key(format!("ev-{}", p.seq))
+        }
+        Row::Pending(i) => match tr.and_then(|t| t.pending.get(*i)) {
+            Some(p) => row().w_full().key(format!("pending-{}", p.prompt_id)).child(el().grow(1.0)).child(prompt_column(s, &p.payload, t, k)),
+            None => el(),
+        },
+        Row::Empty => t.small("No messages yet.").pt(20.0),
+    }
+}
+
+/// A transcript row's height before it has been laid out: about a short reply's.
+const ROW_ESTIMATE: f32 = 72.0;
+
+pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
+    let Some(sess) = s.session(id) else { return el() };
+    let gap = if t.mac() { 16.0 } else { 14.0 };
+    let rows = std::rc::Rc::new(plan(s, sess, id));
+    // The rows' keys change only when this does, so layout needn't ask for each again.
+    let version = rune::memo::digest(&rows.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>());
+    let (keys, built) = (rows.clone(), rows.clone());
+    let (sid, theme, kit) = (id.to_string(), t.clone(), k.clone());
+    // Rows are apart by padding inside each: a list that builds only what is near the screen
+    // can't space them itself.
+    let lines = col()
+        .key("transcript-rows")
+        .pt(20.0)
+        .pb(20.0 - gap)
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            rows.len(),
+            ROW_ESTIMATE,
+            move |_: &App, i| std::borrow::Cow::Owned(keys.get(i).map(|(k, _)| k.clone()).unwrap_or_default()),
+            move |s: &App, i| match built.get(i) {
+                Some((_, what)) => col().w_full().pb(gap).child(transcript_row(s, &sid, what, &theme, &kit)),
+                None => el(),
+            },
+        )
+        .virtual_rows_version(version);
     // Selected text there can be replied to: the Reply button floats over it ([`reply_button`]).
     let transcript = col()
         .key("transcript")
@@ -1282,7 +1421,7 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
     Some(match e.kind {
         EventType::Prompt => prompt_row(s, e, None, t, k),
         // (Its key is the row's: `screen` and `activity` give it the same one again.)
-        EventType::AgentMessage => reply_with_copy(&format!("ev-{}", e.seq), p["text"].as_str().unwrap_or(""), text_width("transcript-rows"), t, k),
+        EventType::AgentMessage => settled_reply(e, t, k),
         EventType::AgentThought => {
             let key = format!("th-{}", e.seq);
             let open = s.expanded.contains(&key);

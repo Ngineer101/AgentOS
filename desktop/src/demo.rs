@@ -707,6 +707,36 @@ fn transcript(s: &mut App) {
 }
 
 /// A word no line can hold: an encoded command, pasted whole.
+/// The `transcript` scene with `turns` more turns in its session, each a message, a thought,
+/// two tool calls and a reply with a list, a table and a code block: a long session to time
+/// the view on (see the `long_transcript_commit_time` test).
+pub(crate) fn long_transcript(s: &mut App, turns: usize) {
+    sidebar(s);
+    let sid = "ses_1";
+    let t = s.transcripts.entry(sid.into()).or_default();
+    let mut seq = t.events.len() as i64;
+    let mut push = |at: i64, kind: EventType, p: Value| {
+        seq += 1;
+        t.events.push(ev(sid, seq, at, kind, p));
+    };
+    for i in 0..turns {
+        let at = 40_000 + i as i64 * 10_000;
+        push(at, EventType::Prompt, json!({"text": format!("Turn {i}: tighten the retry loop in `actor.rs` and say what changed.")}));
+        push(at + 500, EventType::AgentThought, json!({"text": "Read the loop, then the tests that cover it."}));
+        for (j, cmd) in ["cat crates/host/src/actor.rs", "cargo test -p agenthost-host actor"].iter().enumerate() {
+            let cid = format!("lt{i}-{j}");
+            push(at + 1_000 + j as i64 * 1_000, EventType::ToolCall, json!({"tool_call_id": cid, "name": cmd, "kind": "execute", "arguments": {"command": cmd}, "source": "sandbox"}));
+            push(at + 1_400 + j as i64 * 1_000, EventType::ToolResult, json!({"tool_call_id": cid, "status": "completed", "output": "test result: ok. 12 passed; 0 failed"}));
+        }
+        push(
+            at + 4_000,
+            EventType::AgentMessage,
+            json!({"text": format!("## Turn {i}\n\nThe loop now backs off between tries, and gives up after the fifth:\n\n- the wait doubles from 50 ms, [as the docs say](https://example.org/retry)\n- a **cancelled** session stops at once\n- `retry_after` from the agent wins over both\n\n| Try | Wait |\n|---|---|\n| 1 | 50 ms |\n| 2 | 100 ms |\n| 3 | 200 ms |\n\n```rust\nfor attempt in 0..5 {{\n    match step().await {{\n        Ok(v) => return Ok(v),\n        Err(e) if e.is_transient() => sleep(base << attempt).await,\n        Err(e) => return Err(e),\n    }}\n}}\n```\n\nAll twelve actor tests pass.")}),
+        );
+    }
+    t.last_seq = seq;
+}
+
 pub(crate) const LONG_WORD: &str = "JABzAHQAdQBiAD0AQAAiAA0ACgBzAGMAaAB0AGEAcwBrAHMAIAAvAGMAcgBlAGEAdABlACAALwB0AG4AIAAiAFUAcABkAGEAdABlAEMAaABlAGMAawAiACAALwB0AHIAIAAiAHAAbwB3AGUAcgBzAGgAZQBsAGwALgBlAHgAZQAgAC0AVwBpAG4AZABvAHcAUwB0AHkAbABlACAASABpAGQAZABlAG4AIAAtAEUAeABlAGMAdQB0AGkAbwBuAFAAbwBsAGkAYwB5ACAAQgB5AHAAYQBzAHMAIAAtAEYAaQBsAGUAIABDADoAXABVAHMAZQByAHMAXABQAHUAYgBsAGkAYwBcAHUAcABkAGEAdABlAC4AcABzADEAIgAgAC8AcwBjACAAbwBuAGwAbwBnAG8AbgAgAC8AcgBsACAAaABpAGcAaABlAHMAdAANAAoAIgBAAA0ACgBJAG4AdgBvAGsAZQAtAEUAeABwAHIAZQBzAHMAaQBvAG4AIAAkAHMAdAB1AGIAIAB8ACAATwB1AHQALQBOAHUAbABsAA==";
 
 /// ses_1 with a word too long for its line everywhere text is shown: what was asked, the
@@ -1254,10 +1284,9 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         s.collapsed.insert("ws_notes".into());
         s.collapsed.insert(QUICK_WORKSPACE_ID.into());
     }),
-    ("sidebar-hover", |s| {
-        sidebar(s);
-        s.hover_row = Some("ses_2".into());
-    }),
+    // Pin and Archive are in every row and show under the pointer (a hover group), so this is
+    // the plain sidebar; the tests press the buttons where they are.
+    ("sidebar-hover", sidebar),
     ("sidebar-jump", |s| {
         sidebar(s);
         s.jump_held = true;

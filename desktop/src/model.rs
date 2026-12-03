@@ -903,8 +903,6 @@ pub struct App {
     pub collapsed: HashSet<String>,
     /// Workspaces whose group shows every session, not just the newest few, until quit.
     pub show_all: HashSet<String>,
-    /// The sidebar row under the pointer: it shows Pin and Archive.
-    pub hover_row: Option<String>,
     /// The jump keys' modifier is held (⌘ on macOS, Alt on GNOME): the sidebar shows
     /// ⌘1…9 / Alt+1…9 in place of the ages.
     pub jump_held: bool,
@@ -914,6 +912,9 @@ pub struct App {
     pub presence_told: Option<(bool, std::time::Instant)>,
     /// Save `collapsed` and `sidebar_w` to the prefs file (off in tests and offline snapshots).
     pub save_prefs: bool,
+    /// What has been seen changed since the prefs file was last written, and when that was.
+    pub(crate) seen_dirty: bool,
+    pub(crate) seen_saved: Option<std::time::Instant>,
     /// The sidebar's width as dragged by its edge; `None` is the look's own.
     pub sidebar_w: Option<f32>,
     /// Per session, the newest event seen while it was open (see [`App::unread`]). `None`
@@ -922,6 +923,8 @@ pub struct App {
 }
 
 /// A sidebar group shows this many sessions until "Show N more".
+/// The least time between two writes of what has been seen (see `App::flush_seen`).
+pub const SEEN_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 pub const GROUP_SHOWN: usize = 8;
 /// How narrow and wide the sidebar's edge drags it.
 /// A tab of the right panel. A new feature for the panel starts as a variant here.
@@ -1089,11 +1092,12 @@ pub fn init() -> App {
         search_open: false,
         collapsed: HashSet::new(),
         show_all: HashSet::new(),
-        hover_row: None,
         jump_held: false,
         window_focused: false,
         presence_told: None,
         save_prefs: false,
+        seen_dirty: false,
+        seen_saved: None,
         sidebar_w: None,
         seen: None,
     }
@@ -1532,7 +1536,6 @@ impl App {
             return;
         }
         x.pinned_at = pinned.then(crate::view::now_ms);
-        self.hover_row = None;
         self.act(if pinned { "Pin session" } else { "Unpin session" }, m::SESSION_PIN, json!({"session_id": id, "pinned": pinned}), Refresh::None);
     }
 
@@ -1845,7 +1848,6 @@ impl App {
         self.renaming = None;
         self.session_rename = None;
         self.agent_open = None;
-        self.hover_row = None;
         self.confirm_delete_auto = None;
         self.confirm_rotate = None;
         self.confirm_delete_note = None;
@@ -2113,15 +2115,34 @@ impl App {
             }
         }
         if changed && self.save_prefs {
-            // Kept across hosts (a paired one and this computer's); only a long history is
-            // cut back to the sessions listed now.
-            if seen.len() > 2000 {
-                seen.retain(|id, _| self.sessions.iter().any(|x| &x.session_id == id));
-            }
-            let mut p = crate::prefs::load();
-            p.seen = Some(seen.clone());
-            crate::prefs::save(&p);
+            self.seen_dirty = true;
+            self.flush_seen(std::time::Instant::now());
         }
+    }
+
+    /// Write what has been seen to the prefs file, at most once in [`SEEN_SAVE_EVERY`]: an agent
+    /// at work moves the open session's number with every event, and each write is the whole
+    /// file, on the thread that draws. Returns how long until a write that had to wait is due.
+    pub(crate) fn flush_seen(&mut self, now: std::time::Instant) -> Option<std::time::Duration> {
+        if !self.seen_dirty {
+            return None;
+        }
+        if let Some(left) = self.seen_saved.and_then(|at| SEEN_SAVE_EVERY.checked_sub(now.saturating_duration_since(at))).filter(|d| !d.is_zero()) {
+            return Some(left);
+        }
+        self.seen_dirty = false;
+        self.seen_saved = Some(now);
+        let Some(seen) = &mut self.seen else { return None };
+        // Kept across hosts (a paired one and this computer's); only a long history is
+        // cut back to the sessions listed now.
+        if seen.len() > 2000 {
+            let sessions = &self.sessions;
+            seen.retain(|id, _| sessions.iter().any(|x| &x.session_id == id));
+        }
+        let mut p = crate::prefs::load();
+        p.seen = Some(seen.clone());
+        crate::prefs::save(&p);
+        None
     }
 
     /// Put the composer's text away with its session and bring back `id`'s.

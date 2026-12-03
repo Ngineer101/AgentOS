@@ -2569,7 +2569,6 @@ fn compact_sidebar_lays_out_and_clicks_through() {
             assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
         }
         assert!(ui.find("search-field").is_none(), "{look:?}: search is behind its button");
-        assert!(ui.find("pin-ses_2").is_none(), "{look:?}: Pin shows on hover only");
         // The search button opens the field in the nav's place.
         click(&mut ui, "sidebar-search");
         assert!(state(&mut ui, &|s| s.search_open));
@@ -2604,7 +2603,8 @@ fn compact_sidebar_lays_out_and_clicks_through() {
         ui.frame(0.016);
         assert!(state(&mut ui, &|s| s.sidebar_w == Some(model::SIDEBAR_MAX_W)), "{look:?}: no wider than the most");
 
-        // Hovered: Pin and Archive in place of the age; pressing one doesn't open the row.
+        // Pin and Archive are in each row, shown under the pointer in place of the age;
+        // pressing one doesn't open the row.
         let mut ui = open("sidebar-hover", look);
         assert!(ui.find("pin-ses_2").is_some() && ui.find("archive-ses_2").is_some(), "{look:?}");
         click(&mut ui, "archive-ses_2");
@@ -4079,7 +4079,7 @@ fn replying_to_selected_text_quotes_it_in_the_message_and_sends_nothing_yet() {
             .into_iter()
             .filter(|e| e.role == "text" && e.text.as_deref().is_some_and(|t| t.len() > 40) && e.rect[2] > 200.0 && e.rect[1] > vp[1] + 40.0 && e.rect[1] + 30.0 < vp[1] + vp[3])
             // The agent's replies: their Markdown's blocks.
-            .filter(|e| e.path.contains("/transcript-rows/ev-") && e.path.rsplit('/').next().is_some_and(|b| b.starts_with('b')))
+            .filter(|e| e.path.contains("/transcript-rows/row-ev-") && e.path.rsplit('/').next().is_some_and(|b| b.starts_with('b')))
             .collect();
         texts.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
         assert!(!texts.is_empty(), "{look:?}: a reply to select in the transcript");
@@ -5989,3 +5989,46 @@ fn the_message_box_styles_markdown_as_you_type() {
     }
     std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
 }
+
+/// How long one commit takes with a long session open while a reply streams in: each pass
+/// adds a word to the live reply, as a token from the agent does, and draws a frame. Prints
+/// the time; fails only if a commit costs much more than a frame even in a debug build, which
+/// it did (some 490 ms) when every row of the session was built for each commit.
+///
+/// `cargo test long_transcript_commit_time -- --nocapture` shows the numbers.
+#[test]
+fn long_transcript_commit_time() {
+    use crate::look::Look;
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 900.0), rune::Env::default());
+        ui.update(move |s, _| {
+            crate::demo::long_transcript(s, 300);
+            s.look = look;
+        });
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        let n = 40;
+        let t0 = Instant::now();
+        for i in 0..n {
+            ui.update(move |s, _| s.transcripts.get_mut("ses_1").unwrap().live.push_str(if i % 9 == 8 { "\n\n" } else { "word " }));
+            ui.frame(0.016);
+        }
+        let each = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
+        let events = ui.elements().len();
+        eprintln!("{look:?}: {each:.2} ms a commit, 300 turns, {events} elements on screen");
+        assert!(each < COMMIT_BUDGET_MS, "{look:?}: a commit with a long session open takes {each:.1} ms");
+        // Only the rows near the end are built; the first ones are once you go to the top.
+        assert!(ui.find("live").is_some(), "{look:?}: the reply arriving is on screen");
+        assert!(ui.find("ev-2").is_none(), "{look:?}: the first message isn't built while the end shows");
+        ui.update(|s, tx| commands::run(s, Cmd::ScrollTop, tx));
+        for _ in 0..90 {
+            ui.frame(0.016);
+        }
+        assert!(ui.find("ev-2").is_some(), "{look:?}: the first message, at the top");
+        assert!(ui.find("live").is_none(), "{look:?}: and the end isn't built there");
+    }
+}
+
+/// What a streaming commit may cost in a debug build before `long_transcript_commit_time` fails.
+const COMMIT_BUDGET_MS: f64 = 150.0;
