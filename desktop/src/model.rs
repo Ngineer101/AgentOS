@@ -62,6 +62,8 @@ pub enum Menu {
     Section(String, f32, f32),
     /// The composer's model popover: model, effort and fast mode.
     Model,
+    /// The composer's approval-mode menu: Ask, Ask less, Run everything.
+    Approval,
     /// A pop-up picker in the automation editor (where there's no native menu), by its key.
     Pick(&'static str),
 }
@@ -915,6 +917,8 @@ pub struct App {
     pub notes_show_done: bool,
     /// A note waiting for Delete to be confirmed.
     pub confirm_delete_note: Option<String>,
+    /// A session waiting for the one-time Run everything warning to be confirmed.
+    pub confirm_run_everything: Option<String>,
     /// The New Session sheet starts a session from this note: (note id, workspace, text).
     pub start_note: Option<(String, String, String)>,
     /// Workspace memory (protocol 19): the Memory screen, suggestions, undone saves.
@@ -1125,6 +1129,7 @@ pub fn init() -> App {
         note_gen: 0,
         notes_show_done: false,
         confirm_delete_note: None,
+        confirm_run_everything: None,
         start_note: None,
         mem: Default::default(),
         search_open: false,
@@ -1391,6 +1396,7 @@ impl App {
         self.confirm_delete_auto = None;
         self.confirm_rotate = None;
         self.confirm_delete_note = None;
+        self.confirm_run_everything = None;
         self.mem.confirm_delete = None;
     }
 
@@ -1896,6 +1902,7 @@ impl App {
         self.confirm_delete_auto = None;
         self.confirm_rotate = None;
         self.confirm_delete_note = None;
+        self.confirm_run_everything = None;
         self.adding_profile = false;
         self.adding_connector = false;
         self.adding_workspace = false;
@@ -2977,6 +2984,17 @@ impl App {
                         self.upsert_session(x);
                     }
                 }
+                (Tag::ApprovalMode(_), Ok(v)) => {
+                    if let Some(x) = parse::<Session>(v) {
+                        self.upsert_session(x);
+                    }
+                }
+                (Tag::ApprovalMode(sess), Err(e)) if e.code == agenthost_proto::jsonrpc::codes::CONFIRMATION_REQUIRED => {
+                    self.confirm_run_everything = Some(sess);
+                }
+                (Tag::ApprovalMode(_), Err(e)) => {
+                    self.error = Some(format!("Could not change when the agent asks: {}", e.message));
+                }
                 (Tag::SessionUpdated, Err(e)) => {
                     if !self.config_sent.is_empty() {
                         let (session, config) = self.config_sent.remove(0);
@@ -3768,6 +3786,30 @@ impl App {
         }
         self.config_sent.push((session.to_string(), config_id.to_string()));
         self.call(Tag::SessionUpdated, m::SESSION_SET_CONFIG, json!({"session_id": session, "config_id": config_id, "value": value}));
+    }
+
+    /// How much a session asks first (`session.set_approval_mode`). The first Run everything on
+    /// this host is answered "confirm first", which shows the warning; its button sends this
+    /// again with `confirmed`.
+    pub fn set_approval_mode(&mut self, session: &str, mode: ApprovalMode, confirmed: bool) {
+        self.confirm_run_everything = None;
+        self.menu = None;
+        self.call(Tag::ApprovalMode(session.to_string()), m::SESSION_SET_APPROVAL_MODE, json!({"session_id": session, "mode": mode, "confirmed": confirmed}));
+    }
+
+    /// The approval modes in the order ⇧Tab steps through them.
+    pub fn next_approval_mode(mode: ApprovalMode) -> ApprovalMode {
+        match mode {
+            ApprovalMode::Ask => ApprovalMode::AskLess,
+            ApprovalMode::AskLess => ApprovalMode::RunEverything,
+            ApprovalMode::RunEverything => ApprovalMode::Ask,
+        }
+    }
+
+    /// Whether the session can change how much it asks: live, and not an automation's run
+    /// (those ask as their automation says).
+    pub fn can_set_approval_mode(sess: &Session) -> bool {
+        sess.automation_id.is_none() && !sess.state.is_terminal() && sess.archived_at.is_none()
     }
 
     // ---- toasts ---------------------------------------------------------------------------
@@ -4957,6 +4999,7 @@ impl App {
             return;
         }
         self.confirm_delete_note = None;
+        self.confirm_run_everything = None;
         self.notes.retain(|n| n.note_id != id);
         if self.sel_note.as_deref() == Some(id) {
             self.sel_note = None;
@@ -5023,6 +5066,7 @@ impl App {
                 self.notes.retain(|n| n.note_id != ch.note_id);
                 if self.confirm_delete_note.as_deref() == Some(ch.note_id.as_str()) {
                     self.confirm_delete_note = None;
+        self.confirm_run_everything = None;
                 }
             }
         }

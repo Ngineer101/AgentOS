@@ -149,6 +149,7 @@ async fn changes_and_files_of_a_session_that_is_still_starting() {
         pull_request: None,
         pinned_at: None,
         queue_paused: false,
+        approval_mode: Default::default(),
         automation_id: None,
         state: SessionState::Created,
         state_reason: None,

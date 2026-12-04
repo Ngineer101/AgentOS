@@ -669,6 +669,14 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
                 s.mic_cancel();
                 return true;
             }
+            // ⇧Tab steps through Ask, Ask less and Run everything.
+            if ev.key == rune::Key::Tab && ev.mods == (rune::Mods { shift: true, ..Default::default() }) && s.slash_list().is_empty() {
+                if let Some(sess) = s.current().filter(|x| App::can_set_approval_mode(x)) {
+                    let (sid, next) = (sess.session_id.clone(), App::next_approval_mode(sess.approval_mode));
+                    s.set_approval_mode(&sid, next, false);
+                    return true;
+                }
+            }
             // The slash menu: the arrows pick, Tab and Return write the command, Escape closes it.
             if ev.mods == rune::Mods::default() && s.slash_key(&ev.key, tx) {
                 return true;
@@ -719,6 +727,7 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
         .pb(if mac { 8.0 } else { 10.0 })
         .center_y()
         .child(if s.host_has_media() { media_controls(s, t) } else { row() })
+        .child(approval_chip(s, sess, t).unwrap_or_else(row))
         .child(el().grow(1.0))
         .child(text(hint.to_string()).font(TextStyle::new(if mac { 11.0 } else { 12.5 }, 400.0)).color(if mac { t.text3 } else { t.text2 }).mr(10.0))
         .child(chip.unwrap_or_else(row))
@@ -851,6 +860,136 @@ fn agent_mark(agent: AgentKind, size: f32, ink: Color) -> El {
         .radius((size * 0.28).round())
         .border(1.0, ink.alpha(0.8))
         .child(text(letter.to_string()).font(TextStyle::new((size * 0.6).round(), MEDIUM)).color(ink))
+}
+
+/// What a mode is called, and what it lets run.
+pub fn approval_mode_text(mode: ApprovalMode) -> (&'static str, &'static str) {
+    match mode {
+        ApprovalMode::Ask => ("Ask", "Every command, install and push asks"),
+        ApprovalMode::AskLess => ("Ask less", "Pushes, PRs and your allowed commands run"),
+        ApprovalMode::RunEverything => ("Run everything", "Only force-push, logins and secrets ask"),
+    }
+}
+
+/// The composer's approval-mode control, between the mic and the model: a grey shield in Ask
+/// (with a dot in Ask less), an orange "Run everything" chip when nothing asks. It opens the
+/// mode menu; ⇧Tab steps through the modes. None for automations' runs.
+fn approval_chip(s: &App, sess: &Session, t: &Theme) -> Option<El> {
+    if !App::can_set_approval_mode(sess) {
+        return None;
+    }
+    let mac = t.mac();
+    let open = s.menu == Some(Menu::Approval);
+    let (name, _) = approval_mode_text(sess.approval_mode);
+    let cycle = if mac { "⇧Tab" } else { "Shift+Tab" };
+    let b = row()
+        .key("approval-chip")
+        .h(if mac { 26.0 } else { 32.0 })
+        .center_y()
+        .radius(t.btn_radius)
+        .role("button")
+        .label(format!("When the agent needs your OK: {name}"))
+        .expanded(open)
+        .focusable(true)
+        .on_press(|s: &mut App| {
+            s.menu = if s.menu == Some(Menu::Approval) { None } else { Some(Menu::Approval) };
+        });
+    let b = match sess.approval_mode {
+        ApprovalMode::RunEverything => b
+            .help(format!("Runs everything without asking ({cycle} to change)"))
+            .px(if mac { 8.0 } else { 10.0 })
+            .gap(if mac { 5.0 } else { 6.0 })
+            .ml(if mac { 2.0 } else { 4.0 })
+            .fill(t.warn.alpha(if open { 0.24 } else { 0.16 }))
+            .hover(t.warn.alpha(0.22))
+            .press(t.warn.alpha(0.28))
+            .child(icon(&ic::BOLT, if mac { 11.0 } else { 12.0 }).color(t.warn))
+            .child(text(name.to_string()).font(TextStyle::new(if mac { 12.5 } else { 13.5 }, MEDIUM)).color(t.warn))
+            .child(icon(&ic::CHEVRON_D, if mac { 8.0 } else { 9.0 }).color(t.warn)),
+        mode => {
+            let size = if mac { 28.0 } else { 34.0 };
+            let help = if mode == ApprovalMode::AskLess { "Asks less: pushes and PRs run" } else { "Asks before running" };
+            b.help(format!("{help} ({cycle})"))
+                .w(size)
+                .justify_center()
+                .fill(if open { Color::WHITE.alpha(0.12) } else { Color::TRANSPARENT })
+                .hover(Color::WHITE.alpha(0.08))
+                .press(Color::WHITE.alpha(0.14))
+                .child(icon(if mode == ApprovalMode::AskLess { &ic::SHIELD_DOT } else { &ic::SHIELD }, if mac { 14.0 } else { 16.0 }).color(if open { t.text } else { t.text2 }))
+        }
+    };
+    Some(b)
+}
+
+/// The approval-mode menu over its chip: the three modes, each with what it lets run.
+pub fn approval_popover(_s: &App, sess: &Session, t: &Theme) -> Vec<El> {
+    let mac = t.mac();
+    let mut list = col().key("approval-list").w_full().gap(if mac { 0.0 } else { 2.0 }).role("listbox").label("When the agent needs your OK").focus_group();
+    for mode in [ApprovalMode::Ask, ApprovalMode::AskLess, ApprovalMode::RunEverything] {
+        let on = sess.approval_mode == mode;
+        let (name, what) = approval_mode_text(mode);
+        let sid = sess.session_id.clone();
+        let mut title = row().gap(6.0).center_y().child(text(name.to_string()).font(TextStyle::new(if mac { 13.0 } else { 14.5 }, 400.0)).color(t.text));
+        if mode == ApprovalMode::RunEverything {
+            title = title.child(icon(&ic::BOLT, if mac { 10.0 } else { 11.0 }).color(t.warn));
+        }
+        let names = col().grow(1.0).min_w(0.0).gap(1.0).child(title).child(text(what.to_string()).font(TextStyle::new(if mac { 11.0 } else { 12.5 }, 400.0)).color(t.text2).truncate());
+        list = list.child(
+            row()
+                .key(format!("approval-{}", approval_mode_text(mode).0.to_lowercase().replace(' ', "-")))
+                .w_full()
+                .min_h(if mac { 36.0 } else { 44.0 })
+                .px(if mac { 8.0 } else { 10.0 })
+                .py(if mac { 4.0 } else { 5.0 })
+                .gap(10.0)
+                .center_y()
+                .radius(t.row_radius)
+                .role("option")
+                .checked(on)
+                .label(format!("{name}: {what}"))
+                .focusable(true)
+                .hover(Color::WHITE.alpha(if mac { 0.07 } else { 0.08 }))
+                .press(Color::WHITE.alpha(0.12))
+                .on_press(move |s: &mut App| s.set_approval_mode(&sid, mode, false))
+                .child(if on { icon(&ic::CHECK, 14.0).color(t.accent) } else { el().size(14.0, 14.0) })
+                .child(names),
+        );
+    }
+    let head = text("When the agent needs your OK").font(TextStyle::new(if mac { 11.0 } else { 12.5 }, MEDIUM)).color(if mac { t.text3 } else { t.text2 }).px(if mac { 8.0 } else { 10.0 });
+    let foot = text(if mac { "⇧Tab steps through these" } else { "Shift+Tab steps through these" }).font(TextStyle::new(if mac { 11.0 } else { 12.0 }, 400.0)).color(t.text3).px(if mac { 8.0 } else { 10.0 });
+    let mut c = col().key("approval-menu").w(if mac { 320.0 } else { 340.0 }).padding(6.0).gap(if mac { 4.0 } else { 6.0 }).radius(t.box_radius).role("dialog").label("When the agent needs your OK").child(head).child(list).child(foot);
+    c = c.fill(t.float_fill).backdrop_blur(24.0).shadow(2.0, 6.0, Color::BLACK.alpha(0.35)).shadow(12.0, 32.0, Color::BLACK.alpha(0.45));
+    c = if mac { c.border(0.5, Color::WHITE.alpha(0.16)) } else { c.border(1.0, Color::BLACK.alpha(0.6)) };
+    vec![c.anchored_fit("approval-chip", rune::Side::Top, rune::Align::Start, 8.0).raise()]
+}
+
+/// The one-time warning before the first Run everything on this host.
+pub fn confirm_run_everything(s: &App, t: &Theme) -> Option<El> {
+    let id = s.confirm_run_everything.clone()?;
+    let mac = t.mac();
+    let agent = s.session(&id).map(|x| x.agent.display_name().to_string()).unwrap_or_else(|| "The agent".into());
+    let title = "Run everything without asking?".to_string();
+    let cancel = |s: &mut App| s.confirm_run_everything = None;
+    let go = t.button("Run Everything", Btn::Destructive, None, move |s| s.set_approval_mode(&id, ApprovalMode::RunEverything, true)).key("confirm-run-everything").default_button();
+    let buttons = row().w_full().gap(8.0).child(el().grow(1.0)).child(t.button("Cancel", Btn::Default, None, cancel).key("cancel-run-everything")).child(go);
+    let mut panel = col()
+        .key("run-everything-alert")
+        .role("alertdialog")
+        .label(title.clone())
+        .w(if mac { 360.0 } else { 400.0 })
+        .gap(if mac { 12.0 } else { 16.0 })
+        .padding(if mac { 20.0 } else { 24.0 })
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35)).shadow(24.0, 64.0, Color::BLACK.alpha(0.55)).box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
+        .modal(true, cancel)
+        .child(row().size(40.0, 40.0).radius(10.0).center().fill(t.warn.alpha(0.18)).child(icon(&ic::BOLT, 20.0).color(t.warn)))
+        .child(text(title).font(TextStyle::new(if mac { 13.0 } else { 16.0 }, MEDIUM)).color(t.text).wrap_anywhere())
+        .child(t.small(format!("{agent} can run any command, install tools and push as you, outside the sandbox, with your logins. A web page or file it reads could tell it to do something you didn't want.")).wrap_anywhere())
+        .child(t.small("Force-push, logins and secrets still ask. You won't see this again on this computer.").wrap_anywhere())
+        .child(buttons);
+    panel = if mac { panel.radius(t.dialog_radius).border(0.5, Color::WHITE.alpha(0.18)) } else { panel.radius(t.dialog_radius).border(1.0, Color::BLACK.alpha(0.6)) };
+    Some(crate::sheet::scrim("confirm-run-everything-layer", 0.32, cancel).center().child(panel))
 }
 
 /// The composer's model chip: the agent's mark, the model, a bolt with fast mode on. It opens
@@ -1839,6 +1978,9 @@ fn tool_call(s: &App, e: &Event, results: &HashMap<&str, &Event>, t: &Theme) -> 
         _ => &ic::TERMINAL,
     };
     let dur = res.and_then(|r| secs(e.ts, r.ts));
+    // The session's approval mode let it run: a small bolt, named on hover.
+    let unasked = res.is_some_and(|r| r.payload["ran_without_asking"] == true);
+    let bolt = || icon(&ic::BOLT, if mac { 10.0 } else { 11.0 }).color(t.warn).key(format!("unasked-{cid}")).help("Ran without asking").label("Ran without asking");
     let open = s.expanded.contains(&cid);
     let toggle = cid.clone();
     let (mark, mark_c): (El, Color) = match status.as_str() {
@@ -1874,6 +2016,9 @@ fn tool_call(s: &App, e: &Event, results: &HashMap<&str, &Event>, t: &Theme) -> 
             .child(icon(kind_icon, 14.0).color(t.text2))
             .child(mono_name.shrink().min_w(0.0))
             .child(el().grow(1.0));
+        if unasked {
+            head = head.child(bolt());
+        }
         if let Some(d) = &dur {
             head = head.child(text(d.clone()).font(TextStyle::new(11.0, 400.0)).color(t.text3));
         }
@@ -1894,6 +2039,7 @@ fn tool_call(s: &App, e: &Event, results: &HashMap<&str, &Event>, t: &Theme) -> 
             .child(icon(kind_icon, 13.0).color(t.text3))
             .child(mono_name.font(TextStyle::new(t.fs_mono * 0.9, 400.0).mono()).color(t.text2).shrink().min_w(0.0))
             .child(text(sub).font(t.font_small()).color(tone))
+            .child(if unasked { bolt() } else { el() })
             .child(el().grow(1.0))
             .child(icon(if open { &ic::CHEVRON_UP } else { &ic::CHEVRON_DOWN }, 11.0).color(t.text3));
     }

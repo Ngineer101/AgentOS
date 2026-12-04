@@ -366,11 +366,12 @@ fn row_session(r: &Row) -> rusqlite::Result<Session> {
             Some(j) => json_parse(&j)?,
             None => vec![],
         },
+        approval_mode: r.get::<_, Option<String>>(23)?.as_deref().map(enum_parse).transpose()?.unwrap_or_default(),
     })
 }
 const SESSION_COLS: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, title, created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state";
 /// [`SESSION_COLS`] to read: the title shown is the user's, else the host's.
-const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused, commands";
+const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused, commands, approval_mode";
 
 fn row_profile(r: &Row) -> rusqlite::Result<AgentProfile> {
     Ok(AgentProfile {
@@ -433,6 +434,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("workspaces", "skills", "TEXT"),
     // Workspace memory on or off (`WorkspaceMemory`); null is the default.
     ("workspaces", "memory", "TEXT"),
+    // How much the session asks first (`ApprovalMode`); null is `ask`.
+    ("sessions", "approval_mode", "TEXT"),
 ];
 
 /// An approved skill: the hash of the copy the host keeps of it.
@@ -824,6 +827,15 @@ impl Store {
         Ok(self.db().execute(
             "UPDATE sessions SET pinned_at = ?2 WHERE session_id = ?1",
             params![id, at],
+        )? > 0)
+    }
+
+    /// Returns whether the session exists.
+    pub fn session_set_approval_mode(&self, id: &str, mode: ApprovalMode) -> Result<bool> {
+        let v = (!mode.is_ask()).then(|| enum_str(&mode));
+        Ok(self.db().execute(
+            "UPDATE sessions SET approval_mode = ?2 WHERE session_id = ?1",
+            params![id, v],
         )? > 0)
     }
 
@@ -2191,6 +2203,7 @@ mod tests {
             pull_request: None,
             pinned_at: None,
             queue_paused: false,
+            approval_mode: Default::default(),
             automation_id: None,
             state: SessionState::Created,
             state_reason: None,

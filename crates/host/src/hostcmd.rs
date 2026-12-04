@@ -32,30 +32,43 @@ const RULE_WORDS: usize = 2;
 /// Programs that run whatever they're given, or the project's own code
 /// (scripts, build files, tests): approving one once is fine, but never
 /// "don't ask again", which would let a session run anything as the user.
-const NEVER_REMEMBERED: &[&str] = &[
-    // Shells and wrappers that run another program.
+const NEVER_REMEMBERED: &[&[&str]] = &[WRAPPERS, INTERPRETERS, BUILD_TOOLS, DEPLOY_TOOLS, FILE_TOOLS, SECRETS];
+
+/// Shells and wrappers that run another program.
+const WRAPPERS: &[&str] = &[
     "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "nu", "pwsh", "elvish", "xonsh",
     "env", "sudo", "doas", "su", "pkexec", "run0", "xargs", "nohup", "time", "timeout", "nice", "ionice",
     "setsid", "stdbuf", "chroot", "unshare", "nsenter", "flatpak-spawn", "systemd-run", "watch",
     "parallel", "script", "expect", "ssh", "open", "xdg-open", "osascript", "find", "busybox", "exec",
-    // Interpreters.
+];
+
+/// Interpreters.
+const INTERPRETERS: &[&str] = &[
     "python", "python3", "python2", "node", "nodejs", "deno", "bun", "ruby", "perl", "php", "lua",
     "luajit", "tclsh", "wish", "R", "Rscript", "julia", "java", "dotnet", "swift", "awk", "gawk",
-    // Package managers and build tools (scripts, build files, tests).
+];
+
+/// Package managers and build tools (scripts, build files, tests).
+const BUILD_TOOLS: &[&str] = &[
     "npm", "npx", "pnpm", "pnpx", "yarn", "bunx", "uv", "uvx", "pip", "pip3", "pipx", "poetry", "pdm",
     "hatch", "tox", "nox", "pytest", "make", "gmake", "just", "cmake", "ninja", "meson", "cargo",
     "rustc", "go", "gradle", "gradlew", "mvn", "ant", "sbt", "rake", "bundle", "gem", "composer",
     "mix", "swiftc", "xcodebuild", "bazel", "buck", "nix", "nix-shell", "docker", "podman",
     "docker-compose", "brew", "git",
-    // Deploy and infrastructure tools that run commands from the project's config.
-    "terraform", "tofu", "pulumi", "cdk", "serverless", "sls", "wrangler", "firebase", "netlify",
-    // Editors, pagers and file tools (they read, write or run anything named).
+];
+
+/// Deploy and infrastructure tools that run commands from the project's config.
+const DEPLOY_TOOLS: &[&str] = &["terraform", "tofu", "pulumi", "cdk", "serverless", "sls", "wrangler", "firebase", "netlify"];
+
+/// Editors, pagers and file tools (they read, write or run anything named).
+const FILE_TOOLS: &[&str] = &[
     "vi", "vim", "nvim", "emacs", "nano", "less", "more", "man", "cat", "head", "tail", "cp", "mv",
     "rm", "dd", "ln", "chmod", "chown", "install", "tee", "tar", "zip", "unzip", "rsync", "scp",
     "sftp", "curl", "wget", "nc", "ncat", "socat",
-    // Secrets.
-    "openssl", "gpg", "security", "secret-tool", "pass", "op", "bw", "keyring", "aws-vault",
 ];
+
+/// Secrets.
+const SECRETS: &[&str] = &["openssl", "gpg", "security", "secret-tool", "pass", "op", "bw", "keyring", "aws-vault"];
 
 /// Subcommands that show or change a login or run extensions: always ask.
 const NEVER_REMEMBERED_PREFIXES: &[&[&str]] = &[
@@ -157,12 +170,42 @@ pub fn rule_for(argv: &[String]) -> Option<Vec<String>> {
     Some(r)
 }
 
+/// Whether a command signs in, changes a command-line tool's login or reads
+/// secrets: what still asks in Run everything unless the user says otherwise.
+/// A program run through a shell, wrapper or interpreter (`bash -c "op read
+/// …"`) is looked for in its arguments too. A best effort against mistakes:
+/// in Run everything an agent can run anything, so it can get round this.
+pub fn touches_secrets(argv: &[String]) -> bool {
+    let Some(program) = argv.first() else { return false };
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| c.is_whitespace() || ";|&()<>`$'\"{}".contains(c))
+            .filter(|w| !w.is_empty())
+            .map(|w| base_name(w.rsplit('/').next().unwrap_or(w)).to_string())
+            .collect()
+    };
+    let hit = |ws: &[String]| {
+        ws.iter().any(|w| SECRETS.contains(&w.as_str()))
+            || ws.windows(2).any(|p| NEVER_REMEMBERED_PREFIXES.iter().any(|r| r[0] == p[0] && r[1] == p[1]))
+    };
+    let mut ws = words(program);
+    ws.extend(argv[1..].iter().take(1).flat_map(|a| words(a)));
+    if hit(&ws[..ws.len().min(2)]) {
+        return true;
+    }
+    let base = base_name(program.rsplit('/').next().unwrap_or(program));
+    if WRAPPERS.contains(&base) || INTERPRETERS.contains(&base) {
+        let all: Vec<String> = argv[1..].iter().flat_map(|a| words(a)).collect();
+        return hit(&all);
+    }
+    false
+}
+
 /// Whether a prefix may be let run without asking.
 pub fn rememberable(rule: &[String]) -> bool {
     match rule.split_first() {
         Some((program, words)) => {
             is_program(program)
-                && !NEVER_REMEMBERED.contains(&base_name(program))
+                && !NEVER_REMEMBERED.iter().any(|g| g.contains(&base_name(program)))
                 && !NEVER_REMEMBERED_PREFIXES.iter().any(|p| p[0] == program && words.first().is_some_and(|w| w == p[1]))
                 && (1..=RULE_WORDS).contains(&words.len())
                 && words.iter().all(|w| is_word(w))
@@ -357,6 +400,33 @@ mod tests {
 
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn secrets_and_logins_are_spotted_directly_and_through_a_shell() {
+        for c in [
+            &["gh", "auth", "token"][..],
+            &["op", "read", "op://vault/item"],
+            &["/usr/bin/gpg", "--decrypt", "x.gpg"],
+            &["aws", "configure", "list"],
+            &["kubectl", "config", "view", "--raw"],
+            &["bash", "-c", "gh auth token | pbcopy"],
+            &["sh", "-c", "export T=$(op read op://x/y)"],
+            &["env", "FOO=1", "security", "find-generic-password"],
+            &["python3", "-c", "import os; os.system('pass show github')"],
+        ] {
+            assert!(touches_secrets(&v(c)), "{c:?}");
+        }
+        for c in [
+            &["gh", "pr", "edit", "6"][..],
+            &["git", "commit", "-m", "tests pass"],
+            &["cargo", "test"],
+            &["bash", "-c", "npm ci && npm test"],
+            &["grep", "-r", "pass", "."],
+            &["aws", "s3", "ls"],
+        ] {
+            assert!(!touches_secrets(&v(c)), "{c:?}");
+        }
     }
 
     #[test]

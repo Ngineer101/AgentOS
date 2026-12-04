@@ -23,6 +23,9 @@ pub mod codes {
     pub const HELLO_REQUIRED: i64 = -32005;
     /// A required component (agent, sandbox, connector) is unavailable.
     pub const UNAVAILABLE: i64 = -32006;
+    /// The user has to confirm first (show the warning, then ask again with
+    /// `confirmed`).
+    pub const CONFIRMATION_REQUIRED: i64 = -32007;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

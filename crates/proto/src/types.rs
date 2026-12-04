@@ -473,6 +473,71 @@ pub struct Session {
     /// sends them; a new message is answered first and leaves them waiting.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue_paused: bool,
+    /// How much the session asks before the host's own tools and connectors'
+    /// write tools run (protocol 22, `session.set_approval_mode`). Runs of
+    /// automations always ask as their automation says, whatever this is.
+    #[serde(default, skip_serializing_if = "ApprovalMode::is_ask")]
+    pub approval_mode: ApprovalMode,
+}
+
+/// How much a session asks first (protocol 22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    /// Everything that asks today asks.
+    #[default]
+    Ask,
+    /// Pushes (not force-pushes) and pull requests run without asking, as do
+    /// the commands the user allowed; the rest asks.
+    AskLess,
+    /// Nothing asks but what [`StillAsk`] keeps: commands, installs, pushes,
+    /// pull requests, connectors' write tools and the browser run as the user.
+    RunEverything,
+}
+
+impl ApprovalMode {
+    pub fn is_ask(&self) -> bool {
+        *self == ApprovalMode::Ask
+    }
+}
+
+/// What still asks in [`ApprovalMode::RunEverything`]: one set for the host,
+/// changed only from the desktop (`approval.set_still_ask`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StillAsk {
+    /// A force-push, which can drop commits on the remote.
+    pub force_push: bool,
+    /// Commands that sign in, change a CLI's login or read secrets
+    /// (`gh auth`, `aws configure`, `op`, `gpg`, …).
+    pub secrets: bool,
+    /// Installing a tool, whose package scripts run as the user.
+    pub install: bool,
+}
+
+impl Default for StillAsk {
+    fn default() -> Self {
+        StillAsk { force_push: true, secrets: true, install: false }
+    }
+}
+
+/// `session.set_approval_mode`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionApprovalModeParams {
+    pub session_id: String,
+    pub mode: ApprovalMode,
+    /// The user has seen the warning: the first `run_everything` on a host is
+    /// refused with `codes::CONFIRMATION_REQUIRED` until it comes with this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirmed: bool,
+}
+
+/// `approval.settings` and `approval.set_still_ask`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ApprovalSettings {
+    pub still_ask: StillAsk,
+    /// Someone confirmed the warning on this host already, so clients switch
+    /// to `run_everything` without showing it.
+    pub run_everything_confirmed: bool,
 }
 
 /// A pull request a session opened.

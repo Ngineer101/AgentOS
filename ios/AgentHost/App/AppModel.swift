@@ -228,6 +228,8 @@ final class AppModel: ObservableObject {
     /// keys, no network.
     private(set) var isDemo = false
     private var demoHostName: String?
+    /// Demo mode: the Run Everything warning was confirmed once.
+    private var demoRunEverythingConfirmed = false
 
     init() {
         #if DEBUG
@@ -1191,6 +1193,42 @@ final class AppModel: ObservableObject {
             transcripts[sessionId] = Transcript(sessionId: sessionId)
         }
         await subscribe(sessionId)
+    }
+
+    /// Whether the session's approval mode can be changed here: the host
+    /// knows modes (protocol 22) and the session isn't a run of an
+    /// automation (those ask as their automation says).
+    func canSetApprovalMode(_ s: SessionInfo) -> Bool {
+        guard s.automationId == nil, !SessionStateName.isTerminal(s.state) else { return false }
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.approvalModeProtocolVersion
+    }
+
+    /// Change how much a session asks first. Returns false, changing
+    /// nothing, when the host wants its warning confirmed first (the first
+    /// Run Everything on that host): show it, then call again with
+    /// `confirmed`.
+    func setApprovalMode(_ sessionId: String, _ mode: ApprovalMode, confirmed: Bool = false) async throws -> Bool {
+        #if DEBUG
+        if isDemo, var s = session(sessionId) {
+            if mode == .runEverything && !confirmed && !demoRunEverythingConfirmed { return false }
+            if mode == .runEverything { demoRunEverythingConfirmed = true }
+            s.approvalModeRaw = mode == .ask ? nil : mode.rawValue
+            upsert(s)
+            return true
+        }
+        #endif
+        var params: [String: Any] = ["session_id": sessionId, "mode": mode.rawValue]
+        if confirmed { params["confirmed"] = true }
+        do {
+            let s: SessionInfo = try await call(RPC.sessionSetApprovalMode, params)
+            upsert(s)
+            return true
+        } catch let AgentHostError.Rpc(code, _, _) where code == RPC.errorConfirmationRequired {
+            return false
+        }
     }
 
     /// Make a login the default for new sessions in a workspace (`agent` nil

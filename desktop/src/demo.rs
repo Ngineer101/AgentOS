@@ -151,6 +151,7 @@ fn base(s: &mut App) {
         pull_request: None,
         pinned_at: None,
         queue_paused: false,
+        approval_mode: Default::default(),
         automation_id: None,
     };
     s.sessions = vec![
@@ -548,6 +549,7 @@ fn automations_screen(s: &mut App, id: &str) {
         pull_request: None,
         pinned_at: None,
         queue_paused: false,
+        approval_mode: Default::default(),
     };
     s.sessions.push(run_session("ses_r3", "auto_deps", "Upgrade dependencies", 21 * H));
     s.sessions.push(run_session("ses_r4", "auto_sentry", "Investigate Sentry alerts", 2 * H));
@@ -1179,6 +1181,7 @@ fn subagents(s: &mut App) {
             pull_request: None,
             pinned_at: None,
             queue_paused: false,
+            approval_mode: Default::default(),
             automation_id: None,
         },
     );

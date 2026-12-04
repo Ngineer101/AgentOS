@@ -6557,3 +6557,99 @@ fn files_dropped_on_the_window_attach_to_the_message() {
     ui.frame(0.016);
     assert_eq!(count(&mut ui), 0);
 }
+
+/// The composer's approval-mode control: a grey shield that opens the mode menu, the one-time
+/// warning when the host asks for it, then the orange chip and the sidebar bolt in Run
+/// everything. Automations' runs get no control.
+#[test]
+fn the_approval_mode_chip_menu_warning_and_bolts() {
+    use crate::bridge::{FromHost, Tag};
+    use crate::look::Look;
+    use agenthost_proto::jsonrpc::{codes, RpcError};
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+        ui.update(move |s, _| {
+            s.look = look;
+            f(s);
+            let cur = s.current().unwrap().session_id.clone();
+            let x = s.sessions.iter_mut().find(|x| x.session_id == cur).unwrap();
+            x.state = SessionState::Idle;
+            x.automation_id = None;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        let sid = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let s2 = sid.clone();
+        ui.update_if(move |s, _| {
+            *s2.borrow_mut() = s.current().unwrap().session_id.clone();
+            false
+        });
+        let sid = sid.borrow().clone();
+        let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+            let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{look:?}: {key} is not on screen"));
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            ui.frame(0.016);
+            ui.frame(0.016);
+        };
+        let reply = |ui: &mut rune::Runtime<model::App>, result: Result<serde_json::Value, RpcError>| {
+            let sid = sid.clone();
+            ui.update(move |s, _| s.apply(FromHost::Reply { tag: Tag::ApprovalMode(sid), result }));
+            ui.frame(0.016);
+            ui.frame(0.016);
+        };
+
+        assert!(ui.find("approval-chip").is_some(), "{look:?}: the control is in the composer");
+        assert!(ui.find(&format!("bolt-{sid}")).is_none(), "{look:?}");
+        click(&mut ui, "approval-chip");
+        for k in ["approval-menu", "approval-ask", "approval-ask-less", "approval-run-everything"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k}");
+        }
+        click(&mut ui, "approval-run-everything");
+        assert!(ui.find("approval-menu").is_none(), "{look:?}: picking closes the menu");
+
+        // The host wants the warning seen first: it shows, and Cancel leaves the mode alone.
+        reply(&mut ui, Err(RpcError::new(codes::CONFIRMATION_REQUIRED, "confirm first")));
+        assert!(ui.find("run-everything-alert").is_some(), "{look:?}");
+        click(&mut ui, "cancel-run-everything");
+        assert!(ui.find("run-everything-alert").is_none(), "{look:?}");
+
+        // Confirmed: the host answers with the session in Run everything.
+        reply(&mut ui, Err(RpcError::new(codes::CONFIRMATION_REQUIRED, "confirm first")));
+        click(&mut ui, "confirm-run-everything");
+        assert!(ui.find("run-everything-alert").is_none(), "{look:?}");
+        let s3 = sid.clone();
+        let mut updated = None;
+        let cell = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let c2 = cell.clone();
+        ui.update_if(move |s, _| {
+            let mut x = s.session(&s3).unwrap().clone();
+            x.approval_mode = ApprovalMode::RunEverything;
+            *c2.borrow_mut() = Some(x);
+            false
+        });
+        if let Some(x) = cell.borrow().clone() {
+            updated = Some(serde_json::to_value(x).unwrap());
+        }
+        reply(&mut ui, Ok(updated.unwrap()));
+        assert!(ui.find(&format!("bolt-{sid}")).is_some(), "{look:?}: the sidebar shows the bolt");
+        let r = std::rc::Rc::new(std::cell::Cell::new(None));
+        let r2 = r.clone();
+        let s4 = sid.clone();
+        ui.update_if(move |s, _| {
+            r2.set(s.session(&s4).map(|x| x.approval_mode));
+            false
+        });
+        assert_eq!(r.get(), Some(ApprovalMode::RunEverything), "{look:?}");
+
+        // An automation's run: no control.
+        let s5 = sid.clone();
+        ui.update(move |s, _| s.sessions.iter_mut().find(|x| x.session_id == s5).unwrap().automation_id = Some("aut_x".into()));
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("approval-chip").is_none(), "{look:?}");
+    }
+}

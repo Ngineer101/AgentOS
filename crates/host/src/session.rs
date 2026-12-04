@@ -257,6 +257,7 @@ impl SessionManager {
             pull_request: None,
             pinned_at: None,
             queue_paused: false,
+            approval_mode: Default::default(),
             automation_id: None,
             state: SessionState::Created,
             state_reason: None,
@@ -433,6 +434,39 @@ impl SessionManager {
                 .map_err(|e| RpcError::internal(e.to_string()))?;
         }
         let s = self.get(session_id)?;
+        self.ctx.bus.publish(BusMsg::SessionChanged(s.clone()));
+        Ok(s)
+    }
+
+    /// `session.set_approval_mode`. The first Run everything on this host
+    /// needs `confirmed` (the client shows its warning, then asks again);
+    /// after that it just switches.
+    pub fn set_approval_mode(&self, p: &SessionApprovalModeParams) -> Result<Session, RpcError> {
+        let s = self.get(&p.session_id)?;
+        if s.automation_id.is_some() && !p.mode.is_ask() {
+            return Err(RpcError::invalid_state("a run of an automation asks as its automation says"));
+        }
+        if p.mode == ApprovalMode::RunEverything && s.approval_mode != p.mode {
+            let key = crate::mcp::RUN_EVERYTHING_CONFIRMED_KEY;
+            let confirmed = self.ctx.store.setting_get::<bool>(key).ok().flatten().unwrap_or(false);
+            if !confirmed && !p.confirmed {
+                return Err(RpcError::new(
+                    agenthost_proto::jsonrpc::codes::CONFIRMATION_REQUIRED,
+                    "confirm running everything without asking first",
+                ));
+            }
+            if !confirmed {
+                self.ctx.store.setting_set(key, &true).map_err(|e| RpcError::internal(e.to_string()))?;
+            }
+        }
+        if s.approval_mode != p.mode {
+            self.ctx
+                .store
+                .session_set_approval_mode(&p.session_id, p.mode)
+                .map_err(|e| RpcError::internal(e.to_string()))?;
+            self.ctx.audit.log("session.approval_mode", json!({"session_id": p.session_id, "mode": p.mode}));
+        }
+        let s = self.get(&p.session_id)?;
         self.ctx.bus.publish(BusMsg::SessionChanged(s.clone()));
         Ok(s)
     }
