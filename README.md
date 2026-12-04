@@ -8,34 +8,14 @@ or an iOS app; the phone reaches your machine through a relay you deploy
 yourself, which only ever carries ciphertext. Your code, transcripts and
 credentials stay on your machine.
 
-> **Status:** early, and built for one person's own use. It's developed
-> mainly on Linux; macOS and the iOS app have had less testing.
-> [docs/status.md](docs/status.md) records what has been verified and how.
-> Expect rough edges.
-
 The commands (`agenthost`, `agenthostd`), settings (`AGENTHOST_*`) and folders
 keep the project's earlier name, agenthost.
 
 ## How it works
 
-```
- ┌───────────── your computer ─────────────┐
- │                                         │
- │  desktop app ─┐                         │
- │               ├─ Unix socket ─┐         │        ┌──────────────────┐
- │  agenthost ───┘  (CLI)        │         │        │  relay           │      ┌────────┐
- │                               ▼         │  wss   │  (Cloudflare     │ wss  │ iPhone │
- │                          agenthostd ────┼───────►│  Worker, yours)  │◄─────┤  app   │
- │                               │         │        └──────────────────┘      └────────┘
- │             ┌─────────────────┼──────┐  │         forwards end-to-end
- │             ▼                 ▼      ▼  │         encrypted frames only
- │         sandbox           sandbox  ...  │
- │      claude-agent-acp     codex-acp     │
- │             │                 │         │
- │             └── egress proxy ─┘         │
- │                 (allow-list)            │
- └─────────────────────────────────────────┘
-```
+<p align="center">
+  <img src="assets/architecture.svg" alt="How AgentOS fits together: desktop and CLI talk to agenthostd over a Unix socket; agents run in OS sandboxes behind an allow-list proxy; the host dials out to your relay, which forwards end-to-end encrypted frames to the iPhone app and other computers" width="100%">
+</p>
 
 - **The host never runs its own agent loop.** Each CLI runs as shipped,
   driven over the [Agent Client Protocol](https://agentclientprotocol.com)
@@ -136,33 +116,6 @@ Cloudflare account? `agenthostd dev-relay` runs one locally for testing.
 There is no App Store build; you build it yourself on a Mac with Xcode,
 XcodeGen and rustup. See [ios/README.md](ios/README.md), including the
 optional push-notification setup (needs a paid Apple Developer account).
-
-## Documentation
-
-| | |
-| --- | --- |
-| [docs/usage.md](docs/usage.md) | Quick tasks, projects, several logins per agent, notifications, notes, workspace memory, automations and webhooks |
-| [docs/security.md](docs/security.md) | The security model in full |
-| [docs/relay-protocol.md](docs/relay-protocol.md) | The relay wire protocol, pairing and tunnels |
-| [docs/status.md](docs/status.md) | What has been verified, how, and the known limits |
-| [desktop/README.md](desktop/README.md) | The desktop app |
-| [ios/README.md](ios/README.md) | Building and running the iOS app |
-| [relay/README.md](relay/README.md) | Deploying and testing the relay |
-
-## Repository layout
-
-| Path | What |
-| --- | --- |
-| `crates/proto` | Shared protocol: JSON-RPC types, method/capability table, and the Noise tunnel (pairing, handshakes, framing). One implementation for host, CLI and (via bindings) iOS |
-| `crates/host` | `agenthostd`: session manager, ACP client, sandbox launcher, egress proxy, MCP gateway, SQLite event log, relay connector, dev relay |
-| `crates/cli` | `agenthost`: the command-line client (everything the desktop can do), also usable as a paired remote device |
-| `crates/ffi` | UniFFI bindings to the protocol code for the iOS app |
-| `crates/fake-agent` | A scripted ACP agent for tests |
-| `desktop/` | The desktop app ([Rune](https://github.com/anomalyco/rune)), its own Cargo workspace |
-| `ios/` | The SwiftUI iOS app |
-| `relay/` | The relay: a Cloudflare Worker with one Durable Object per host |
-| `website/` | The landing page and basic docs: static files served by a Cloudflare Worker |
-| `scripts/` | Install and development scripts |
 
 ## Development
 
