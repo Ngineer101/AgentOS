@@ -57,6 +57,12 @@ private struct SessionScreen: View {
     @State private var resuming = false
     /// The host wants the Run Everything warning confirmed (once per host).
     @State private var confirmRunEverything = false
+    /// Whether the transcript is currently pinned to its latest message.
+    @State private var pinnedToBottom = true
+    /// How many grouped transcript items are rendered in the eager `VStack`
+    /// (older items sit behind a "Show earlier messages" button so huge
+    /// sessions stay fast without relying on `LazyVStack` height estimates).
+    @State private var visibleItemLimit = 80
 
     private var session: SessionInfo? { model.session(sessionId) }
     private var rows: [TranscriptRow] { buildRows(model.transcripts[sessionId]?.events ?? []) }
@@ -720,9 +726,9 @@ private struct SessionScreen: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .startsAtBottom()
-            .pinsToBottom(proxy)
+            .pinsToBottom(proxy, pinned: $pinnedToBottom)
             .modifier(FollowsBottom(
-                proxy: proxy, rowCount: rows.count,
+                proxy: proxy, pinned: $pinnedToBottom, rowCount: rows.count,
                 streamingText: model.streaming[sessionId]?.text,
                 pendingCount: pending.count, working: working))
             .onDrop(of: [UTType.image, .fileURL, .data], isTargeted: $dropTargeted, perform: attachDropped)
@@ -745,9 +751,19 @@ private struct SessionScreen: View {
     /// The transcript itself: status cards, rows, what is streaming and
     /// pending, and the bottom anchor `scrollToBottom` aims at. Kept out of
     /// `body` so the compiler type-checks it on its own.
+    ///
+    /// Uses an eager `VStack` (bounded to the latest `visibleItemLimit` grouped
+    /// items) rather than `LazyVStack`: `LazyVStack` guesses heights for
+    /// unmeasured rows above the viewport, which on heterogeneous transcripts
+    /// (tall Markdown replies mixed with 1-line tool summaries) causes
+    /// `defaultScrollAnchor(.bottom)` / `scrollTo("bottom")` to overshoot into
+    /// a blank black area until the user manually scrolls up.
     @ViewBuilder
     private func transcript(_ rows: [TranscriptRow], working: String?) -> some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
+        let allItems = groupActivity(rows)
+        let hiddenCount = max(0, allItems.count - visibleItemLimit)
+        let visibleItems = hiddenCount > 0 ? Array(allItems.suffix(visibleItemLimit)) : allItems
+        VStack(alignment: .leading, spacing: 14) {
             if model.showsConnectionStatus {
                 ConnectionStatusRow().statusCard()
             }
@@ -779,7 +795,18 @@ private struct SessionScreen: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
             }
-            ForEach(groupActivity(rows)) { item in
+            if hiddenCount > 0 {
+                Button {
+                    visibleItemLimit += 80
+                } label: {
+                    Label("Show earlier messages (\(hiddenCount))", systemImage: "arrow.up")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+            }
+            ForEach(visibleItems) { item in
                 switch item {
                 case let .row(row):
                     TranscriptRowView(sessionId: sessionId, row: row, onApproval: { a in approvalShown = a },
@@ -2353,7 +2380,7 @@ struct SideQuestionsSheet: View {
     private func conversation(_ c: SideConversation) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     Text("Asked in a fork of the conversation. The session carries on undisturbed.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -2885,36 +2912,54 @@ enum DemoMenuOpener {
 #endif
 
 /// Keeps the transcript on its last message as rows, streamed text and
-/// sent prompts arrive.
+/// sent prompts arrive, while respecting when the reader scrolls up.
 private struct FollowsBottom: ViewModifier {
     let proxy: ScrollViewProxy
+    @Binding var pinned: Bool
     let rowCount: Int
     let streamingText: String?
     let pendingCount: Int
     let working: String?
 
+    @State private var appearedAt: Date?
+
+    /// True right after opening a session, while `events.subscribe` replays
+    /// historical events one notification at a time: jump immediately instead
+    /// of queuing overlapping animations that pause `PinsToBottom`.
+    private var isInitialReplay: Bool {
+        appearedAt.map { Date().timeIntervalSince($0) < 0.75 } ?? true
+    }
+
     func body(content: Content) -> some View {
         content
             .onChange(of: rowCount) { old, new in
-                // A message or two arriving glides into view; the
-                // transcript loading (or a backlog replaying) jumps
-                // straight to its end instead of animating from the top.
-                proxy.scrollToBottom(animated: old > 0 && new - old <= 2)
+                guard pinned || old == 0 else { return }
+                let animate = !isInitialReplay && old > 0 && new - old <= 2
+                proxy.scrollToBottom(animated: animate)
             }
             .onChange(of: streamingText) { _, _ in
+                guard pinned else { return }
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
-            // Sent: the message and "Working…" come into view at once.
-            .onChange(of: pendingCount) { _, _ in
-                proxy.scrollToBottom(animated: true)
+            // Sent: always re-pin so the new message and "Working…" come into view.
+            .onChange(of: pendingCount) { old, new in
+                if new > old { pinned = true }
+                guard pinned else { return }
+                proxy.scrollToBottom(animated: !isInitialReplay)
             }
             .onChange(of: working) { _, _ in
-                proxy.scrollToBottom(animated: true)
+                guard pinned else { return }
+                proxy.scrollToBottom(animated: !isInitialReplay)
             }
             .onAppear {
+                appearedAt = Date()
+                pinned = true
                 // onAppear runs before the first layout, when scrollTo has
                 // nothing to scroll; wait a turn so it lands.
-                DispatchQueue.main.async { proxy.scrollToBottom(animated: false) }
+                let isPinned = $pinned
+                DispatchQueue.main.async {
+                    if isPinned.wrappedValue { proxy.scrollToBottom(animated: false) }
+                }
             }
     }
 }
@@ -2926,10 +2971,6 @@ extension ScrollViewProxy {
             withAnimation { scrollTo("bottom", anchor: .bottom) }
         } else {
             scrollTo("bottom", anchor: .bottom)
-            // A LazyVStack only measures rows as they come on screen, so a
-            // long jump can stop short of the end; once they're measured a
-            // second pass finishes it.
-            DispatchQueue.main.async { scrollTo("bottom", anchor: .bottom) }
         }
     }
 }
@@ -2951,29 +2992,42 @@ extension View {
     @ViewBuilder
     func pinsToBottom(_ proxy: ScrollViewProxy) -> some View {
         if #available(iOS 18, *) {
-            modifier(PinsToBottom(proxy: proxy))
+            modifier(OwnedPinsToBottom(proxy: proxy))
+        } else {
+            self
+        }
+    }
+
+    /// Holds a conversation on its last message while `pinned` is true,
+    /// exposing `pinned` so `FollowsBottom` respects manual scroll-up.
+    @ViewBuilder
+    func pinsToBottom(_ proxy: ScrollViewProxy, pinned: Binding<Bool>) -> some View {
+        if #available(iOS 18, *) {
+            modifier(PinsToBottom(proxy: proxy, pinned: pinned))
         } else {
             self
         }
     }
 }
 
-/// Keeps a scroll view at its end until the reader scrolls away from it.
-///
-/// A LazyVStack guesses the height of rows it hasn't drawn, so a jump to the
-/// end of a long transcript lands where the guesses put it. When the rows
-/// there are drawn and turn out shorter (a folded "Ran 3 commands" line
-/// next to long answers throws the guess off), the content shrinks under
-/// the view and leaves it past the last message, on a black screen, until
-/// the reader scrolls up. Scrolling to the end again a turn later isn't
-/// enough, since rows can take longer than that to be measured. So while
-/// the reader is at the end, every change in the content's height (rows
-/// measured, a status card going, the keyboard) scrolls back to it.
+@available(iOS 18, *)
+private struct OwnedPinsToBottom: ViewModifier {
+    let proxy: ScrollViewProxy
+    @State private var pinned = true
+
+    func body(content: Content) -> some View {
+        content.modifier(PinsToBottom(proxy: proxy, pinned: $pinned))
+    }
+}
+
+/// Keeps a scroll view at its end until the reader scrolls away from it,
+/// re-anchoring whenever content, container, or bottom inset (keyboard /
+/// composer bar) changes while pinned.
 @available(iOS 18, *)
 private struct PinsToBottom: ViewModifier {
     let proxy: ScrollViewProxy
     /// At the end, or not yet scrolled away from it by the reader.
-    @State private var pinned = true
+    @Binding var pinned: Bool
     @State private var phase: ScrollPhase = .idle
     @State private var gap: CGFloat = 0
 
@@ -2983,18 +3037,26 @@ private struct PinsToBottom: ViewModifier {
     private struct Metrics: Equatable {
         var contentHeight: CGFloat
         var containerHeight: CGFloat
-        /// From the bottom of the view to the end of the content (with its
-        /// bottom inset, where the composer sits): zero at the end, negative
-        /// once the view is past it.
+        var bottomInset: CGFloat
+        /// From the current scroll offset to the true bottom (clamped to
+        /// `-contentInsets.top` for short conversations): zero at the end,
+        /// positive when scrolled up, negative if overshot past the end.
         var gap: CGFloat
     }
 
     func body(content: Content) -> some View {
         content
             .onScrollGeometryChange(for: Metrics.self) { g in
-                Metrics(contentHeight: g.contentSize.height,
-                        containerHeight: g.containerSize.height,
-                        gap: g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY)
+                let maxOffset = max(
+                    -g.contentInsets.top,
+                    g.contentSize.height + g.contentInsets.bottom - g.containerSize.height
+                )
+                return Metrics(
+                    contentHeight: g.contentSize.height,
+                    containerHeight: g.containerSize.height,
+                    bottomInset: g.contentInsets.bottom,
+                    gap: maxOffset - g.contentOffset.y
+                )
             } action: { old, new in
                 gap = new.gap
                 if new.gap <= Self.slack {
@@ -3007,7 +3069,9 @@ private struct PinsToBottom: ViewModifier {
                 guard pinned, phase == .idle else { return }
                 // Not on a gap alone opening above the end: that is the
                 // reader's first drag, before its phase arrives.
-                let resized = new.contentHeight != old.contentHeight || new.containerHeight != old.containerHeight
+                let resized = new.contentHeight != old.contentHeight
+                    || new.containerHeight != old.containerHeight
+                    || new.bottomInset != old.bottomInset
                 if resized || new.gap < -1 {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
@@ -3015,7 +3079,7 @@ private struct PinsToBottom: ViewModifier {
             .onScrollPhaseChange { old, new in
                 phase = new
                 // An animated scroll to the end (a message arriving) can be
-                // cut short by rows measured on the way; finish it.
+                // cut short by layout updates on the way; finish it.
                 if old == .animating, new == .idle, pinned, abs(gap) > 1 {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
