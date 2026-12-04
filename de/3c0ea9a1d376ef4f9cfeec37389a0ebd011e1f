@@ -1,0 +1,22 @@
+ios/AgentHost/Assets.xcassets/AgentAntigravity.imageset/antigravity.svg
+  h_7320bc3eb8eb87 1
+ios/AgentHost/Assets.xcassets/AgentClaude.imageset/claude.svg
+  h_7320bc3eb8eb87 1
+ios/AgentHost/Assets.xcassets/AgentCodex.imageset/codex.svg
+  h_7320bc3eb8eb87 1
+ios/AgentHost/Assets.xcassets/AgentCursor.imageset/cursor.svg
+  h_7320bc3eb8eb87 1
+ios/AgentHost/Assets.xcassets/AgentOpenCode.imageset/opencode.svg
+  h_7320bc3eb8eb87 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "de3c0ea9a1d376ef4f9cfeec37389a0ebd011e1f",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
