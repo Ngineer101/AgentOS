@@ -6653,3 +6653,85 @@ fn the_approval_mode_chip_menu_warning_and_bolts() {
         assert!(ui.find("approval-chip").is_none(), "{look:?}");
     }
 }
+
+/// The model popover with many models: no taller than eight rows, a search field focused on
+/// opening that narrows the list, the arrows picking and Return setting the model. With the
+/// demo's four models there is no field.
+#[test]
+fn the_model_popover_scrolls_and_searches_many_models() {
+    use rune::{Key, KeyEvent, Mods};
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [crate::look::Look::Mac, crate::look::Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 800.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+        ui.update(move |s, _| {
+            s.look = look;
+            f(s);
+            s.approvals.clear();
+            s.toggle_model_menu();
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("model-popover").is_some(), "{look:?}: the popover opens");
+        assert!(ui.find("model-search").is_none(), "{look:?}: four models need no search");
+        ui.update(|s, _| s.toggle_model_menu());
+        ui.frame(0.016);
+        assert!(ui.find("model-popover").is_none(), "{look:?}: and closes");
+
+        ui.update(|s, _| {
+            let sess = s.sessions.iter_mut().find(|x| x.session_id == "ses_1").unwrap();
+            let o = sess.config_options.iter_mut().find(|o| o.id == "model").unwrap();
+            for (i, name) in ["Luna", "Astra", "Sol", "Terra", "Pickle"].iter().cycle().take(40).enumerate() {
+                o.options.push(SessionConfigValue { value: format!("m{i:02}"), name: format!("Provider / {name} {i}"), description: None });
+            }
+            s.toggle_model_menu();
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        fn rect(ui: &rune::Runtime<model::App>, k: &str) -> [f32; 4] {
+            ui.presented(k).unwrap_or_else(|| panic!("{k} is not on screen")).0
+        }
+        fn key(ui: &mut rune::Runtime<model::App>, k: Key) {
+            ui.key(KeyEvent { key: k, mods: Mods::default() });
+            ui.frame(0.016);
+            ui.frame(0.016);
+        }
+        let row_h = if look == crate::look::Look::Mac { 30.0 } else { 40.0 };
+        assert!((rect(&ui, "model-m00")[3] - row_h).abs() < 0.5, "{look:?}: a plain row is {row_h} tall");
+        let list = rect(&ui, "model-list");
+        assert!((list[3] - row_h * model::MODEL_ROWS as f32).abs() < 1.0, "{look:?}: the list is {} tall, rows {row_h}", list[3]);
+        let pop = rect(&ui, "model-popover");
+        assert!(pop[1] >= 0.0, "{look:?}: the popover {pop:?} is in the window");
+        assert!(ui.find("model-search").is_some(), "{look:?}: the search field");
+
+        for c in "luna".chars() {
+            key(&mut ui, Key::Text(c.to_string()));
+        }
+        let out = std::rc::Rc::new(std::cell::RefCell::new((String::new(), 0usize)));
+        let o = out.clone();
+        ui.update(move |s, _| *o.borrow_mut() = (s.model_search.text.clone(), s.model_matches().len()));
+        assert_eq!(*out.borrow(), ("luna".to_string(), 8), "{look:?}: typing narrows to the Lunas");
+        assert!(ui.find("model-opus").is_none(), "{look:?}: Opus is hidden");
+        assert!(ui.find("model-m00").is_some() && ui.find("model-m05").is_some(), "{look:?}");
+
+        // Down picks the second Luna, Return sets it and closes.
+        key(&mut ui, Key::Down);
+        key(&mut ui, Key::Enter);
+        let o = out.clone();
+        ui.update(move |s, _| {
+            let cur = model::App::config_option(s.session("ses_1").unwrap(), "model").unwrap().current_value.clone();
+            *o.borrow_mut() = (cur, s.menu.is_some() as usize);
+        });
+        assert_eq!(*out.borrow(), ("m05".to_string(), 0), "{look:?}: the second Luna is set and the popover closed");
+
+        // Escape clears a search first, then closes.
+        ui.update(|s, _| s.toggle_model_menu());
+        ui.frame(0.016);
+        key(&mut ui, Key::Text("zzz".into()));
+        assert!(ui.find("model-none").is_some(), "{look:?}: nothing matches");
+        key(&mut ui, Key::Escape);
+        assert!(ui.find("model-popover").is_some() && ui.find("model-none").is_none(), "{look:?}: Escape cleared the search");
+        key(&mut ui, Key::Escape);
+        assert!(ui.find("model-popover").is_none(), "{look:?}: and then closed");
+    }
+}

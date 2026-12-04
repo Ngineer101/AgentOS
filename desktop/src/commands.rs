@@ -771,7 +771,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.open_memory(None);
         }
         Cmd::Model => {
-            s.menu = if s.menu == Some(Menu::Model) { None } else { Some(Menu::Model) };
+            s.toggle_model_menu();
             if s.menu.is_some() {
                 tx.focus_when_shown("model-popover", true);
             }

@@ -426,6 +426,11 @@ pub fn parse_btw(text: &str) -> Option<&str> {
     Some(rest.trim())
 }
 
+/// How many models the popover shows at once: more scroll.
+pub const MODEL_ROWS: usize = 8;
+/// Past this many models the popover has a search field.
+pub const MODEL_SEARCH_FROM: usize = 6;
+
 /// The key of a command's row in the slash menu.
 pub fn slash_key_of(cmd: &str) -> String {
     format!("slash-{}", cmd.trim_start_matches('/'))
@@ -677,6 +682,10 @@ pub struct App {
     pub menu: Option<Menu>,
     /// The effort slider's stop while it's dragged; the setting changes on release.
     pub effort_drag: Option<usize>,
+    /// What is typed in the model popover's search field, and the model picked with the arrow
+    /// keys for that text.
+    pub model_search: rune::TextEdit,
+    pub model_pick: (String, usize),
     /// Filters the sidebar.
     pub search: TextEdit,
     /// Archived sessions (Settings › Archived), once asked for.
@@ -1113,6 +1122,8 @@ pub fn init() -> App {
         agent_open: None,
         agent_task_open: false,
         effort_drag: None,
+        model_search: rune::TextEdit::new(""),
+        model_pick: (String::new(), 0),
         automations: vec![],
         sel_auto: None,
         runs: HashMap::new(),
@@ -1448,6 +1459,83 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// Open or close the model popover. It opens with an empty search, the field focused when
+    /// there are enough models to search.
+    pub fn toggle_model_menu(&mut self) {
+        self.effort_drag = None;
+        self.menu = if self.menu == Some(Menu::Model) { None } else { Some(Menu::Model) };
+        self.model_search = rune::TextEdit::new("");
+        self.model_pick = (String::new(), 0);
+        if self.menu.is_some() {
+            self.model_search.focused = self.current().and_then(|x| App::config_option(x, "model")).is_some_and(|o| o.options.len() > MODEL_SEARCH_FROM);
+        }
+    }
+
+    /// The open session's models that match what is typed in the popover's search: every word
+    /// in the name, the id or the description, any case.
+    pub fn model_matches(&self) -> Vec<SessionConfigValue> {
+        let Some(o) = self.current().and_then(|x| App::config_option(x, "model")) else { return vec![] };
+        let q = self.model_search.text.to_lowercase();
+        let words: Vec<&str> = q.split_whitespace().collect();
+        o.options
+            .iter()
+            .filter(|v| {
+                let hay = format!("{} {} {}", v.name, v.value, v.description.as_deref().unwrap_or("")).to_lowercase();
+                words.iter().all(|w| hay.contains(w))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Which of `n` matching models is picked: the arrows' pick for this search, else the
+    /// current model when it matches, else the first.
+    pub fn model_picked(&self, list: &[SessionConfigValue]) -> usize {
+        if self.model_pick.0 == self.model_search.text {
+            return self.model_pick.1.min(list.len().saturating_sub(1));
+        }
+        let cur = self.current().and_then(|x| App::config_option(x, "model")).map(|o| o.current_value.clone());
+        list.iter().position(|v| Some(&v.value) == cur.as_ref()).unwrap_or(0)
+    }
+
+    /// A key in the model search field: the arrows pick, Return sets the picked model and
+    /// closes, Escape clears the search and then closes.
+    pub fn model_search_key(&mut self, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+        use rune::Key;
+        let plain = ev.mods == rune::Mods::default();
+        let ctrl = ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+        let list = self.model_matches();
+        let at = self.model_picked(&list);
+        let by = match &ev.key {
+            Key::Down if plain => 1,
+            Key::Up if plain => -1,
+            _ if ctrl && ev.is_command('n') => 1,
+            _ if ctrl && ev.is_command('p') => -1,
+            Key::Enter => {
+                if let (Some(v), Some(sid), Some(id)) = (list.get(at), self.current().map(|x| x.session_id.clone()), self.current().and_then(|x| App::config_option(x, "model")).map(|o| o.id.clone())) {
+                    let val = v.value.clone();
+                    self.set_config(&sid, &id, &val);
+                    self.menu = None;
+                }
+                return true;
+            }
+            Key::Escape => {
+                if self.model_search.text.is_empty() {
+                    self.menu = None;
+                } else {
+                    self.model_search.replace_text("");
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        if !list.is_empty() {
+            let to = (at as i32 + by).rem_euclid(list.len() as i32) as usize;
+            self.model_pick = (self.model_search.text.clone(), to);
+            tx.scroll_into_view_in("model-list", format!("model-{}", list[to].value));
+        }
+        true
     }
 
     pub fn current(&self) -> Option<&Session> {

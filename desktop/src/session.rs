@@ -1040,9 +1040,45 @@ fn model_chip(s: &App, sess: &Session, t: &Theme) -> Option<El> {
         return Some(b);
     }
     Some(b.hover(Color::WHITE.alpha(0.07)).press(Color::WHITE.alpha(0.12)).on_press(|s: &mut App| {
-        s.effort_drag = None;
-        s.menu = if s.menu == Some(Menu::Model) { None } else { Some(Menu::Model) };
+        s.toggle_model_menu();
     }))
+}
+
+/// The model popover's search field: typing narrows the list, the arrows pick, Return sets.
+fn model_search_field(s: &App, t: &Theme) -> El {
+    let mac = t.mac();
+    let input = rune::text_input(&s.model_search, TextStyle::new(t.fs, 400.0).lh((t.fs * 1.3).round()))
+        .single_line()
+        .key("model-search-field")
+        .label("Search models")
+        .grow(1.0)
+        .min_w(0.0)
+        .color(t.text)
+        .placeholder("Search models", t.text3)
+        .caret(t.text, t.accent.alpha(0.35))
+        .on_edit(|s: &mut App| &mut s.model_search)
+        .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| s.model_search_key(ev, tx));
+    let mut field = row()
+        .key("model-search")
+        .w_full()
+        .h(if mac { 26.0 } else { 34.0 })
+        .px(if mac { 8.0 } else { 10.0 })
+        .gap(if mac { 6.0 } else { 8.0 })
+        .center_y()
+        .radius(t.btn_radius)
+        .fill(t.field)
+        .child(icon(&ic::SEARCH, if mac { 12.0 } else { 14.0 }).color(t.text2))
+        .child(input);
+    if mac {
+        field = field.border(0.5, t.field_border);
+    }
+    if !s.model_search.text.is_empty() {
+        field = field.child(row().role("button").label("Clear search").help("Clear search").on_press(|s: &mut App| {
+            s.model_search.replace_text("");
+            s.model_search.focused = true;
+        }).child(icon(&ic::XMARK_CIRCLE, 13.0).color(t.text3)));
+    }
+    field
 }
 
 /// The popover's width.
@@ -1062,18 +1098,33 @@ pub fn model_popover(s: &App, sess: &Session, t: &Theme) -> Vec<El> {
     let mut sections: Vec<El> = vec![];
     let title = |l: &str| text(l.to_string()).font(TextStyle::new(if mac { 11.0 } else { 12.5 }, MEDIUM)).color(if mac { t.text3 } else { t.text2 });
     if let Some(o) = App::config_option(sess, "model") {
-        let mut list = col().key("model-list").w_full().gap(if mac { 0.0 } else { 2.0 }).role("listbox").label(o.name.clone()).focus_group();
-        for v in &o.options {
+        let found = s.model_matches();
+        let searching = o.options.len() > crate::model::MODEL_SEARCH_FROM;
+        let picked = if searching { Some(s.model_picked(&found)) } else { None };
+        let row_h = if mac { 30.0 } else { 40.0 };
+        // No taller than the slash menu: a longer list scrolls.
+        let mut list = col()
+            .key("model-list")
+            .w_full()
+            .max_h(row_h * crate::model::MODEL_ROWS as f32)
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .gap(0.0)
+            .role("listbox")
+            .label(o.name.clone())
+            .focus_group();
+        for (i, v) in found.iter().enumerate() {
             let on = v.value == o.current_value;
             let (sid, id, val) = (sid.clone(), o.id.clone(), v.value.clone());
-            let mut names = col().grow(1.0).min_w(0.0).gap(1.0).child(text(v.name.clone()).font(TextStyle::new(if mac { 13.0 } else { 14.5 }, 400.0)).color(t.text));
+            let mut names = col().grow(1.0).min_w(0.0).gap(1.0).child(text(v.name.clone()).font(TextStyle::new(if mac { 13.0 } else { 14.5 }, 400.0)).color(t.text).truncate());
             if let Some(d) = &v.description {
                 names = names.child(text(clip(d, 48)).font(TextStyle::new(if mac { 11.0 } else { 12.5 }, 400.0)).color(t.text2).truncate());
             }
             let mut r = row()
                 .key(format!("model-{}", v.value))
                 .w_full()
-                .min_h(if mac { 30.0 } else { 40.0 })
+                .min_h(row_h)
                 .px(if mac { 8.0 } else { 10.0 })
                 .py(if mac { 4.0 } else { 5.0 })
                 .gap(10.0)
@@ -1089,10 +1140,20 @@ pub fn model_popover(s: &App, sess: &Session, t: &Theme) -> Vec<El> {
                     s.set_config(&sid, &id, &val);
                 })
                 .child(names);
+            if picked == Some(i) {
+                r = r.fill(Color::WHITE.alpha(0.10));
+            }
             r = r.child(if on { icon(&ic::CHECK, 14.0).color(t.accent) } else { el().size(14.0, 14.0) });
             list = list.child(r);
         }
-        sections.push(col().w_full().gap(if mac { 4.0 } else { 6.0 }).child(title(&o.name).px(if mac { 8.0 } else { 10.0 })).child(list));
+        if found.is_empty() {
+            list = list.child(row().key("model-none").w_full().h(row_h * 1.5).center().child(t.small(format!("No model matches “{}”", s.model_search.text.trim()))));
+        }
+        let mut sec = col().w_full().gap(if mac { 4.0 } else { 6.0 }).child(title(&o.name).px(if mac { 8.0 } else { 10.0 }));
+        if searching {
+            sec = sec.child(model_search_field(s, t));
+        }
+        sections.push(sec.child(list));
     }
     if let Some(o) = App::config_option(sess, "thought_level") {
         sections.push(effort_section(s, &sid, o, w - 2.0 * (pad + inset), t).px(inset));
