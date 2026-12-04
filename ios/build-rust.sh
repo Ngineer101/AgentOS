@@ -3,6 +3,7 @@
 #
 #   ios/build-rust.sh            # release build (default)
 #   PROFILE=debug ios/build-rust.sh
+#   SIMULATOR_ONLY=1 PROFILE=debug ios/build-rust.sh   # fast CI / simulator build
 #
 # Produces:
 #   ios/Frameworks/AgentHostFFI.xcframework   static libs for device + simulator
@@ -21,7 +22,11 @@ PROFILE="${PROFILE:-release}"
 CRATE=agenthost-ffi
 LIB=libagenthost_ffi.a
 MODULE=agenthost_ffiFFI
-TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim)
+if [[ "${SIMULATOR_ONLY:-0}" == "1" ]]; then
+  TARGETS=(aarch64-apple-ios-sim)
+else
+  TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim)
+fi
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 
 if [[ "$PROFILE" == "release" ]]; then

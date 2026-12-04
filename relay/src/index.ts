@@ -1,4 +1,4 @@
-import { register, type PushEnv } from "./push";
+import { parseRegister, type PushEnv } from "./push";
 import { jsonResponse, RelayObject } from "./relay";
 
 export { RelayObject };
@@ -18,7 +18,21 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("ok");
 
-    if (url.pathname === "/v1/push/register") return register(request, env);
+    if (url.pathname === "/v1/push/register") {
+      // Validate payload, topic and APNs key once here before routing into the
+      // host's Durable Object, which checks host authorization and rate-limits.
+      const parsed = await parseRegister(request, env);
+      if (!parsed.ok) return parsed.response;
+      const forward = new Request(`${url.origin}/v1/push/${parsed.relayId}/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: parsed.token,
+          environment: parsed.environment,
+        }),
+      });
+      return env.RELAY.get(env.RELAY.idFromName(parsed.relayId)).fetch(forward);
+    }
     const send = PUSH_SEND_ROUTE.exec(url.pathname);
     if (send) {
       if (!RELAY_ID.test(send[1]!)) return jsonResponse(400, { reason: "BadRelayId" });

@@ -23,7 +23,7 @@ use agenthost_proto::methods as m;
 use agenthost_proto::*;
 use anyhow::{anyhow, bail, Context as _, Result};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -124,7 +124,7 @@ pub struct Gateway {
     regs: Mutex<HashMap<String, SessionReg>>,
     approvals: Mutex<HashMap<String, Pending>>,
     waiting: Mutex<HashMap<String, usize>>,
-    remotes: tokio::sync::Mutex<HashMap<String, RemoteSession>>,
+    remotes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<RemoteSession>>>>,
     http: reqwest::Client,
     /// OAuth flows waiting for their browser redirect.
     oauth: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
@@ -452,7 +452,7 @@ impl Gateway {
             regs: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
-            remotes: tokio::sync::Mutex::new(HashMap::new()),
+            remotes: Mutex::new(HashMap::new()),
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(120))
                 .user_agent(concat!("agenthost/", env!("CARGO_PKG_VERSION")))
@@ -597,16 +597,16 @@ impl Gateway {
                     .unwrap();
             }
         }
-        let body = match req.into_body().collect().await {
+        let body = match Limited::new(req.into_body(), 4 * 1024 * 1024).collect().await {
             Ok(b) => b.to_bytes(),
+            Err(e) if e.downcast_ref::<LengthLimitError>().is_some() => {
+                return resp(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    json!({"error": "request too large"}),
+                );
+            }
             Err(_) => return resp(StatusCode::BAD_REQUEST, json!({"error": "bad body"})),
         };
-        if body.len() > 4 * 1024 * 1024 {
-            return resp(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                json!({"error": "request too large"}),
-            );
-        }
         let msg: Value = match serde_json::from_slice(&body) {
             Ok(v) => v,
             Err(e) => {
@@ -1677,60 +1677,80 @@ impl Gateway {
         Ok((status, sid, value, headers))
     }
 
+    fn remote_entry(&self, connector_id: &str) -> Arc<tokio::sync::Mutex<RemoteSession>> {
+        self.remotes
+            .lock()
+            .unwrap()
+            .entry(connector_id.to_string())
+            .or_default()
+            .clone()
+    }
+
     /// One request to a connector, initializing (and re-initializing) its MCP session.
     async fn remote_call(&self, c: &ConnectorRow, method: &str, params: Value) -> Result<Value> {
         for attempt in 0..2 {
             let auth = self.auth_header(c).await?;
-            let mut remotes = self.remotes.lock().await;
-            let rs = remotes.entry(c.connector_id.clone()).or_default().clone();
-            let mut rs = rs;
-            if !rs.initialized {
-                let init = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
-                    "protocolVersion": MCP_PROTOCOL, "capabilities": {},
-                    "clientInfo": {"name": "agenthost", "version": env!("CARGO_PKG_VERSION")}}});
-                let (status, sid, v, headers) = self.post(c, &init, None, auth.as_deref()).await?;
-                if status == reqwest::StatusCode::UNAUTHORIZED {
-                    drop(remotes);
-                    if attempt == 0
-                        && c.auth == ConnectorAuth::Oauth
-                        && self.force_refresh(c).await.is_ok()
-                    {
-                        continue;
+            // Lock only this connector while initializing so a slow or hung
+            // server never stalls calls to other connectors.
+            let entry = self.remote_entry(&c.connector_id);
+            let session_id = {
+                let mut rs = entry.lock().await;
+                if !rs.initialized {
+                    let init = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
+                        "protocolVersion": MCP_PROTOCOL, "capabilities": {},
+                        "clientInfo": {"name": "agenthost", "version": env!("CARGO_PKG_VERSION")}}});
+                    let (status, sid, v, headers) =
+                        self.post(c, &init, None, auth.as_deref()).await?;
+                    if status == reqwest::StatusCode::UNAUTHORIZED {
+                        drop(rs);
+                        if attempt == 0
+                            && c.auth == ConnectorAuth::Oauth
+                            && self.force_refresh(c).await.is_ok()
+                        {
+                            continue;
+                        }
+                        let _ = headers;
+                        bail!(NeedsSignIn);
                     }
-                    let _ = headers;
-                    bail!(NeedsSignIn);
+                    if !status.is_success() {
+                        bail!("initialize failed: HTTP {status}");
+                    }
+                    if let Some(e) = v.as_ref().and_then(|v| v.get("error")) {
+                        bail!("initialize failed: {e}");
+                    }
+                    rs.session_id = sid;
+                    let _ = self
+                        .post(
+                            c,
+                            &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+                            rs.session_id.as_deref(),
+                            auth.as_deref(),
+                        )
+                        .await;
+                    rs.initialized = true;
                 }
-                if !status.is_success() {
-                    bail!("initialize failed: HTTP {status}");
-                }
-                if let Some(e) = v.as_ref().and_then(|v| v.get("error")) {
-                    bail!("initialize failed: {e}");
-                }
-                rs.session_id = sid;
-                let _ = self
-                    .post(
-                        c,
-                        &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-                        rs.session_id.as_deref(),
-                        auth.as_deref(),
-                    )
-                    .await;
-                rs.initialized = true;
-                remotes.insert(c.connector_id.clone(), rs.clone());
-            }
-            drop(remotes);
+                rs.session_id.clone()
+            };
             let id = rand::random::<u32>() as i64;
             let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
             let (status, _, v, _) = self
-                .post(c, &body, rs.session_id.as_deref(), auth.as_deref())
+                .post(c, &body, session_id.as_deref(), auth.as_deref())
                 .await?;
-            if status == reqwest::StatusCode::NOT_FOUND && rs.session_id.is_some() && attempt == 0 {
-                // The server forgot our session: start a new one.
-                self.remotes.lock().await.remove(&c.connector_id);
+            if status == reqwest::StatusCode::NOT_FOUND && session_id.is_some() && attempt == 0 {
+                // The server forgot our session: start a new one (only reset if
+                // another caller hasn't already re-initialized it).
+                let mut rs = entry.lock().await;
+                if rs.session_id == session_id {
+                    *rs = RemoteSession::default();
+                }
                 continue;
             }
             if status == reqwest::StatusCode::UNAUTHORIZED {
-                self.remotes.lock().await.remove(&c.connector_id);
+                let mut rs = entry.lock().await;
+                if rs.session_id == session_id {
+                    *rs = RemoteSession::default();
+                }
+                drop(rs);
                 if attempt == 0
                     && c.auth == ConnectorAuth::Oauth
                     && self.force_refresh(c).await.is_ok()
@@ -1997,7 +2017,7 @@ impl Gateway {
                 match outcome {
                     Ok(()) => {
                         c.auth = ConnectorAuth::Oauth;
-                        gw.remotes.lock().await.remove(&cid);
+                        gw.remotes.lock().unwrap().remove(&cid);
                         gw.refresh_tools(&mut c).await;
                     }
                     Err(e) => {
@@ -2411,7 +2431,7 @@ impl ConnectorAdmin for Arc<Gateway> {
                 }
                 let _ = self.secrets.delete(&secret_name(&c.connector_id, "token"));
                 let _ = self.secrets.delete(&secret_name(&c.connector_id, "oauth"));
-                self.remotes.lock().await.remove(&c.connector_id);
+                self.remotes.lock().unwrap().remove(&c.connector_id);
                 self.ctx
                     .store
                     .connector_remove(&c.connector_id)
@@ -2421,7 +2441,7 @@ impl ConnectorAdmin for Arc<Gateway> {
             m::CONNECTOR_REFRESH => {
                 let id: IdParams = serde_json::from_value(p).map_err(bad)?;
                 let mut c = self.get(&id.id)?;
-                self.remotes.lock().await.remove(&c.connector_id);
+                self.remotes.lock().unwrap().remove(&c.connector_id);
                 self.refresh_tools(&mut c).await;
                 self.view(&c)
             }
@@ -2547,5 +2567,102 @@ mod tests {
             ToolKind::Write
         );
         assert_eq!(classify(&json!({})), ToolKind::Write);
+    }
+
+    #[tokio::test]
+    async fn slow_connector_initialize_does_not_block_other_connectors() {
+        use hyper::server::conn::http1;
+        use hyper::service::service_fn;
+        use hyper_util::rt::TokioIo;
+
+        async fn serve_mcp(delay: Duration) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                while let Ok((tcp, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| async move {
+                            let bytes = req.into_body().collect().await.unwrap().to_bytes();
+                            let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                            if v["method"] == "initialize" && !delay.is_zero() {
+                                tokio::time::sleep(delay).await;
+                            }
+                            let body = if v["method"] == "notifications/initialized" {
+                                String::new()
+                            } else {
+                                json!({"jsonrpc":"2.0","id":v["id"],"result":{"ok":true}}).to_string()
+                            };
+                            Ok::<_, std::convert::Infallible>(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header("content-type", "application/json")
+                                    .body(Full::new(Bytes::from(body)))
+                                    .unwrap(),
+                            )
+                        });
+                        let _ = http1::Builder::new().serve_connection(TokioIo::new(tcp), svc).await;
+                    });
+                }
+            });
+            format!("http://{addr}/mcp")
+        }
+
+        let slow_url = serve_mcp(Duration::from_millis(600)).await;
+        let fast_url = serve_mcp(Duration::ZERO).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let host = crate::Host::open(crate::HostConfig::in_dir(dir.path())).unwrap();
+        let gw = Arc::new(Gateway {
+            ctx: host.ctx.clone(),
+            secrets: host.secrets.clone(),
+            sessions: Arc::downgrade(&host.sessions),
+            socket: dir.path().join("gw.sock"),
+            regs: Mutex::new(HashMap::new()),
+            approvals: Mutex::new(HashMap::new()),
+            waiting: Mutex::new(HashMap::new()),
+            remotes: Mutex::new(HashMap::new()),
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .build()
+                .unwrap(),
+            oauth: Mutex::new(HashMap::new()),
+            install_lock: tokio::sync::Mutex::new(()),
+            renamed: Mutex::new(HashMap::new()),
+            browsers: host.browsers.clone(),
+            browser_ok: Mutex::new(Default::default()),
+        });
+
+        let mk = |id: &str, url: String| ConnectorRow {
+            connector_id: id.into(),
+            name: id.into(),
+            url,
+            auth: ConnectorAuth::None,
+            enabled: true,
+            read_policy: ToolPolicy::Auto,
+            write_policy: ToolPolicy::Ask,
+            status: "ok".into(),
+            status_detail: None,
+            icon: None,
+            oauth_meta: None,
+            tools: vec![],
+            created_at: 0,
+        };
+        let slow = mk("con_slow", slow_url);
+        let fast = mk("con_fast", fast_url);
+
+        let gw_slow = gw.clone();
+        let slow_task = tokio::spawn(async move { gw_slow.remote_call(&slow, "ping", json!({})).await });
+        // Give the slow initialize a moment to enter its per-connector lock.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let t0 = Instant::now();
+        let fast_res = gw.remote_call(&fast, "ping", json!({})).await.unwrap();
+        assert_eq!(fast_res["ok"], json!(true));
+        assert!(
+            t0.elapsed() < Duration::from_millis(300),
+            "fast connector stalled behind slow connector ({:?})",
+            t0.elapsed()
+        );
+        assert_eq!(slow_task.await.unwrap().unwrap()["ok"], json!(true));
     }
 }

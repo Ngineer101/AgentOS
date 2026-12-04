@@ -104,10 +104,14 @@ and nobody's host needs one:
 
 4. Phones paired through this relay use it by themselves (they register
    each time the app connects; close and reopen it after changing a
-   secret). For builds you
-   hand out, set `AGENTHOST_PUSH_RELAY` (in `ios/project.yml` or Xcode's
-   build settings) to `https://<this relay>`, so phones paired through
-   someone else's relay still get their notifications from yours.
+   secret). By default the relay only accepts push registrations and sends
+   for hosts that have authenticated to it, so nobody can use your APNs key
+   for arbitrary hosts. For builds you hand out (`AGENTHOST_PUSH_RELAY` in
+   `ios/project.yml` or Xcode's build settings set to `https://<this relay>`)
+   where phones are paired through *someone else's* relay, either list the
+   allowed host relay ids in `PUSH_ALLOWED_HOSTS` (comma- or
+   whitespace-separated) or set `PUSH_ALLOW_UNREGISTERED_HOSTS=1` in
+   `wrangler.toml` `[vars]` (or via `npx wrangler secret put`).
 
 The relay stores nothing for this. The phone gets a handle (its APNs token
 sealed by the relay, usable only by its host); the host sends the handle

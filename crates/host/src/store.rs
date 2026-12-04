@@ -1217,6 +1217,15 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn events_count_after(&self, session_id: &str, after_seq: i64) -> Result<usize> {
+        let n: i64 = self.db().query_row(
+            "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND seq > ?2",
+            params![session_id, after_seq],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as usize)
+    }
+
     // ---- agent profiles ----
 
     pub fn profile_insert(&self, p: &AgentProfile) -> Result<()> {
@@ -2315,6 +2324,9 @@ mod tests {
         assert_eq!((a.seq, b.seq), (1, 2));
         let all = st.events_after(&sid, 0, 100).unwrap();
         assert_eq!(all.len(), 2);
+        assert_eq!(st.events_count_after(&sid, 0).unwrap(), 2);
+        assert_eq!(st.events_count_after(&sid, 1).unwrap(), 1);
+        assert_eq!(st.events_count_after(&sid, 2).unwrap(), 0);
         assert_eq!(
             st.events_after(&sid, 1, 100).unwrap()[0].payload["text"],
             "b"

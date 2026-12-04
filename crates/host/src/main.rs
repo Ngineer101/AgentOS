@@ -136,6 +136,13 @@ async fn run(cfg: HostConfig) -> Result<()> {
     host.sessions
         .shutdown_and_wait(std::time::Duration::from_secs(10))
         .await;
+    // Stop any owned screen-relay engine after sessions/browsers are safely
+    // down, with a bounded wait so a stuck engine can't delay exit.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        host.screen.stop("host shutdown"),
+    )
+    .await;
     if let Some(d) = host.devices.get() {
         d.shutdown();
     }

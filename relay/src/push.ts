@@ -35,6 +35,15 @@ export interface PushEnv {
   APNS_TEAM_ID?: string;
   /** The app's bundle id, the only APNs topic this relay sends for. */
   APNS_TOPIC?: string;
+  /**
+   * Optional allowlist of host relay ids (comma/whitespace separated) permitted
+   * to use push notifications through this relay when they connect through a
+   * different relay. When unset, hosts that have authenticated to this relay
+   * are allowed; set `PUSH_ALLOW_UNREGISTERED_HOSTS=1` (or `true`) to restore
+   * open multi-relay push-gateway mode for a public app-store build.
+   */
+  PUSH_ALLOWED_HOSTS?: string;
+  PUSH_ALLOW_UNREGISTERED_HOSTS?: string;
   /** Tests only: an APNs stand-in; requests go to `<url>/<environment>/3/device/…`. */
   APNS_URL?: string;
 }
@@ -50,6 +59,9 @@ export const SEND_CLOCK_SKEW_MS = 5 * 60 * 1000;
 /** Notifications per host per minute. */
 export const SEND_RATE_LIMIT = 60;
 export const SEND_RATE_WINDOW_MS = 60_000;
+/** Push registrations per host per minute. */
+export const REGISTER_RATE_LIMIT = 30;
+export const REGISTER_RATE_WINDOW_MS = 60_000;
 /** Longest sealed content (base64url); APNs allows 4 KB for the whole payload. */
 export const MAX_SEALED = 3000;
 export const MAX_SEND_BODY = 8192;
@@ -64,6 +76,15 @@ const dec = new TextDecoder();
 
 const PRODUCTION_URL = "https://api.push.apple.com";
 const SANDBOX_URL = "https://api.sandbox.push.apple.com";
+
+export function hostAllowedForPush(env: PushEnv, relayId: string, hostKnown: boolean): boolean {
+  const allowAny = env.PUSH_ALLOW_UNREGISTERED_HOSTS?.trim().toLowerCase();
+  if (allowAny === "1" || allowAny === "true") return true;
+  if (hostKnown) return true;
+  const list = env.PUSH_ALLOWED_HOSTS?.trim();
+  if (!list) return false;
+  return list.split(/[\s,]+/).includes(relayId);
+}
 
 interface Credentials {
   pem: string;
@@ -110,6 +131,7 @@ function pemBody(pem: string): Uint8Array | null {
 
 const signingKeys = new Map<string, Promise<CryptoKey>>();
 const handleKeys = new Map<string, Promise<CryptoKey>>();
+const cachedProviderTokens = new Map<string, { iat: number; jwt: string }>();
 
 function signingKey(c: Credentials): Promise<CryptoKey> {
   let k = signingKeys.get(c.pem);
@@ -206,6 +228,9 @@ async function keyUsable(c: Credentials): Promise<boolean> {
 
 export async function providerToken(c: Credentials, nowS: number): Promise<string> {
   const iat = nowS - (nowS % TOKEN_PERIOD_S);
+  const cacheKey = `${c.teamId}:${c.keyId}:${c.pem}`;
+  const cached = cachedProviderTokens.get(cacheKey);
+  if (cached && cached.iat === iat) return cached.jwt;
   const header = b64urlEncode(enc.encode(JSON.stringify({ alg: "ES256", kid: c.keyId })));
   const claims = b64urlEncode(enc.encode(JSON.stringify({ iss: c.teamId, iat })));
   const input = `${header}.${claims}`;
@@ -214,7 +239,9 @@ export async function providerToken(c: Credentials, nowS: number): Promise<strin
     await signingKey(c),
     enc.encode(input),
   );
-  return `${input}.${b64urlEncode(new Uint8Array(sig))}`;
+  const jwt = `${input}.${b64urlEncode(new Uint8Array(sig))}`;
+  cachedProviderTokens.set(cacheKey, { iat, jwt });
+  return jwt;
 }
 
 // --------------------------------------------------------------- routes
@@ -246,40 +273,82 @@ async function readText(request: Request, limit: number): Promise<string | null>
 }
 
 /**
- * `POST /v1/push/register` `{token, topic, environment, relay_id}` →
- * `{handle}`. Open to anyone: a handle only lets the host it names send to
- * the token in it, and only someone who has the token can make one.
+ * Validate a `POST /v1/push/register` body and return either an error Response
+ * or the parsed, validated fields plus APNs credentials.
  */
-export async function register(request: Request, env: PushEnv): Promise<Response> {
-  if (request.method !== "POST") return reply(405, { error: "method not allowed" }, { allow: "POST" });
+export async function parseRegister(
+  request: Request,
+  env: PushEnv,
+): Promise<
+  | { ok: false; response: Response }
+  | { ok: true; creds: Credentials; token: string; environment: ApnsEnvironment; relayId: string }
+> {
+  if (request.method !== "POST") {
+    return { ok: false, response: reply(405, { error: "method not allowed" }, { allow: "POST" }) };
+  }
   const c = credentials(env);
-  if (!c) return reply(404, { error: "this relay does not send notifications" });
+  if (!c) return { ok: false, response: reply(404, { error: "this relay does not send notifications" }) };
   const msg = await readJson(request, 4096);
-  if (!msg) return reply(400, { error: "expected a JSON object" });
+  if (!msg) return { ok: false, response: reply(400, { error: "expected a JSON object" }) };
   const token = typeof msg.token === "string" ? msg.token.trim().toLowerCase() : null;
-  if (!validToken(token)) return reply(400, { error: "token: the APNs device token, hex" });
-  if (!validEnvironment(msg.environment)) return reply(400, { error: "environment: sandbox or production" });
+  if (!validToken(token)) return { ok: false, response: reply(400, { error: "token: the APNs device token, hex" }) };
+  if (!validEnvironment(msg.environment)) {
+    return { ok: false, response: reply(400, { error: "environment: sandbox or production" }) };
+  }
   if (typeof msg.relay_id !== "string" || !RELAY_ID.test(msg.relay_id)) {
-    return reply(400, { error: "relay_id: the host's relay id" });
+    return { ok: false, response: reply(400, { error: "relay_id: the host's relay id" }) };
   }
   if (msg.topic !== c.topic) {
     // Another build of the app (another bundle id): its own team's key is needed.
-    return reply(403, {
-      error: `this relay sends notifications for ${c.topic} only, not ${String(msg.topic).slice(0, 200)}`,
-    });
+    return {
+      ok: false,
+      response: reply(403, {
+        error: `this relay sends notifications for ${c.topic} only, not ${String(msg.topic).slice(0, 200)}`,
+      }),
+    };
   }
   if (!(await keyUsable(c))) {
-    return reply(503, { error: "this relay's APNS_KEY is not a valid .p8 key" });
+    return { ok: false, response: reply(503, { error: "this relay's APNS_KEY is not a valid .p8 key" }) };
   }
-  const handle = await sealHandle(c, { v: 1, t: token, e: msg.environment, r: msg.relay_id });
-  return reply(200, { handle });
+  return { ok: true, creds: c, token, environment: msg.environment, relayId: msg.relay_id };
 }
 
-/** In-memory state of the Durable Object `send` runs in (one per host). */
+/** In-memory state of the Durable Object `send` and `register` run in (one per host). */
 export class PushSender {
   private hits: number[] = [];
+  private registerHits: number[] = [];
 
   constructor(private readonly env: PushEnv) {}
+
+  /**
+   * DO-side handler for `POST /v1/push/{relay_id}/register`: receives fields
+   * already validated by the Worker's `parseRegister()`, checks that the host
+   * is authorized on this relay and within the per-host registration rate
+   * limit, and seals the handle.
+   */
+  async registerValidated(request: Request, relayId: string, hostKnown: boolean): Promise<Response> {
+    const c = credentials(this.env);
+    if (!c) return reply(404, { error: "this relay does not send notifications" });
+    if (!hostAllowedForPush(this.env, relayId, hostKnown)) {
+      return reply(403, { error: "this relay does not send notifications for this host" });
+    }
+    if (!this.registerAllowed()) {
+      return reply(429, { error: "rate limited" }, { "retry-after": "60" });
+    }
+    const body = (await request.json().catch(() => null)) as
+      | { token?: string; environment?: ApnsEnvironment }
+      | null;
+    if (!body?.token || !body?.environment) {
+      return reply(400, { error: "expected validated registration fields" });
+    }
+    const handle = await sealHandle(c, {
+      v: 1,
+      t: body.token,
+      e: body.environment,
+      r: relayId,
+    });
+    return reply(200, { handle });
+  }
 
   /**
    * `POST /v1/push/{relay_id}/send`, headers `x-agenthost-key` (the host's
@@ -288,9 +357,9 @@ export class PushSender {
    * `{handle, sealed, collapse_id?}`. Answers as APNs would: 200, or a
    * status and `{reason}` (`Unregistered`, `BadDeviceToken`, …, or this
    * relay's own `BadSignature`, `BadHandle`, `TooManyRequests`,
-   * `PushUnavailable`).
+   * `PushUnavailable`, `HostNotAllowed`).
    */
-  async send(request: Request, relayId: string): Promise<Response> {
+  async send(request: Request, relayId: string, hostKnown = true): Promise<Response> {
     if (request.method !== "POST") return reply(405, { reason: "MethodNotAllowed" }, { allow: "POST" });
     const c = credentials(this.env);
     if (!c) return reply(404, { reason: "PushUnavailable" });
@@ -312,6 +381,9 @@ export class PushSender {
       !(await verifyEd25519(key, sig, sendMessage(relayId, time, await sha256(body))))
     ) {
       return reply(401, { reason: "BadSignature" });
+    }
+    if (!hostAllowedForPush(this.env, relayId, hostKnown)) {
+      return reply(403, { reason: "HostNotAllowed" });
     }
 
     let msg: Record<string, unknown> | null = null;
@@ -365,6 +437,15 @@ export class PushSender {
     this.hits = this.hits.filter((t) => t > now - SEND_RATE_WINDOW_MS);
     if (this.hits.length >= SEND_RATE_LIMIT) return false;
     this.hits.push(now);
+    return true;
+  }
+
+  /** Sliding-window rate limit for push handle registrations per host. */
+  private registerAllowed(): boolean {
+    const now = Date.now();
+    this.registerHits = this.registerHits.filter((t) => t > now - REGISTER_RATE_WINDOW_MS);
+    if (this.registerHits.length >= REGISTER_RATE_LIMIT) return false;
+    this.registerHits.push(now);
     return true;
   }
 

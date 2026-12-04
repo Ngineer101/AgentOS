@@ -228,9 +228,8 @@ itself. Implementation: `relay/src/seal.ts` (`sealToHost`).
 Each accepted delivery is stored as `hookq:<delivery_id>` →
 `{"sealed":"…","at":<received_at>}` **before** the 202 is sent. Then:
 
-- if the host socket is ready, it gets `{"type":"hook","delivery_id":"…","sealed":"…"}` at once;
-- whenever a host socket becomes ready, it gets every queued delivery, oldest
-  first, right after its `ready`;
+- if the host socket is ready, it gets `{"type":"hook","delivery_id":"…","sealed":"…"}` at once (up to 10 unacked deliveries in flight);
+- whenever a host socket becomes ready, it gets queued deliveries oldest first (up to 10 in flight at a time, sending the next as each `hook.ack` arrives);
 - the host answers `{"type":"hook.ack","delivery_id":"…"}` once it has the
   delivery (stored it, or decided to drop it), and the relay deletes it.
 
@@ -261,7 +260,7 @@ host then needs its own key, `push.set_key`).
 POST /v1/push/register
 {"token": "<hex>", "topic": "<bundle id>", "environment": "sandbox"|"production", "relay_id": "<host>"}
 -> 200 {"handle": "<base64url>"}
-   400 malformed, 403 a topic this relay doesn't send for, 404 no APNs key here
+   400 malformed, 403 wrong topic or unknown/disallowed host, 404 no APNs key here, 429 rate limited
 ```
 
 The handle is `iv(12) ‖ AES-256-GCM(JSON {v:1, t: token, e: environment,
@@ -269,8 +268,10 @@ r: relay_id})` with additional data `agenthost-push-handle-v1:<topic>`,
 under a key derived from `APNS_KEY` (HKDF-SHA256, empty salt, info
 `agenthost-push-handle-v1`). Only this relay can open it, and it names the
 one host that may use it; the phone gives the host the handle, never the
-token. Registration is open (only someone who has a token can make a handle
-for it); nothing is stored.
+token. By default the relay accepts only hosts that have authenticated to it
+(or are listed in `PUSH_ALLOWED_HOSTS`, or when `PUSH_ALLOW_UNREGISTERED_HOSTS=1`
+is set for a shared public push gateway), and rate-limits registrations to 30/min
+per host. Nothing extra is stored.
 
 ### Sending (the host)
 
@@ -297,8 +298,9 @@ encrypted to the phone (ChaCha20-Poly1305); the relay can't read it.
 Answers, as APNs would: `200 {"environment"}` (the one that worked), or a
 status with `{"reason"}`: Apple's own (`410 Unregistered` means the host
 drops the phone; Apple's 5xx become 502), or the relay's `401 BadSignature`,
-`400 BadHandle`/`BadPayload`/`BadCollapseId`, `413 PayloadTooLarge`, `429
-TooManyRequests`, `404 PushUnavailable`, `502 ApnsUnreachable`.
+`403 HostNotAllowed`, `400 BadHandle`/`BadPayload`/`BadCollapseId`,
+`413 PayloadTooLarge`, `429 TooManyRequests`, `404 PushUnavailable`,
+`502 ApnsUnreachable`.
 
 ## What the relay stores
 

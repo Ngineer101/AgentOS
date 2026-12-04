@@ -12,3 +12,13 @@ new_sqlite_classes = ["RelayObject"]
 
 [observability]
 enabled = false
+
+# Push notification host access (optional):
+# By default, push routes accept only hosts that have authenticated to this
+# relay. If you publish an iOS build that points `AGENTHOST_PUSH_RELAY` at this
+# Worker so users on *other* relays can receive push notifications through it,
+# either list permitted relay ids in PUSH_ALLOWED_HOSTS or set
+# PUSH_ALLOW_UNREGISTERED_HOSTS = "1" below (or via `wrangler secret put`).
+# [vars]
+# PUSH_ALLOWED_HOSTS = ""
+# PUSH_ALLOW_UNREGISTERED_HOSTS = "1"
