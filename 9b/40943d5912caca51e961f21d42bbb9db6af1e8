@@ -1,0 +1,14 @@
+ios/AgentHost/Views/SessionView.swift
+  h_7320bc3eb8eb87 60-65,729,731,754-760,763-766,798-809,2383,2915,2918,2924-2932,2936-2938,2941,2944-2948,2951-2952,2955-2956,2959-2962,2995-3006,3013-3025,3030,3040-3043,3050-3059,3072-3074,3082
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9b40943d5912caca51e961f21d42bbb9db6af1e8",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
