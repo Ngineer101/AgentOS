@@ -131,13 +131,18 @@ async fn run(cfg: HostConfig) -> Result<()> {
     tracing::info!("shutting down");
     host.terminals.close_all();
     host.logins.close_all();
-    // Stop any owned screen-relay engine so it isn't left running after exit.
-    host.screen.stop("host shutdown").await;
     // Browsers save their cookies (your sign-ins) as they quit.
     host.browsers.close_all().await;
     host.sessions
         .shutdown_and_wait(std::time::Duration::from_secs(10))
         .await;
+    // Stop any owned screen-relay engine after sessions/browsers are safely
+    // down, with a bounded wait so a stuck engine can't delay exit.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        host.screen.stop("host shutdown"),
+    )
+    .await;
     if let Some(d) = host.devices.get() {
         d.shutdown();
     }

@@ -1,5 +1,5 @@
 import { env, exports } from "cloudflare:workers";
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { b64urlDecode, b64urlEncode } from "../src/codec";
 import { HOOK_RATE_LIMIT, MAX_FRAME, MAX_HOOKS, MAX_HOOKS_IN_FLIGHT, MAX_HOOK_BODY, MAX_QUEUED_HOOKS } from "../src/relay";
@@ -449,6 +449,41 @@ describe("hook limits", () => {
     // Must stay near the 10 s auth timeout, not overwritten by the 24 h webhook TTL.
     expect(alarm!).toBeLessThan(Date.now() + 60_000);
     sockRes.webSocket!.close(1000, "done");
+  });
+
+  it("frees in-flight slots when unacked hooks expire and keeps them across eviction", async () => {
+    const s = await withHooks(1);
+    const stub = storageOf(s.rid);
+
+    // Fill the entire in-flight window without acking.
+    const sent: string[] = [];
+    for (let i = 0; i < MAX_HOOKS_IN_FLIGHT; i++) {
+      sent.push(await accepted(await postHook(s.rid, s.hookIds[0]!, `{"n":${i}}`)));
+      expect((await nextHook(s.c, s.seal)).deliveryId).toBe(sent[i]);
+    }
+    // Evict (hibernate) the DO, then ack one delivery: the remaining 9 already
+    // sent must NOT be re-sent on wake.
+    await evictDurableObject(stub);
+    s.c.send({ type: "hook.ack", delivery_id: sent[0]! });
+    await ping(s.c);
+    expect(await s.c.silent()).toBe(true);
+
+    // Fill the freed slot again so all MAX_HOOKS_IN_FLIGHT slots are occupied.
+    const tenth = await accepted(await postHook(s.rid, s.hookIds[0]!, `{"n":10}`));
+    expect((await nextHook(s.c, s.seal)).deliveryId).toBe(tenth);
+
+    // Backdate every queued entry so the alarm expires them all.
+    await runInDurableObject(stub, (_i, state) => {
+      for (const [k, v] of state.storage.kv.list<{ sealed: string; at: number }>({ prefix: "hookq:" })) {
+        state.storage.kv.put(k, { ...v, at: 1 });
+      }
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await queuedIds(s.rid)).toEqual([]);
+
+    // In-flight slots must be freed: a brand new webhook delivers immediately.
+    const fresh = await accepted(await postHook(s.rid, s.hookIds[0]!, `{"fresh":true}`));
+    expect((await nextHook(s.c, s.seal)).deliveryId).toBe(fresh);
   });
 
   it("429s more than the per-hook rate limit per minute", async () => {

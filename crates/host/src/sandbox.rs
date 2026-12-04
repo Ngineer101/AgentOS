@@ -664,14 +664,6 @@ pub fn kill_group_pid(pgid: u32) {
     }
 }
 
-/// SIGKILL anything left in the group (the leader must not be reaped yet;
-/// capture `child.id()` beforehand and call [`kill_group_pid`] if you wait first).
-pub fn kill_group(child: &mut Child) {
-    if let Some(pid) = child.id() {
-        kill_group_pid(pid);
-    }
-}
-
 /// Names the sandbox runtime protects in a workspace (its DANGEROUS_FILES
 /// and directories). When one is missing it creates an empty read-only
 /// placeholder to mount over, and removes it on a clean exit.
@@ -1199,7 +1191,9 @@ mod tests {
     #[tokio::test]
     async fn kill_group_pid_reaps_orphaned_grandchildren_after_leader_exits() {
         let mut cmd = tokio::process::Command::new("sh");
-        cmd.args(["-c", "sleep 30 & echo $!"]);
+        // Redirect the backgrounded sleep so it does not hold the stdout pipe open
+        // while wait_with_output() waits for EOF.
+        cmd.args(["-c", "sleep 30 >/dev/null 2>&1 & echo $!"]);
         cmd.stdout(std::process::Stdio::piped());
         unsafe {
             cmd.pre_exec(|| {

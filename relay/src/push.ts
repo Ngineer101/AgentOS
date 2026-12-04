@@ -313,25 +313,6 @@ export async function parseRegister(
   return { ok: true, creds: c, token, environment: msg.environment, relayId: msg.relay_id };
 }
 
-/**
- * `POST /v1/push/register` `{token, topic, environment, relay_id}` →
- * `{handle}`. When called through the Worker entrypoint, the request is routed
- * to the target host's Durable Object to verify the host is authorized on this
- * relay and rate-limit registrations; direct calls to `register()` (unit tests)
- * seal the handle after validating the payload and key.
- */
-export async function register(request: Request, env: PushEnv): Promise<Response> {
-  const parsed = await parseRegister(request, env);
-  if (!parsed.ok) return parsed.response;
-  const handle = await sealHandle(parsed.creds, {
-    v: 1,
-    t: parsed.token,
-    e: parsed.environment,
-    r: parsed.relayId,
-  });
-  return reply(200, { handle });
-}
-
 /** In-memory state of the Durable Object `send` and `register` run in (one per host). */
 export class PushSender {
   private hits: number[] = [];
@@ -340,27 +321,31 @@ export class PushSender {
   constructor(private readonly env: PushEnv) {}
 
   /**
-   * DO-side handler for `POST /v1/push/{relay_id}/register`: requires the host
-   * to be known (or explicitly allowlisted) and rate-limits registrations so an
-   * attacker cannot mint handles for arbitrary fabricated relay ids.
+   * DO-side handler for `POST /v1/push/{relay_id}/register`: receives fields
+   * already validated by the Worker's `parseRegister()`, checks that the host
+   * is authorized on this relay and within the per-host registration rate
+   * limit, and seals the handle.
    */
-  async registerForHost(request: Request, relayId: string, hostKnown: boolean): Promise<Response> {
-    const parsed = await parseRegister(request, this.env);
-    if (!parsed.ok) return parsed.response;
-    if (parsed.relayId !== relayId) {
-      return reply(400, { error: "relay_id mismatch" });
-    }
+  async registerValidated(request: Request, relayId: string, hostKnown: boolean): Promise<Response> {
+    const c = credentials(this.env);
+    if (!c) return reply(404, { error: "this relay does not send notifications" });
     if (!hostAllowedForPush(this.env, relayId, hostKnown)) {
       return reply(403, { error: "this relay does not send notifications for this host" });
     }
     if (!this.registerAllowed()) {
       return reply(429, { error: "rate limited" }, { "retry-after": "60" });
     }
-    const handle = await sealHandle(parsed.creds, {
+    const body = (await request.json().catch(() => null)) as
+      | { token?: string; environment?: ApnsEnvironment }
+      | null;
+    if (!body?.token || !body?.environment) {
+      return reply(400, { error: "expected validated registration fields" });
+    }
+    const handle = await sealHandle(c, {
       v: 1,
-      t: parsed.token,
-      e: parsed.environment,
-      r: parsed.relayId,
+      t: body.token,
+      e: body.environment,
+      r: relayId,
     });
     return reply(200, { handle });
   }

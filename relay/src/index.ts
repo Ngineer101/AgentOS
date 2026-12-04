@@ -19,8 +19,8 @@ export default {
     if (url.pathname === "/health") return new Response("ok");
 
     if (url.pathname === "/v1/push/register") {
-      // Validate payload and topic before routing into the host's Durable Object,
-      // which verifies the host is authorized on this relay and rate-limits.
+      // Validate payload, topic and APNs key once here before routing into the
+      // host's Durable Object, which checks host authorization and rate-limits.
       const parsed = await parseRegister(request, env);
       if (!parsed.ok) return parsed.response;
       const forward = new Request(`${url.origin}/v1/push/${parsed.relayId}/register`, {
@@ -28,9 +28,7 @@ export default {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           token: parsed.token,
-          topic: parsed.creds.topic,
           environment: parsed.environment,
-          relay_id: parsed.relayId,
         }),
       });
       return env.RELAY.get(env.RELAY.idFromName(parsed.relayId)).fetch(forward);

@@ -1,7 +1,7 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { b64urlDecode, b64urlEncode, decodeFixed, relayIdFor, sha256, verifyEd25519 } from "../src/codec";
-import { GENERIC_BODY, GENERIC_TITLE, REGISTER_RATE_LIMIT, SEND_RATE_LIMIT, register, sendMessage } from "../src/push";
+import { GENERIC_BODY, GENERIC_TITLE, REGISTER_RATE_LIMIT, SEND_RATE_LIMIT, parseRegister, sendMessage } from "../src/push";
 import { BASE, type Identity, connectHost, newIdentity, relayId } from "./helpers";
 
 // The APNs stand-in is in vitest.config.ts: tokens starting `dead` are
@@ -272,17 +272,21 @@ describe("push", () => {
     expect(await other.json()).toEqual({
       error: "this relay sends notifications for dev.agenthost.ios only, not com.example.other",
     });
-    const broken = await register(new Request(`${BASE}/v1/push/register`, { method: "POST", body: body(TOPIC) }), env);
-    expect(broken.status).toBe(503);
-    expect(((await broken.json()) as { error: string }).error).toContain("APNS_KEY");
+    const broken = await parseRegister(new Request(`${BASE}/v1/push/register`, { method: "POST", body: body(TOPIC) }), env);
+    expect(broken.ok).toBe(false);
+    if (!broken.ok) {
+      expect(broken.response.status).toBe(503);
+      expect(((await broken.response.json()) as { error: string }).error).toContain("APNS_KEY");
+    }
   });
 
   it("answers 404 where nobody set up an APNs key", async () => {
-    const r = await register(
+    const r = await parseRegister(
       new Request(`${BASE}/v1/push/register`, { method: "POST", body: "{}" }),
       {},
     );
-    expect(r.status).toBe(404);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.response.status).toBe(404);
   });
 
   it("limits how many notifications one host sends", async () => {

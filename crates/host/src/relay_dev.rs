@@ -359,38 +359,35 @@ impl DevRelay {
         let Some(room) = st.rooms.get_mut(rid) else {
             return;
         };
-        let close_key = |room: &mut Room, key: &str| {
+        let close_devices = |room: &mut Room, keep: &dyn Fn(&str) -> bool| {
             let ids: Vec<String> = room
                 .conns
                 .iter()
-                .filter(|(_, (_, k))| k.as_deref() == Some(key))
+                .filter(|(_, (_, k))| k.as_deref().is_some_and(|k| !keep(k)))
                 .map(|(c, _)| c.clone())
                 .collect();
             for c in ids {
                 if let Some((d, _)) = room.conns.remove(&c) {
                     let _ = d.send(Ctl::Close(4401, "revoked".into()));
+                    if let Some((_, h)) = &room.host {
+                        let _ = h.send(Ctl::Msg(Message::Text(
+                            json!({"type":"closed","conn_id":c}).to_string(),
+                        )));
+                    }
                 }
             }
         };
         match v["type"].as_str() {
             Some("devices.set") => {
-                room.devices = v["public_keys"]
+                let allowed: HashSet<String> = v["public_keys"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|k| k.as_str().map(str::to_string))
                     .collect();
-                let revoked: Vec<String> = room
-                    .conns
-                    .iter()
-                    .filter(|(_, (_, k))| k.as_ref().is_some_and(|k| !room.devices.contains(k)))
-                    .map(|(c, _)| c.clone())
-                    .collect();
-                for c in revoked {
-                    if let Some((d, _)) = room.conns.remove(&c) {
-                        let _ = d.send(Ctl::Close(4401, "revoked".into()));
-                    }
-                }
+                room.devices = allowed;
+                let allowed_ref = &room.devices.clone();
+                close_devices(room, &|k| allowed_ref.contains(k));
             }
             Some("device.allow") => {
                 if let Some(k) = v["public_key"].as_str() {
@@ -400,7 +397,7 @@ impl DevRelay {
             Some("device.revoke") => {
                 if let Some(k) = v["public_key"].as_str() {
                     room.devices.remove(k);
-                    close_key(room, k);
+                    close_devices(room, &|key| key != k);
                 }
             }
             Some("pairing.open") => {
@@ -418,6 +415,11 @@ impl DevRelay {
                     if let Some((d, _)) = room.conns.remove(c) {
                         let code = v["code"].as_u64().unwrap_or(4000) as u16;
                         let _ = d.send(Ctl::Close(code, "closed by host".into()));
+                        if let Some((_, h)) = &room.host {
+                            let _ = h.send(Ctl::Msg(Message::Text(
+                                json!({"type":"closed","conn_id":c}).to_string(),
+                            )));
+                        }
                     }
                 }
             }

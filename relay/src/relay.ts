@@ -75,6 +75,8 @@ interface Attachment {
   nonce: string;
   deadline: number;
   publicKey?: string;
+  /** Host socket only: delivery ids currently sent and awaiting `hook.ack`. */
+  hooksInFlight?: string[];
 }
 
 const ROLE_TAG = (r: Role) => `role:${r}`;
@@ -88,8 +90,6 @@ export class RelayObject extends DurableObject<Env> {
   private queued = new Map<WebSocket, (string | ArrayBuffer)[]>();
   /** Number of `hookq:` entries; loaded lazily, then kept in step (awake only). */
   private hookQueueSize: number | null = null;
-  /** Webhook delivery ids sent on the current host socket and awaiting `hook.ack`. */
-  private hooksInFlight = new Set<string>();
   /** Recent request times per hook hash, for the rate limit (awake only). */
   private hookHits = new Map<string, number[]>();
   /** Last millisecond used in a delivery_id, so ids sort in arrival order. */
@@ -122,7 +122,7 @@ export class RelayObject extends DurableObject<Env> {
     const pushCheck = /^\/v1\/push\/([0-9a-f]{32})\/register$/.exec(url.pathname);
     if (pushCheck) {
       const hostKnown = this.ctx.storage.kv.get(HOST_KEY) !== undefined;
-      return this.push.registerForHost(request, pushCheck[1]!, hostKnown);
+      return this.push.registerValidated(request, pushCheck[1]!, hostKnown);
     }
     const m = /^\/v1\/relay\/([0-9a-f]{32})\/(host|device|pair)$/.exec(url.pathname);
     if (!m) return new Response("not found", { status: 404 });
@@ -226,15 +226,21 @@ export class RelayObject extends DurableObject<Env> {
       else next = Math.min(next, expiresAt);
     }
     // Queue keys sort by arrival, so only a prefix of them can have expired.
+    let expiredHooks = false;
     for (const [key, entry] of this.ctx.storage.kv.list<QueuedHook>({ prefix: HOOKQ_PREFIX })) {
       if (entry.at + HOOK_TTL_MS <= now) {
         this.deleteQueued(key);
+        expiredHooks = true;
       } else {
         next = Math.min(next, entry.at + HOOK_TTL_MS);
         break;
       }
     }
-    if (next !== Infinity) await this.ctx.storage.setAlarm(next);
+    if (expiredHooks) {
+      const host = this.currentHost();
+      if (host) this.pumpHooks(host);
+    }
+    if (next !== Infinity) await this.scheduleAlarm(next);
   }
 
   // ------------------------------------------------------------ auth
@@ -329,31 +335,43 @@ export class RelayObject extends DurableObject<Env> {
     if (this.ctx.storage.kv.get(HOST_KEY) !== key) this.ctx.storage.kv.put(HOST_KEY, key);
     att.stage = "ready";
     att.publicKey = key;
+    att.hooksInFlight = [];
     ws.serializeAttachment(att);
     safeSend(ws, JSON.stringify({ type: "ready", conn_id: att.connId }));
-    // Reset in-flight tracking for the new host socket and pump a bounded
-    // window of undelivered (or unacknowledged) webhooks, oldest first.
-    this.hooksInFlight.clear();
+    // Pump a bounded window of undelivered (or unacknowledged) webhooks, oldest first.
     this.pumpHooks(ws);
   }
 
   /**
    * Send queued webhooks up to `MAX_HOOKS_IN_FLIGHT` unacked deliveries at a
    * time, oldest first, so a full queue of large sealed webhooks never bursts
-   * ~100 MB synchronously onto a single host socket.
+   * ~100 MB synchronously onto a single host socket. In-flight ids live in the
+   * host socket's attachment so they survive hibernation without re-sending.
    */
   private pumpHooks(host: WebSocket): void {
+    const att = attachment(host);
+    if (!att || att.stage !== "ready") return;
     const cutoff = Date.now() - HOOK_TTL_MS;
-    for (const [k, entry] of this.ctx.storage.kv.list<QueuedHook>({ prefix: HOOKQ_PREFIX })) {
-      if (this.hooksInFlight.size >= MAX_HOOKS_IN_FLIGHT) break;
+    const kv = this.ctx.storage.kv;
+    // Prune any ids that are no longer queued (e.g. expired) before checking capacity.
+    const inFlight = new Set((att.hooksInFlight ?? []).filter((id) => kv.get(HOOKQ_PREFIX + id) !== undefined));
+    let changed = inFlight.size !== (att.hooksInFlight?.length ?? 0);
+    for (const [k, entry] of kv.list<QueuedHook>({ prefix: HOOKQ_PREFIX })) {
+      if (inFlight.size >= MAX_HOOKS_IN_FLIGHT) break;
+      const deliveryId = k.slice(HOOKQ_PREFIX.length);
       if (entry.at <= cutoff) {
         this.deleteQueued(k);
+        if (inFlight.delete(deliveryId)) changed = true;
         continue;
       }
-      const deliveryId = k.slice(HOOKQ_PREFIX.length);
-      if (this.hooksInFlight.has(deliveryId)) continue;
-      this.hooksInFlight.add(deliveryId);
+      if (inFlight.has(deliveryId)) continue;
+      inFlight.add(deliveryId);
+      changed = true;
       safeSend(host, hookFrame(deliveryId, entry.sealed));
+    }
+    if (changed) {
+      att.hooksInFlight = [...inFlight];
+      host.serializeAttachment(att);
     }
   }
 
@@ -497,7 +515,6 @@ export class RelayObject extends DurableObject<Env> {
 
       case "hook.ack": {
         if (typeof msg.delivery_id !== "string") return error("hook.ack: invalid delivery_id");
-        this.hooksInFlight.delete(msg.delivery_id);
         this.deleteQueued(HOOKQ_PREFIX + msg.delivery_id); // unknown id: nothing to do
         this.pumpHooks(host);
         return;
@@ -643,6 +660,15 @@ export class RelayObject extends DurableObject<Env> {
     if (this.ctx.storage.kv.delete(key) && this.hookQueueSize !== null) {
       this.hookQueueSize = Math.max(0, this.hookQueueSize - 1);
     }
+    const deliveryId = key.startsWith(HOOKQ_PREFIX) ? key.slice(HOOKQ_PREFIX.length) : key;
+    const host = this.currentHost();
+    if (host) {
+      const att = attachment(host);
+      if (att?.hooksInFlight?.includes(deliveryId)) {
+        att.hooksInFlight = att.hooksInFlight.filter((id) => id !== deliveryId);
+        host.serializeAttachment(att);
+      }
+    }
   }
 
   // ------------------------------------------------------------ helpers
@@ -716,7 +742,6 @@ export class RelayObject extends DurableObject<Env> {
       // Only the current host going away takes the devices down; a replaced
       // host is closed after its successor is already in charge.
       if (!this.currentHost()) {
-        this.hooksInFlight.clear();
         this.closeClients();
       }
       return;

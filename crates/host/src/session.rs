@@ -3193,9 +3193,13 @@ impl Actor {
         }
         if !exited {
             sandbox::kill_tree(&mut a.child);
+            // Kill any remaining group members while the leader is still
+            // unreaped so the pgid cannot be reused before SIGKILL lands.
+            if let Some(pgid) = pgid {
+                sandbox::kill_group_pid(pgid);
+            }
             let _ = tokio::time::timeout(Duration::from_secs(2), a.child.wait()).await;
-        }
-        if let Some(pgid) = pgid {
+        } else if let Some(pgid) = pgid {
             sandbox::kill_group_pid(pgid);
         }
         if let Some(dir) = self.shared_folder.take() {

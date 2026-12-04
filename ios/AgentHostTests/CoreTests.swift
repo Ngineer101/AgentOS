@@ -46,7 +46,7 @@ final class CoreTests: XCTestCase {
         let x = 1
         ```
         """
-        let doc = MarkdownParser.parseDocument(src)
+        let doc = MarkdownParser.document(src)
         XCTAssertEqual(doc.blocks.count, 4)
         XCTAssertEqual(doc.blocks[0], .heading(level: 1, text: "Title"))
         XCTAssertEqual(doc.blocks[1], .paragraph("Hello **world**"))
