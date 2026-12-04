@@ -1,0 +1,71 @@
+crates/host/src/api.rs
+  s_529329669d43c9::t_fa0f1de49b25a1 538-544
+crates/host/src/hostcmd.rs
+  s_529329669d43c9::t_1bdd533940be2c 35-38,43-46,49-52,58-64,70-72,173-202,208,405-431
+crates/host/src/mcp.rs
+  s_529329669d43c9::t_dea03baf7be1f6 31,170-196,215-249,836,850,860-866,1075,1081,1147-1151,1160,1195,1201,1289-1293,1302,1322-1328,1331,1394,1400,1432-1434,1465,1501,1507,1540-1546,1549,2212-2218
+crates/host/src/mcp/browser_tools.rs
+  s_529329669d43c9::t_5e9b5feec0ef67 129-135,150-153
+crates/host/src/push.rs
+  s_529329669d43c9::t_6df5f2d049b411 1005,1201
+crates/host/src/session.rs
+  s_529329669d43c9::t_a6ea3ca412daa1 260,441-473
+crates/host/src/store.rs
+  s_529329669d43c9::t_a0461e974cd62f 369,374,437-438,833-841,2206
+crates/host/tests/approval_modes.rs
+  s_529329669d43c9::t_35b7e66257d576 1-200
+crates/host/tests/session_start_core.rs
+  s_529329669d43c9::t_71105f4607e93c 152
+crates/proto/src/jsonrpc.rs
+  s_529329669d43c9::t_63955f7f220bdd 26-28
+crates/proto/src/lib.rs
+  s_529329669d43c9::t_6ced7edca369ba 69-73
+crates/proto/src/methods.rs
+  s_529329669d43c9::t_a19555c2912384 63-71,360,383-384,387,458,490-491
+crates/proto/src/types.rs
+  s_529329669d43c9::t_012b6c1fd484a7 476-540
+desktop/src/bridge.rs
+  s_529329669d43c9::t_44a5e50fb16e0c 61-63
+desktop/src/demo.rs
+  s_529329669d43c9::t_71803d916436ff 154,552,1184
+desktop/src/icons.rs
+  s_529329669d43c9::t_e12e6a665b6dc3 15-17
+desktop/src/model.rs
+  s_529329669d43c9::t_39ba299f7717b2 65-66,920-921,1132,1399,1905,2987-2997,3791-3814,5002,5069
+desktop/src/session.rs
+  s_529329669d43c9::t_aa9468d8bd17c2 672-679,730,865-994,1981-1983,2019-2021,2042
+desktop/src/tests.rs
+  s_529329669d43c9::t_c0fd113c4ed914 6560-6655
+desktop/src/view.rs
+  s_529329669d43c9::t_b031253c110f72 83-85,758-760,796-807,1407-1411
+docs/status.md
+  s_529329669d43c9::t_673610d4600014 44
+ios/AgentHost/App/AppModel.swift
+  s_529329669d43c9::t_5103f26214b72c 231-232,1198-1233
+ios/AgentHost/App/DemoData.swift
+  s_529329669d43c9::t_30d6768d8aca63 251-252,254,279
+ios/AgentHost/Core/ProtocolModels.swift
+  s_529329669d43c9::t_8bd257dda2ec15 45-53,216-219,222-223,259-286
+ios/AgentHost/Core/Transcript.swift
+  s_529329669d43c9::t_dad471985b58b8 119-121,312,410-411
+ios/AgentHost/Views/SessionView.swift
+  s_529329669d43c9::t_cf0ab1e169372c 58-59,351-360,545-588,591,593-607,617,634-650,1279-1284,1294
+ios/AgentHost/Views/SessionsView.swift
+  s_529329669d43c9::t_e3f8d223b5a092 676-685,714-717
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c9207952fd9b99f5b30214ecfc8f4e38b66045f8",
+  "prompts": {},
+  "sessions": {
+    "s_529329669d43c9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_529329669d43c9",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
