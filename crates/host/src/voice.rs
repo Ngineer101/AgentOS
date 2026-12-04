@@ -11,9 +11,8 @@
 //! - [`FINAL_MODEL`], Parakeet Ultra (Moondream's further training of
 //!   NVIDIA's Parakeet TDT 0.6B v3; 25 European languages), listens to the
 //!   whole recording again when you stop, and its text is the one you keep.
-//!   Hearing the sentence whole it makes well under half the mistakes (the
-//!   numbers are in docs/status.md), and it does not mind a quiet
-//!   microphone. Where it can't help
+//!   Hearing the sentence whole it makes well under half the mistakes, and
+//!   it does not mind a quiet microphone. Where it can't help
 //!   (a language it doesn't know, or it isn't downloaded yet) the live
 //!   model's text stands.
 //!
