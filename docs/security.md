@@ -188,5 +188,4 @@ relay, never to the host.
 
 ## Limits
 
-See [status.md](status.md) for what has been verified, how, and on which
-platforms. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+To report a vulnerability, see [SECURITY.md](../SECURITY.md).
