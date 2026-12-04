@@ -1,0 +1,18 @@
+crates/host/src/voice.rs
+  h_7320bc3eb8eb87 14-15
+docs/security.md
+  h_7320bc3eb8eb87 191
+website/public/docs/security/index.html
+  h_7320bc3eb8eb87 82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "27ecd395364eac9ff57cfd544c2e973f57a2d4d2",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
