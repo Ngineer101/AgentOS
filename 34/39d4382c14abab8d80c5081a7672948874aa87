@@ -1,0 +1,55 @@
+crates/host/src/api.rs
+  s_e012e95a4ffcfb::t_d81fab2a823e22 687-688
+crates/host/src/lib.rs
+  s_e012e95a4ffcfb::t_2283f8ebf339b7 41
+crates/host/src/stats.rs
+  s_e012e95a4ffcfb::t_df0e6705d76ab9 1-314
+crates/host/src/store.rs
+  s_e012e95a4ffcfb::t_209907bc5b2b7a 227,230-256,1248-1296,2477-2509
+crates/proto/src/lib.rs
+  s_e012e95a4ffcfb::t_8cf0f33aed88da 16,31,75-76
+crates/proto/src/methods.rs
+  s_e012e95a4ffcfb::t_8d5e789661b8f4 211-214,364,523
+crates/proto/src/stats.rs
+  s_e012e95a4ffcfb::t_30969b206d8ee2 1-106
+desktop/Cargo.lock
+  s_e012e95a4ffcfb::t_323ec8f0baff57 167
+desktop/Cargo.toml
+  s_e012e95a4ffcfb::t_fcd2fb37d50922 39-40
+desktop/src/automations.rs
+  s_e012e95a4ffcfb::t_42f4227506c52d 549
+desktop/src/bridge.rs
+  s_e012e95a4ffcfb::t_f6a00f8c487d2c 130-131
+desktop/src/commands.rs
+  s_e012e95a4ffcfb::t_ad557075595273 63-64,87,119,171,219,259,448,761-764,905
+desktop/src/demo.rs
+  s_e012e95a4ffcfb::t_958aed1c880ce9 711-750,1392
+desktop/src/home.rs
+  s_e012e95a4ffcfb::t_2e742d8f5aaccc 1-628
+desktop/src/icons.rs
+  s_e012e95a4ffcfb::t_cc9450c32f18ce 190
+desktop/src/main.rs
+  s_e012e95a4ffcfb::t_50de040115b12c 17
+desktop/src/model.rs
+  s_e012e95a4ffcfb::t_c4dd7891361f7e 731-738,1040-1043,1942-1943,2954-2957,3187-3188,4127-4130
+desktop/src/tests.rs
+  s_e012e95a4ffcfb::t_0ac78ce6c96ec0 6738-6815
+desktop/src/view.rs
+  s_e012e95a4ffcfb::t_e70c3938046402 313,519-542,945,1001-1002,1025-1027,1071-1072,1232-1234,1279,1391
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3439d4382c14abab8d80c5081a7672948874aa87",
+  "prompts": {},
+  "sessions": {
+    "s_e012e95a4ffcfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_e012e95a4ffcfb",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
