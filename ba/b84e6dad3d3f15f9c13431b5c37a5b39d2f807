@@ -1,0 +1,21 @@
+README.md
+  s_7ace92728a6fcc::t_96112dd22b7c5d 16-18
+assets/architecture.svg
+  s_7ace92728a6fcc::t_c6c627bde8c6b5 1-268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bab84e6dad3d3f15f9c13431b5c37a5b39d2f807",
+  "prompts": {},
+  "sessions": {
+    "s_7ace92728a6fcc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_7ace92728a6fcc",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
