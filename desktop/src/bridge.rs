@@ -127,6 +127,8 @@ pub enum Tag {
     BrowserSiteAllowed { workspace_id: String, host: String },
     /// A workspace memory call (protocol 19).
     Memory(crate::memory::MemTag),
+    /// `stats.get`, the n-th asked: Home's numbers.
+    Stats(u64),
     /// Housekeeping whose answer doesn't matter.
     Quiet,
 }

@@ -728,6 +728,14 @@ pub struct App {
     pub builtins: Vec<BuiltinTool>,
     pub devices: Vec<Device>,
     pub approvals: Vec<PendingApproval>,
+    /// Home's numbers, as the host last counted them for `stats_range` (protocol 23).
+    pub stats: Option<Stats>,
+    /// The period Home's numbers cover.
+    pub stats_range: crate::home::Range,
+    /// Counts the `stats.get` calls, so an answer for a period since left is dropped.
+    pub stats_gen: u64,
+    /// When the numbers were last asked for.
+    pub stats_asked: Option<std::time::Instant>,
     pub transcripts: HashMap<String, Transcript>,
     /// Sessions subscribed on the current connection.
     pub subscribed: HashSet<String>,
@@ -1029,6 +1037,10 @@ pub fn init() -> App {
         builtins: vec![],
         devices: vec![],
         approvals: vec![],
+        stats: None,
+        stats_range: crate::home::Range::Week,
+        stats_gen: 0,
+        stats_asked: None,
         transcripts: HashMap::new(),
         subscribed: HashSet::new(),
         expanded: HashSet::new(),
@@ -1927,6 +1939,8 @@ impl App {
         if matches!(self.screen, Screen::Session(_)) {
             self.screen = Screen::Home;
         }
+        self.stats = None;
+        self.stats_asked = None;
         self.menu = None;
         self.new_open = false;
         self.auto_open = false;
@@ -2937,6 +2951,10 @@ impl App {
                     let had = self.host_has_model_gateways();
                     self.info = parse(v);
                     self.memory_fetch_all_proposals();
+                    // Home is the first screen: its numbers wait for the host to say it has them.
+                    if self.screen == Screen::Home && self.stats.is_none() {
+                        self.refresh_stats();
+                    }
                     // Settings asked before it knew the host has them.
                     if !had && self.host_has_model_gateways() && self.settings == Some(Tab::Agents) {
                         self.call(Tag::ModelGateways, m::MODEL_GATEWAY_LIST, json!({}));
@@ -3166,6 +3184,8 @@ impl App {
                     sort_notes(&mut self.notes);
                     self.sync_note_editor();
                 }
+                (Tag::Stats(g), Ok(v)) if g == self.stats_gen => self.stats = parse(v),
+                (Tag::Stats(_), _) => {}
                 // An older host without notes: the screen says to update it.
                 (Tag::Notes, Err(_)) => self.notes.clear(),
                 (Tag::Changes(id), r) => {
@@ -4104,6 +4124,10 @@ impl App {
                     }
                     let waiting = s.state == SessionState::WaitingApproval;
                     let was = self.session(&s.session_id).map(|x| x.state == SessionState::WaitingApproval).unwrap_or(false);
+                    // A session started, finished or opened a pull request: Home's numbers moved.
+                    if self.screen == Screen::Home && self.session(&s.session_id).is_none_or(|x| x.state != s.state || x.pull_request != s.pull_request) {
+                        self.refresh_stats_soon();
+                    }
                     // Archived sessions leave the list (and come back when unarchived). One
                     // being archived here stays archived while the host ends it.
                     let archiving = self.archiving.contains(&s.session_id);

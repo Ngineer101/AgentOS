@@ -60,6 +60,8 @@ pub enum Cmd {
     Pin,
     /// Approve the waiting request and stop asking for its tool.
     AlwaysAllow,
+    /// The Home screen: what needs you, and the numbers.
+    Home,
     Automations,
     Notes,
     Memory,
@@ -82,7 +84,7 @@ pub enum Cmd {
 }
 
 /// Every command the palette lists, in the order it shows them with nothing typed.
-pub const ALL: [Cmd; 41] = [
+pub const ALL: [Cmd; 42] = [
     Cmd::NewSession,
     Cmd::QuickTask,
     Cmd::Search,
@@ -114,6 +116,7 @@ pub const ALL: [Cmd; 41] = [
     Cmd::HidePanel,
     Cmd::FocusComposer,
     Cmd::ToggleSidebar,
+    Cmd::Home,
     Cmd::Automations,
     Cmd::NewAutomation,
     Cmd::Notes,
@@ -165,6 +168,7 @@ pub fn title(s: &App, cmd: Cmd) -> String {
         Cmd::Quit => "Quit",
         Cmd::Palette => "Command Palette",
         Cmd::Pin => if pinned { "Unpin Session" } else { "Pin Session" },
+        Cmd::Home => "Home",
         Cmd::Automations => "Automations",
         Cmd::Notes => "Notes",
         Cmd::Memory => "Memory",
@@ -212,6 +216,7 @@ pub fn words(cmd: Cmd) -> &'static str {
         Cmd::HidePanel => "close inspector",
         Cmd::FocusComposer => "prompt input type leave terminal",
         Cmd::ToggleSidebar => "sessions list",
+        Cmd::Home => "dashboard overview stats numbers needs you",
         Cmd::Automations => "schedule webhook cron",
         Cmd::NewAutomation => "schedule webhook cron create",
         Cmd::NewNote => "todo idea create",
@@ -251,6 +256,7 @@ pub fn glyph(cmd: Cmd) -> &'static rune::Icon {
         Cmd::ToggleSide | Cmd::PrevMessage | Cmd::NextMessage | Cmd::FocusComposer => &ic::BUBBLE,
         Cmd::NextPanelTab | Cmd::PrevPanelTab | Cmd::HidePanel => &ic::INSPECTOR,
         Cmd::ToggleSidebar => &ic::SIDEBAR,
+        Cmd::Home => &ic::HOME,
         Cmd::Automations | Cmd::NewAutomation => &ic::CLOCK,
         Cmd::Notes | Cmd::NewNote => &ic::NOTE,
         Cmd::Memory => &ic::MEMORY,
@@ -439,7 +445,7 @@ pub fn label(look: Look, cmd: Cmd) -> String {
         Cmd::PrevMessage => if mac { "⌥↑" } else { "Ctrl+↑" },
         Cmd::NextMessage => if mac { "⌥↓" } else { "Ctrl+↓" },
         Cmd::Notes => if mac { "⇧⌘O" } else { "Ctrl+Shift+O" },
-        Cmd::Automations | Cmd::Memory | Cmd::NewNote | Cmd::NewAutomation | Cmd::HidePanel => "",
+        Cmd::Home | Cmd::Automations | Cmd::Memory | Cmd::NewNote | Cmd::NewAutomation | Cmd::HidePanel => "",
         Cmd::MainMenu => if mac { "" } else { "F10" },
         Cmd::Quit => if mac { "⌘Q" } else { "Ctrl+Q" },
         Cmd::PairPhone | Cmd::PairRemoteHost | Cmd::CheckHost | Cmd::CopyBranch => "",
@@ -752,6 +758,10 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.close_overlays();
             s.open_automations();
         }
+        Cmd::Home => {
+            s.close_overlays();
+            s.open_home();
+        }
         Cmd::NewAutomation => {
             s.close_overlays();
             s.open_automations();
@@ -892,6 +902,7 @@ pub fn menu_table() -> Vec<(Option<&'static str>, Option<&'static str>, Option<&
         (Some("Archive Session"), Some("Session"), Some("ctrl+cmd+a"), |s, tx| run(s, Cmd::Archive, tx)),
         (Some("Command Palette…"), Some("View"), Some("cmd+k"), |s, tx| run(s, Cmd::Palette, tx)),
         (None, Some("View"), None, noop),
+        (Some("Home"), Some("View"), None, |s, tx| run(s, Cmd::Home, tx)),
         (Some("Automations"), Some("View"), None, |s, tx| run(s, Cmd::Automations, tx)),
         (Some("Notes"), Some("View"), Some("shift+cmd+o"), |s, tx| run(s, Cmd::Notes, tx)),
         (Some("Memory"), Some("View"), None, |s, tx| run(s, Cmd::Memory, tx)),

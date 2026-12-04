@@ -708,6 +708,46 @@ fn transcript(s: &mut App) {
     s.expanded.insert("t1".into());
 }
 
+/// Home on a host that counts (protocol 23): a request waiting, a reply not read, an open
+/// pull request, and a week's numbers.
+fn home_numbers(s: &mut App) {
+    session(s);
+    if let Some(i) = &mut s.info {
+        i.protocol_version = 23;
+    }
+    s.screen = Screen::Home;
+    // ses_q's reply arrived after everything was last seen.
+    s.seen = Some(s.sessions.iter().map(|x| (x.session_id.clone(), x.last_seq)).collect());
+    if let Some(x) = s.sessions.iter_mut().find(|x| x.session_id == "ses_q") {
+        x.last_seq += 3;
+    }
+    let t = now();
+    s.stats = Some(Stats {
+        since: Some(t - 7 * 86_400_000),
+        until: t,
+        now: StatsPeriod { sessions: 23, pull_requests: 14, turns: 142, turn_ms: 142 * 222_000, approvals_asked: 64, approvals_answered: 60, approvals_approved: 55, approval_wait_ms: 60 * 370_000 },
+        before: Some(StatsPeriod { sessions: 18, pull_requests: 9, turns: 120, turn_ms: 120 * 250_000, approvals_asked: 51, approvals_answered: 50, approvals_approved: 47, approval_wait_ms: 50 * 305_000 }),
+        sessions_ended: 18,
+        sessions_failed: 2,
+        sessions_live: 3,
+        prs_merged: 11,
+        prs_open: 2,
+        prs_closed: 1,
+        prs_unknown: 0,
+        agents: vec![
+            AgentStats { agent: AgentKind::Claude, sessions: 15, turns: 96, turn_ms: 96 * 200_000 },
+            AgentStats { agent: AgentKind::Opencode, sessions: 6, turns: 38, turn_ms: 38 * 291_000 },
+            AgentStats { agent: AgentKind::Antigravity, sessions: 2, turns: 8, turn_ms: 8 * 128_000 },
+        ],
+        asked_most: vec![
+            AskedCount { label: "git_push".into(), code: true, count: 21 },
+            AskedCount { label: "cargo test".into(), code: true, count: 17 },
+            AskedCount { label: "nano · write_html".into(), code: false, count: 9 },
+        ],
+        daily: vec![2, 4, 3, 0, 1, 5, 3, 4, 6, 2, 0, 1, 4, 3],
+    });
+}
+
 /// A word no line can hold: an encoded command, pasted whole.
 /// The `transcript` scene with `turns` more turns in its session, each a message, a thought,
 /// two tool calls and a reply with a list, a table and a code block: a long session to time
@@ -1349,6 +1389,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         base(s);
         s.screen = Screen::Home;
     }),
+    ("home-numbers", home_numbers),
     ("new", |s| {
         session(s);
         s.new_ws = Some("ws_relay".into());

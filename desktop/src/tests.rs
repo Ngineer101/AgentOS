@@ -6735,3 +6735,81 @@ fn the_model_popover_scrolls_and_searches_many_models() {
         assert!(ui.find("model-popover").is_none(), "{look:?}: and then closed");
     }
 }
+
+/// Home lists what needs you over the host's numbers, in both looks; its rows open their
+/// sessions, Approve answers from the list, the range asks again, and the sidebar's Home
+/// row brings the screen back.
+#[test]
+fn home_shows_what_needs_you_and_the_numbers() {
+    use crate::look::Look;
+    let open = |scene: &'static str, look: Look| {
+        let mut ui = crate::app().headless_runtime((1280.0, 1000.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        ui.update(move |s, _| {
+            // No host here: without the bridge nothing reports the connection down.
+            s.bridge = None;
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        ui
+    };
+    let state = |ui: &mut rune::Runtime<model::App>, f: &dyn Fn(&model::App) -> bool| {
+        let r = std::rc::Rc::new(std::cell::Cell::new(false));
+        let r2 = r.clone();
+        ui.update_if(|s, _| {
+            r2.set(f(s));
+            false
+        });
+        r.get()
+    };
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let shown = [
+        "nav-home", "nav-home-count", "home-quick", "home-new", "home-needs", "need-approval-apr_1", "need-deny-apr_1", "need-approve-apr_1", "need-unread-ses_q",
+        "home-range", "home-range-today", "home-range-7-days", "home-range-30-days", "home-range-all",
+        "home-tile-sessions", "home-tile-prs", "home-tile-turn", "home-tile-waited", "home-tile-worked",
+        "home-chart", "home-bars", "home-bar-0", "home-bar-13", "home-agents", "home-agent-claude", "home-agent-opencode", "home-approvals", "home-asked-0", "home-asked-2",
+    ];
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = open("home-numbers", look);
+        for k in shown {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("home-old-host").is_none(), "{look:?}");
+        assert!(state(&mut ui, &|s| s.needs_count() == 2 && s.home_summary().ends_with("2 need you")), "{look:?}");
+        // An older host: what needs you still shows; the numbers ask for an update.
+        let ui = open("home", look);
+        for k in ["nav-home", "home-quick", "home-new", "home-old-host"] {
+            assert!(ui.find(k).is_some(), "{look:?} old host: {k} is not on screen");
+        }
+        assert!(ui.find("home-tile-sessions").is_none() && ui.find("home-chart").is_none(), "{look:?}");
+    }
+    let mut ui = open("home-numbers", Look::Mac);
+    // A period: the old numbers go until the host answers for the new one.
+    click(&mut ui, "home-range-30-days");
+    assert!(state(&mut ui, &|s| s.stats_range == crate::home::Range::Month && s.stats.is_none()));
+    assert!(ui.find("home-tile-sessions").is_some() && ui.find("home-bars").is_none());
+    // The unread reply opens its session, and is read; Home's row comes back.
+    click(&mut ui, "need-unread-ses_q");
+    assert!(state(&mut ui, &|s| s.screen == Screen::Session("ses_q".into())));
+    assert!(ui.find("home-needs").is_none());
+    click(&mut ui, "nav-home");
+    assert!(state(&mut ui, &|s| s.screen == Screen::Home && s.needs_count() == 1));
+    assert!(ui.find("need-unread-ses_q").is_none());
+    // Approve answers from the list without leaving Home.
+    click(&mut ui, "need-approve-apr_1");
+    assert!(state(&mut ui, &|s| s.screen == Screen::Home && s.approvals.is_empty() && s.needs_count() == 0));
+    assert!(ui.find("need-approval-apr_1").is_none() && ui.find("nav-home-count").is_none());
+    // The command, as the palette and the View menu run it.
+    let mut ui = open("session", Look::Gnome);
+    ui.update(|s, tx| commands::run(s, Cmd::Home, tx));
+    ui.frame(0.016);
+    assert!(state(&mut ui, &|s| s.screen == Screen::Home));
+}

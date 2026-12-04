@@ -187,3 +187,4 @@ mod tests {
         same!("cursor.svg", "AgentCursor");
     }
 }
+icon!(HOME, "ah-home", 16.0, r#"<path d="M2.5 7.2L8 2.5l5.5 4.7v5.3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1zM6.5 13.5v-4h3v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);

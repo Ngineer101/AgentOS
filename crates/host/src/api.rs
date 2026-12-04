@@ -684,6 +684,8 @@ impl Conn {
                 Ok(json!({"removed": true}))
             }
 
+            m::STATS_GET => to_value(crate::stats::get(&h.ctx, &params(p)?)?),
+
             m::MEMORY_LIST => to_value(crate::memories::list(&h.ctx, &params(p)?)?),
             m::MEMORY_CREATE => to_value(crate::memories::create(&h.ctx, params(p)?)?),
             m::MEMORY_UPDATE => to_value(crate::memories::update(&h.ctx, params(p)?)?),

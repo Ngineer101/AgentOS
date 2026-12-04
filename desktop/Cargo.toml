@@ -36,6 +36,8 @@ alacritty_terminal = "0.26"
 # The browser panel's frames are JPEG (already built for Rune's images).
 zune-jpeg = "0.5"
 zune-core = "0.5"
+# The local time zone's offset, for where Home's days begin.
+libc = "0.2"
 # Microphone capture for voice input.
 cpal = "0.16"
 

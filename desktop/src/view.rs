@@ -310,7 +310,7 @@ fn sidebar(s: &App, t: &Theme) -> El {
         search_field(s, t)
     } else {
         let new = nav_row(t, "nav-new", &ic::COMPOSE, "New Session", false, Some(text(keys(s.look, Cmd::NewSession)).font(TextStyle::new(if mac { 11.0 } else { 12.0 }, 400.0)).color(if mac { t.text3 } else { t.text2 })), |s, tx| run(s, Cmd::NewSession, tx));
-        col().key("sidebar-nav").w_full().px(if mac { 10.0 } else { 6.0 }).pb(2.0).gap(if mac { 1.0 } else { 2.0 }).child(new).child(automations_nav(s, t)).children(notes_nav(s, t)).children(memory_nav(s, t))
+        col().key("sidebar-nav").w_full().px(if mac { 10.0 } else { 6.0 }).pb(2.0).gap(if mac { 1.0 } else { 2.0 }).child(home_nav(s, t)).child(new).child(automations_nav(s, t)).children(notes_nav(s, t)).children(memory_nav(s, t))
     };
 
     // Pinned, then the workspaces' groups.
@@ -514,6 +514,30 @@ fn nav_row(t: &Theme, key: &str, glyph: &'static rune::Icon, label: &str, select
     } else {
         r.hover(t.row_hover)
     }
+}
+
+/// Home's row: selected while Home shows, with how many things need you.
+fn home_nav(s: &App, t: &Theme) -> El {
+    let mac = t.mac();
+    let selected = s.screen == Screen::Home;
+    let n = s.needs_count();
+    let trailing = (n > 0).then(|| {
+        row()
+            .key("nav-home-count")
+            .min_w(16.0)
+            .h(16.0)
+            .px(5.0)
+            .center()
+            .radius(8.0)
+            .fill(t.warn)
+            .child(text(n.to_string()).font(TextStyle::new(if mac { 10.0 } else { 11.0 }, 700.0)).color(Color::BLACK.alpha(0.85)))
+    });
+    let label = match n {
+        0 => "Home".to_string(),
+        1 => "Home, 1 needs you".to_string(),
+        n => format!("Home, {n} need you"),
+    };
+    nav_row(t, "nav-home", &ic::HOME, "Home", selected, trailing, |s, tx| run(s, Cmd::Home, tx)).label(label)
 }
 
 /// A small heading over a part of the list ("Pinned", "Workspaces"), with an optional button.
@@ -918,8 +942,7 @@ fn toolbar(s: &App, t: &Theme) -> El {
         None if s.screen == Screen::Notes => ("Notes".to_string(), crate::notes::summary(s)),
         None if s.screen == Screen::Memory => ("Memory".to_string(), crate::memory::summary(s)),
         None => {
-            let live = s.sessions.iter().filter(|x| !x.state.is_terminal()).count();
-            ("AgentOS".to_string(), if live == 0 { "No live sessions".to_string() } else { format!("{live} live session{}", if live == 1 { "" } else { "s" }) })
+("Home".to_string(), s.home_summary())
         }
     };
     let branch = sess.and_then(|x| x.worktree.as_ref()).map(|w| w.branch.clone());
@@ -975,6 +998,8 @@ fn toolbar(s: &App, t: &Theme) -> El {
     // The open session's changes (and, a tab over, its files).
     let changes = (sess.is_some() && s.changes_available()).then(|| crate::files::toggle_button(s, t));
 
+    // Home's two ways to start something, while there is a host to start it on.
+    let home_buttons = sess.is_none() && s.screen == Screen::Home && !matches!(s.conn, Conn::Down(_));
     if mac {
         let mut bar = row()
             .key("toolbar")
@@ -996,6 +1021,9 @@ fn toolbar(s: &App, t: &Theme) -> El {
         bar = bar.child(titles).child(el().grow(1.0));
         if let Some(c) = capsule(s, t) {
             bar = bar.child(c);
+        }
+        if home_buttons {
+            bar = bar.children(crate::home::toolbar_buttons(s, t));
         }
         let mut group = row().gap(2.0).ml(6.0);
         if sess.is_some() {
@@ -1040,6 +1068,8 @@ fn toolbar(s: &App, t: &Theme) -> El {
             if let Some(b) = changes {
                 bar = bar.child(b);
             }
+        } else if home_buttons {
+            bar = bar.children(crate::home::toolbar_buttons(s, t)).child(el().w(2.0));
         } else {
             // Keeps the title centred as the session's two buttons would.
             let others = usize::from(terminal.is_some()) + usize::from(browser.is_some());
@@ -1199,6 +1229,9 @@ fn status_strips(s: &App, t: &Theme) -> El {
 
 /// No session open: what to do next (or why nothing works).
 fn home(s: &App, t: &Theme) -> El {
+    if !matches!(s.conn, Conn::Down(_)) {
+        return crate::home::screen(s, t);
+    }
     let mut c = col().key("home").w_full().grow(1.0).min_h(0.0).center().gap(10.0).px(24.0);
     c = c.child(el().w(64.0).h(64.0).pixels(crate::brand::logo()));
     if let Conn::Down(e) = &s.conn {
@@ -1243,15 +1276,7 @@ fn home(s: &App, t: &Theme) -> El {
         }
         return d;
     }
-    c.child(text("No Session Selected").font(TextStyle::new(15.0, MEDIUM)).color(t.text))
-        .child(t.small(format!("Start a session with {}, or a quick task with {}.", keys(s.look, Cmd::NewSession), keys(s.look, Cmd::QuickTask))).wrap_anywhere().align(rune::Align::Center))
-        .child(
-            row()
-                .gap(8.0)
-                .pt(6.0)
-                .child(t.button_tx("Quick Task", Btn::Default, Some(&keys(s.look, Cmd::QuickTask)), |s, tx| run(s, Cmd::QuickTask, tx)).key("home-quick"))
-                .child(t.button_tx("New Session", Btn::Primary, Some(&keys(s.look, Cmd::NewSession)), |s, tx| run(s, Cmd::NewSession, tx)).key("home-new")),
-        )
+    c
 }
 
 // ---------------------------------------------------------------------------
@@ -1363,6 +1388,7 @@ fn menu_layer(s: &App, t: &Theme) -> El {
             let items = vec![
                 Some(Item::new("New Session", keys(look, Cmd::NewSession), |s, tx| run(s, Cmd::NewSession, tx))),
                 Some(Item::new("New Quick Task", keys(look, Cmd::QuickTask), |s, tx| run(s, Cmd::QuickTask, tx))),
+                Some(Item::new("Home", String::new(), |s, tx| run(s, Cmd::Home, tx))),
                 Some(Item::new("Automations", String::new(), |s, _| s.open_automations())),
                 Some(Item::new("Notes", String::new(), |s, _| s.open_notes()).enabled(s.host_has_notes())),
                 Some(Item::new("Memory", String::new(), |s, _| s.open_memory(None)).enabled(s.host_has_memory())),

@@ -546,7 +546,7 @@ fn boxed(t: &Theme, focused: bool, input: El, multi: bool) -> El {
 }
 
 /// A row of buttons, one per choice, the chosen one filled.
-fn segmented<T: Copy + PartialEq + 'static>(t: &Theme, key: &str, choices: &[(T, &str)], current: T, pick: fn(&mut App, T)) -> El {
+pub(crate) fn segmented<T: Copy + PartialEq + 'static>(t: &Theme, key: &str, choices: &[(T, &str)], current: T, pick: fn(&mut App, T)) -> El {
     let mut r = row().key(key.to_string()).gap(6.0).center_y().role("radiogroup").focus_group();
     for (v, title) in choices {
         let v = *v;

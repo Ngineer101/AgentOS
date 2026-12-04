@@ -224,7 +224,35 @@ CREATE TABLE IF NOT EXISTS memory_proposals (
 );
 CREATE INDEX IF NOT EXISTS memory_proposals_open
     ON memory_proposals(workspace_id) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS events_by_ts ON events(ts);
 "#;
+
+/// One thing in the log that `stats.get` counts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatEvent {
+    pub session_id: String,
+    pub ts: i64,
+    pub what: StatWhat,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatWhat {
+    /// The agent started on the message with this sequence number.
+    TurnBegan(i64),
+    /// Its turn for that message finished.
+    TurnEnded(i64),
+    Asked {
+        approval_id: String,
+        connector: String,
+        /// One of the host's own tools.
+        builtin: bool,
+        tool: String,
+        /// `run_command` only: the prefix it offered to always allow, else
+        /// the command's first two words.
+        command: Vec<String>,
+    },
+    Answered { approval_id: String, approved: bool, by_person: bool },
+}
 
 /// A tool as fetched from the server, before policy is applied.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -1215,6 +1243,55 @@ impl Store {
             .query_map(params![session_id, after_seq, limit as i64], row_event)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// What `stats.get` counts from: when turns began and ended and when
+    /// approvals were asked and answered, from `since` (ms) on, oldest first.
+    pub fn stat_events(&self, since: Option<i64>) -> Result<Vec<StatEvent>> {
+        let db = self.db();
+        let mut st = db.prepare(
+            "SELECT session_id, type, ts, payload FROM events
+             WHERE ts >= ?1 AND type IN ('session.state', 'turn.end', 'approval.requested', 'approval.resolved')
+             ORDER BY ts, seq",
+        )?;
+        let rows = st
+            .query_map(params![since.unwrap_or(i64::MIN)], |r| {
+                let session_id: String = r.get(0)?;
+                let kind: String = r.get(1)?;
+                let ts: i64 = r.get(2)?;
+                let p: Value = json_parse(&r.get::<_, String>(3)?)?;
+                let what = match kind.as_str() {
+                    "session.state" => match p["prompt_seq"].as_i64() {
+                        Some(seq) => StatWhat::TurnBegan(seq),
+                        None => return Ok(None),
+                    },
+                    "turn.end" => match p["prompt_seq"].as_i64() {
+                        Some(seq) => StatWhat::TurnEnded(seq),
+                        None => return Ok(None),
+                    },
+                    "approval.requested" => StatWhat::Asked {
+                        approval_id: p["approval_id"].as_str().unwrap_or_default().to_string(),
+                        connector: p["connector_name"].as_str().unwrap_or_default().to_string(),
+                        builtin: p["connector_id"].as_str() == Some(BUILTIN_CONNECTOR_ID),
+                        tool: p["tool"].as_str().unwrap_or_default().to_string(),
+                        command: {
+                            let words = |v: &Value| -> Vec<String> {
+                                v.as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(str::to_string)).collect()).unwrap_or_default()
+                            };
+                            let rule = words(&p["arguments"]["allow_rule"]);
+                            if rule.is_empty() { words(&p["arguments"]["argv"]).into_iter().take(2).collect() } else { rule }
+                        },
+                    },
+                    _ => StatWhat::Answered {
+                        approval_id: p["approval_id"].as_str().unwrap_or_default().to_string(),
+                        approved: p["decision"].as_str() == Some("approve"),
+                        by_person: p["timed_out"].as_bool() != Some(true) && p["withdrawn"].as_bool() != Some(true),
+                    },
+                };
+                Ok(Some(StatEvent { session_id, ts, what }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().flatten().collect())
     }
 
     pub fn events_count_after(&self, session_id: &str, after_seq: i64) -> Result<usize> {
@@ -2397,4 +2474,37 @@ mod tests {
         assert!(!st.session_set_queue_paused(&sid, true).unwrap(), "no change");
         assert!(st.session_get(&sid).unwrap().unwrap().queue_paused);
     }
+    #[test]
+    fn stat_events_read_turns_and_approvals_from_the_log() {
+        let (st, sid) = setup();
+        st.set_state(&sid, SessionState::Starting, None, None).unwrap();
+        st.set_state(&sid, SessionState::Idle, None, None).unwrap();
+        st.append_event(&sid, EventType::Prompt, json!({"text": "hi"})).unwrap();
+        st.set_state(&sid, SessionState::Running, None, Some(json!({"prompt_seq": 3}))).unwrap();
+        st.append_event(
+            &sid,
+            EventType::ApprovalRequested,
+            json!({"approval_id": "ap_1", "session_id": sid, "connector_id": BUILTIN_CONNECTOR_ID, "connector_name": "AgentOS",
+                "tool": "run_command", "arguments": {"argv": ["cargo", "test", "-p", "x"], "allow_rule": ["cargo", "test"]}}),
+        )
+        .unwrap();
+        st.append_event(&sid, EventType::ApprovalResolved, json!({"approval_id": "ap_1", "decision": ApprovalDecision::Approve, "timed_out": false, "device": "d"})).unwrap();
+        st.append_event(&sid, EventType::ApprovalRequested, json!({"approval_id": "ap_2", "connector_id": "con_1", "connector_name": "nano", "tool": "write_html", "arguments": {}})).unwrap();
+        st.append_event(&sid, EventType::ApprovalResolved, json!({"approval_id": "ap_2", "decision": ApprovalDecision::Deny, "device": "", "withdrawn": true})).unwrap();
+        st.append_event(&sid, EventType::TurnEnd, json!({"stop_reason": "end_turn", "prompt_seq": 3})).unwrap();
+        let what: Vec<StatWhat> = st.stat_events(None).unwrap().into_iter().map(|e| e.what).collect();
+        assert_eq!(
+            what,
+            vec![
+                StatWhat::TurnBegan(3),
+                StatWhat::Asked { approval_id: "ap_1".into(), connector: "AgentOS".into(), builtin: true, tool: "run_command".into(), command: vec!["cargo".into(), "test".into()] },
+                StatWhat::Answered { approval_id: "ap_1".into(), approved: true, by_person: true },
+                StatWhat::Asked { approval_id: "ap_2".into(), connector: "nano".into(), builtin: false, tool: "write_html".into(), command: vec![] },
+                StatWhat::Answered { approval_id: "ap_2".into(), approved: false, by_person: false },
+                StatWhat::TurnEnded(3),
+            ]
+        );
+        assert!(st.stat_events(Some(i64::MAX)).unwrap().is_empty());
+    }
+
 }

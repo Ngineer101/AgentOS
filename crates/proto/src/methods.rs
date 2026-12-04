@@ -208,6 +208,10 @@ pub const AUTOMATION_CHECK_SCHEDULE: &str = "automation.check_schedule";
 /// later. Phones may manage them: a note only becomes a prompt when the user
 /// starts a session from it.
 pub const NOTE_LIST: &str = "note.list";
+/// Usage numbers for a Home screen (protocol 23): [`crate::StatsParams`] in,
+/// [`crate::Stats`] out. Counts only; nothing a device that reads sessions
+/// could not count itself.
+pub const STATS_GET: &str = "stats.get";
 pub const NOTE_CREATE: &str = "note.create";
 pub const NOTE_UPDATE: &str = "note.update";
 pub const NOTE_DELETE: &str = "note.delete";
@@ -357,7 +361,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_LIST
-        | MEMORY_PROPOSALS | APPROVAL_SETTINGS => Read,
+        | MEMORY_PROPOSALS | APPROVAL_SETTINGS | STATS_GET => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -516,6 +520,7 @@ mod tests {
             MEMORY_RETIRE,
             MEMORY_DELETE,
             MEMORY_PROPOSALS,
+            STATS_GET,
             MEMORY_RESOLVE,
             AGENT_LOGIN_START,
             AGENT_LOGIN_CODE,

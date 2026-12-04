@@ -13,6 +13,7 @@ pub mod memory;
 pub mod methods;
 pub mod model_gateway;
 pub mod note;
+pub mod stats;
 pub mod skill;
 pub mod screen;
 pub mod files;
@@ -27,6 +28,7 @@ pub use login::*;
 pub use memory::*;
 pub use model_gateway::*;
 pub use note::*;
+pub use stats::*;
 pub use skill::*;
 pub use files::*;
 pub use terminal::*;
@@ -70,7 +72,8 @@ pub use types::*;
 /// `approval.settings`, `approval.set_still_ask`); a tool call that ran
 /// without asking because of the mode says so (`ran_without_asking` on its
 /// `tool.result`).
-pub const PROTOCOL_VERSION: u32 = 22;
+/// 23: usage numbers for a Home screen (`stats.get`).
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

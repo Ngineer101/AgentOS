@@ -14,6 +14,7 @@ mod mdcopy;
 mod mdlive;
 mod memory;
 mod model;
+mod home;
 mod notes;
 mod palette;
 mod panel;
