@@ -1,0 +1,38 @@
+crates/host/src/main.rs
+  h_7320bc3eb8eb87 139-145
+crates/host/src/relay_dev.rs
+  h_7320bc3eb8eb87 362,366,372-376,382,388-390,400,418-422
+crates/host/src/remote.rs
+  h_7320bc3eb8eb87 23,38-60,67-68,73-74,116,123-133,144-146,168,172,444,453,459,514,533-536,546-547,551,556-585,588,590-596,607-618,623-626,629-646,652-656,666,669-670,674-679,685,687-688,692-703,729,744-746,759-760,769,772-773,777-782,802,1033,1042-1065
+crates/host/src/sandbox.rs
+  h_7320bc3eb8eb87 1194-1196
+crates/host/src/session.rs
+  h_7320bc3eb8eb87 3196-3200,3202
+ios/AgentHostTests/CoreTests.swift
+  h_7320bc3eb8eb87 49
+relay/README.md
+  h_7320bc3eb8eb87 107-114
+relay/src/index.ts
+  h_7320bc3eb8eb87 22-23
+relay/src/push.ts
+  h_7320bc3eb8eb87 324-327,329-331,338-344,346-348
+relay/src/relay.ts
+  h_7320bc3eb8eb87 78-79,125,229,233,239-243,338,341,348-349,352-353,355-361,364,367-369,372-375,663-671
+relay/test/hooks.test.ts
+  h_7320bc3eb8eb87 2,454-488
+relay/test/push.test.ts
+  h_7320bc3eb8eb87 4,275-280,284,288-289
+relay/wrangler.toml
+  h_7320bc3eb8eb87 15-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a33016511f31713249f1ea3e7d06632d173f97af",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
