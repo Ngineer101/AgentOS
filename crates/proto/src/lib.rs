@@ -66,7 +66,11 @@ pub use types::*;
 /// conversation (`session.resume`).
 /// 21: the slash commands a session's agent takes, skills included
 /// (`Session::commands`).
-pub const PROTOCOL_VERSION: u32 = 21;
+/// 22: approval modes (`Session::approval_mode`, `session.set_approval_mode`,
+/// `approval.settings`, `approval.set_still_ask`); a tool call that ran
+/// without asking because of the mode says so (`ran_without_asking` on its
+/// `tool.result`).
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

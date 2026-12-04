@@ -12,6 +12,9 @@ icon!(SIDEBAR, "ah-sidebar", 18.0, r#"<rect x="1" y="2.5" width="16" height="13"
 icon!(COMPOSE, "ah-compose", 17.0, r#"<path d="M8 2.5H4.5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/><path d="M13.2 1.8l2 2L9 10l-2.6.6L7 8z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/>"#);
 icon!(SEARCH, "ah-search", 13.0, r#"<circle cx="5.5" cy="5.5" r="4.2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M8.6 8.6L12 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#);
 icon!(BOLT, "ah-bolt", 14.0, r#"<path d="M8.2 0.8L2.5 8h4l-1 5.2L11.5 6h-4z" fill="currentColor"/>"#);
+icon!(SHIELD, "ah-shield", 16.0, r#"<path d="M8 1.6l5.2 2.1v4.1c0 3.1-2.3 5.5-5.2 6.6-2.9-1.1-5.2-3.5-5.2-6.6V3.7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/>"#);
+// The shield with a dot: Ask less.
+icon!(SHIELD_DOT, "ah-shield-dot", 16.0, r#"<path d="M8 1.6l5.2 2.1v4.1c0 3.1-2.3 5.5-5.2 6.6-2.9-1.1-5.2-3.5-5.2-6.6V3.7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/><circle cx="8" cy="7.6" r="1.6" fill="currentColor"/>"#);
 icon!(SPINNER, "ah-spinner", 14.0, r#"<circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-opacity="0.3" stroke-width="1.6" fill="none"/><path d="M7 1.5a5.5 5.5 0 0 1 5.5 5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>"#);
 icon!(STOP, "ah-stop", 16.0, r#"<rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/>"#);
 icon!(MORE_H, "ah-more-h", 16.0, r#"<circle cx="3.5" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="12.5" cy="8" r="1.3" fill="currentColor"/>"#);

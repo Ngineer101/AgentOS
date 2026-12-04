@@ -116,6 +116,9 @@ struct ToolRow {
     var truncated: Bool
     var sandboxDenied: Bool
     var exitCode: Int64?
+    /// It ran without asking because of the session's approval mode
+    /// (`ran_without_asking` on its result, protocol 22).
+    var ranWithoutAsking: Bool = false
 }
 
 /// A subagent: the `Agent`/`Task` call that started it, what it did (its
@@ -306,6 +309,7 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
         row.truncated = p["truncated"].bool ?? false
         row.sandboxDenied = p["sandbox_denied"].bool ?? false
         row.exitCode = p["exit_code"].int
+        row.ranWithoutAsking = p["ran_without_asking"].bool ?? false
     }
     for e in events {
         let p = e.payload
@@ -403,7 +407,8 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
                     output: p["output"].string,
                     truncated: p["truncated"].bool ?? false,
                     sandboxDenied: p["sandbox_denied"].bool ?? false,
-                    exitCode: p["exit_code"].int
+                    exitCode: p["exit_code"].int,
+                    ranWithoutAsking: p["ran_without_asking"].bool ?? false
                 )))
             }
         case EventKind.approvalRequested:

@@ -58,6 +58,9 @@ pub enum Tag {
     SideAsked(String),
     /// A call answered with the updated session (`session.set_config`).
     SessionUpdated,
+    /// `session.set_approval_mode` for this session: the first Run everything on a host is
+    /// answered "confirm first".
+    ApprovalMode(String),
     /// `connector.search` for this query.
     ConnectorSearch(String),
     /// `connector.update` renaming this connector: errors show by the name field.

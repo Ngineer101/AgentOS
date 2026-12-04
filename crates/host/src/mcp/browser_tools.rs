@@ -126,7 +126,13 @@ impl Gateway {
         if self.browser_ok.lock().unwrap().contains(session_id) {
             return true;
         }
-        let ok = self.builtin_policy("browser") == ToolPolicy::Auto || self.automation_allows(session_id, "browser").is_some() || {
+        // Not remembered: back in Ask, the session asks again.
+        if self.mode_allows(session_id, Asked::Browser) {
+            return true;
+        }
+        let ok = self.builtin_policy("browser") == ToolPolicy::Auto
+            || self.automation_allows(session_id, "browser").is_some()
+            || {
             let ws = self.ctx.store.workspace_get(workspace_id).ok().flatten().map(|w| w.name).unwrap_or_else(|| "this workspace".into());
             let summary = format!("Use the {ws} browser for this session. It is signed in to the sites you signed in to there; the agent can act on them as you. Asks once per session.");
             let shown = json!({"tool": format!("{BROWSER_TOOL_PREFIX}{tool}"), "arguments": args});
@@ -141,7 +147,10 @@ impl Gateway {
     /// Whether this session may record: without asking unless the user set
     /// recordings to ask.
     async fn recording_allowed(self: &Arc<Self>, session_id: &str, workspace_id: &str) -> bool {
-        if self.builtin_policy("browser_recording") == ToolPolicy::Auto || self.automation_allows(session_id, "browser_recording").is_some() {
+        if self.builtin_policy("browser_recording") == ToolPolicy::Auto
+            || self.automation_allows(session_id, "browser_recording").is_some()
+            || self.mode_allows(session_id, Asked::Recording)
+        {
             return true;
         }
         let ws = self.ctx.store.workspace_get(workspace_id).ok().flatten().map(|w| w.name).unwrap_or_else(|| "this workspace".into());

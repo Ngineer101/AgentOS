@@ -248,8 +248,10 @@ struct DemoData {
             ("skills:frontend-design", "Build distinctive, production-grade interfaces"),
             ("skills:seo-audit", "Audit a page for search: titles, structure, speed"),
         ].map { SessionCommand(name: $0.0, description: $0.1, hint: nil) }
-        func live(_ s: SessionInfo, branch: String? = nil, pullRequest: Int? = nil) -> SessionInfo {
+        func live(_ s: SessionInfo, branch: String? = nil, pullRequest: Int? = nil,
+                  mode: ApprovalMode = .ask) -> SessionInfo {
             var s = s
+            s.approvalModeRaw = mode == .ask ? nil : mode.rawValue
             if let branch {
                 s.worktree = SessionWorktree(path: "/home/nico/.agenthost/worktrees/\(branch)", branch: branch)
             }
@@ -274,7 +276,7 @@ struct DemoData {
             live(session(Self.flakySession, "ws-relay", "claude", "claude-work", SessionStateName.waitingApproval,
                          "Fix the flaky resume test", ago: 1, lastSeq: 10), branch: "agenthost/fix-flaky-resume"),
             live(session("demo-oauth", "ws-relay", "codex", "codex", SessionStateName.running,
-                         "Add OAuth refresh", ago: 5), branch: "agenthost/oauth-refresh"),
+                         "Add OAuth refresh", ago: 5), branch: "agenthost/oauth-refresh", mode: .runEverything),
             live(session("demo-review", "ws-relay", "opencode", "opencode", SessionStateName.idle,
                          "Review the relay worker", ago: 120), branch: "agenthost/review-relay-worker",
                  pullRequest: 48483),

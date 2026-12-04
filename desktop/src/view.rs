@@ -80,6 +80,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(alert) = crate::memory::confirm(s, &t) {
         root = root.child(alert);
     }
+    if let Some(alert) = crate::session::confirm_run_everything(s, &t) {
+        root = root.child(alert);
+    }
     if let Some(v) = crate::session::image_viewer(s, &t) {
         root = root.child(v);
     }
@@ -752,6 +755,9 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
     if !extra.is_empty() {
         tip = format!("{tip}\n{}", extra.join(" · "));
     }
+    if x.approval_mode == ApprovalMode::RunEverything && !ended {
+        tip = format!("{tip}\nRuns everything without asking");
+    }
     let spoken = format!("{title}, {}", tip.replace('\n', ", "));
 
     let (title_c, sub_faint) = if selected && mac {
@@ -787,7 +793,18 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
         // the view running again for each row the pointer crosses.
         .hover_group();
     r = if two { r.py(if mac { 6.0 } else { 7.0 }).items_start() } else { r.h(if mac { 28.0 } else { 34.0 }).center_y() };
-    let glyph = if unread { unread_glyph(t) } else { status_glyph(t, status, false) };
+    // Run everything: an orange bolt in place of the dot, unless the session needs you or
+    // failed (those keep theirs); a working one's spinner turns orange.
+    let bolt = x.approval_mode == ApprovalMode::RunEverything && !matches!(status, Status::NeedsYou | Status::Failed) && !ended;
+    let glyph = if bolt && status == Status::Working {
+        row().size(14.0, 14.0).center().child(icon(&ic::SPINNER, if mac { 14.0 } else { 16.0 }).color(t.warn).looping(rune::LoopSpec::rotation(0.9)))
+    } else if bolt {
+        row().key(format!("bolt-{}", x.session_id)).size(14.0, 14.0).center().child(icon(&ic::BOLT, if mac { 11.0 } else { 12.0 }).color(t.warn))
+    } else if unread {
+        unread_glyph(t)
+    } else {
+        status_glyph(t, status, false)
+    };
     r = r.child(if two { row().h(if mac { 16.0 } else { 20.0 }).center_y().child(glyph) } else { glyph });
 
     let weight = if selected && !mac { MEDIUM } else { 400.0 };
@@ -1385,6 +1402,11 @@ fn menu_layer(s: &App, t: &Theme) -> El {
         Some(Menu::Model) => {
             if let Some(sess) = s.current() {
                 layer = layer.children(crate::session::model_popover(s, sess, t));
+            }
+        }
+        Some(Menu::Approval) => {
+            if let Some(sess) = s.current() {
+                layer = layer.children(crate::session::approval_popover(s, sess, t));
             }
         }
         Some(Menu::Section(ws, x, y)) => {

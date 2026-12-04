@@ -60,6 +60,15 @@ pub const EVENTS_UNSUBSCRIBE: &str = "events.unsubscribe";
 
 pub const APPROVAL_RESPOND: &str = "approval.respond";
 pub const APPROVAL_LIST: &str = "approval.list";
+/// How much a session asks first (protocol 22): `SessionApprovalModeParams`,
+/// returns the session. Any device that may answer approvals may choose not
+/// to be asked; the first `run_everything` on a host needs `confirmed`.
+pub const SESSION_SET_APPROVAL_MODE: &str = "session.set_approval_mode";
+/// What still asks in Run everything, and whether its warning was confirmed:
+/// returns `ApprovalSettings`.
+pub const APPROVAL_SETTINGS: &str = "approval.settings";
+/// Change what still asks in Run everything: a `StillAsk`, returns `ApprovalSettings`.
+pub const APPROVAL_SET_STILL_ASK: &str = "approval.set_still_ask";
 
 pub const CONNECTOR_LIST: &str = "connector.list";
 pub const CONNECTOR_ADD: &str = "connector.add";
@@ -348,7 +357,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_LIST
-        | MEMORY_PROPOSALS => Read,
+        | MEMORY_PROPOSALS | APPROVAL_SETTINGS => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -371,10 +380,11 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         // Runs only the agent's own login command; the account is the one
         // you sign in to in your own browser.
         | AGENT_LOGIN_START | AGENT_LOGIN_CODE | AGENT_LOGIN_CANCEL => Sessions,
-        APPROVAL_RESPOND => Approvals,
+        // Not being asked is answering every approval yes ahead of time.
+        APPROVAL_RESPOND | SESSION_SET_APPROVAL_MODE => Approvals,
         HOST_CHECK | WORKSPACE_ADD | WORKSPACE_UPDATE | WORKSPACE_REMOVE | CONNECTOR_ADD
         | CONNECTOR_UPDATE | CONNECTOR_REMOVE | CONNECTOR_SIGN_IN | CONNECTOR_REFRESH
-        | CONNECTOR_SEARCH | BUILTIN_SET_POLICY
+        | CONNECTOR_SEARCH | BUILTIN_SET_POLICY | APPROVAL_SET_STILL_ASK
         | DEVICE_PAIR_START | DEVICE_PAIR_CONFIRM | DEVICE_RENAME | DEVICE_REVOKE
         // A profile's folder becomes writable inside every session that uses it.
         | AGENT_PROFILE_ADD | AGENT_PROFILE_REMOVE
@@ -445,6 +455,7 @@ mod tests {
             BROWSER_STOP,
             BROWSER_CLEAR,
             BROWSER_WINDOW,
+            APPROVAL_SET_STILL_ASK,
         ] {
             assert!(!phone.contains(&required_capability(m).unwrap()), "{m}");
         }
@@ -476,6 +487,8 @@ mod tests {
             SESSION_SIDE_ASK,
             SESSION_RENAME,
             SESSION_PIN,
+            SESSION_SET_APPROVAL_MODE,
+            APPROVAL_SETTINGS,
             SCREEN_STATUS,
             SCREEN_START,
             SCREEN_STOP,

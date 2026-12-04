@@ -28,6 +28,7 @@ use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::net::UnixListener;
@@ -166,6 +167,33 @@ const BUILTINS: &[(&str, &str, &str, bool)] = &[
 /// Built-in tools that run without asking until the user says otherwise.
 const DEFAULT_AUTO: &[&str] = &["browser_recording"];
 
+/// Settings keys: what still asks in Run everything (`StillAsk`), and
+/// whether its warning was confirmed on this host.
+pub const STILL_ASK_KEY: &str = "approval.still_ask";
+pub const RUN_EVERYTHING_CONFIRMED_KEY: &str = "approval.run_everything_confirmed";
+
+/// A call that asks, as the session's approval mode sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Asked {
+    Connector,
+    PullRequest,
+    Push { force: bool },
+    /// A fetch in a folder whose git settings the sandbox can change.
+    Fetch,
+    Command { secrets: bool },
+    Install,
+    Browser,
+    Recording,
+}
+
+/// A `tool.result` payload, saying when the approval mode let it run.
+fn marked(mut v: Value, by_mode: &AtomicBool) -> Value {
+    if by_mode.load(Ordering::Relaxed) {
+        v["ran_without_asking"] = Value::Bool(true);
+    }
+    v
+}
+
 fn policy_key(name: &str) -> String {
     format!("builtin_policy.{name}")
 }
@@ -181,6 +209,41 @@ impl Gateway {
             Ok(Some(ToolPolicy::Auto)) if can_auto => ToolPolicy::Auto,
             Ok(None) if can_auto && DEFAULT_AUTO.contains(&name) => ToolPolicy::Auto,
             _ => ToolPolicy::Ask,
+        }
+    }
+
+    /// What still asks in Run everything.
+    pub fn still_ask(&self) -> StillAsk {
+        self.ctx.store.setting_get(STILL_ASK_KEY).ok().flatten().unwrap_or_default()
+    }
+
+    pub fn approval_settings(&self) -> ApprovalSettings {
+        ApprovalSettings {
+            still_ask: self.still_ask(),
+            run_everything_confirmed: self.ctx.store.setting_get(RUN_EVERYTHING_CONFIRMED_KEY).ok().flatten().unwrap_or(false),
+        }
+    }
+
+    /// Whether the session's approval mode lets this call run without
+    /// asking. Never for a run of an automation: those ask as their
+    /// automation says, and a webhook's input comes from outside.
+    fn mode_allows(&self, session_id: &str, what: Asked) -> bool {
+        let Ok(Some(s)) = self.ctx.store.session_get(session_id) else { return false };
+        if s.automation_id.is_some() {
+            return false;
+        }
+        match s.approval_mode {
+            ApprovalMode::Ask => false,
+            ApprovalMode::AskLess => matches!(what, Asked::PullRequest | Asked::Push { force: false }),
+            ApprovalMode::RunEverything => {
+                let still = self.still_ask();
+                match what {
+                    Asked::Push { force: true } => !still.force_push,
+                    Asked::Command { secrets: true } => !still.secrets,
+                    Asked::Install => !still.install,
+                    _ => true,
+                }
+            }
         }
     }
 
@@ -770,6 +833,7 @@ impl Gateway {
             .tool_policies(&conn.connector_id)
             .unwrap_or_default();
         let (policy, _) = conn.effective_policy(&tool, &overrides);
+        let by_mode = AtomicBool::new(false);
         let _ = self.ctx.append(
             session_id,
             EventType::ToolCall,
@@ -783,7 +847,7 @@ impl Gateway {
             let _ = self.ctx.append(
                 session_id,
                 EventType::ToolResult,
-                json!({"tool_call_id": call_id, "name": tool.name, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": conn.connector_id}),
+                marked(json!({"tool_call_id": call_id, "name": tool.name, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": conn.connector_id}), &by_mode),
             );
         };
         if self.rate_limited(session_id) {
@@ -793,7 +857,13 @@ impl Gateway {
                 true,
             );
         }
-        if policy == ToolPolicy::Ask {
+        if policy == ToolPolicy::Ask && self.mode_allows(session_id, Asked::Connector) {
+            by_mode.store(true, Ordering::Relaxed);
+            self.ctx.audit.log(
+                "approval.by_mode",
+                json!({"session_id": session_id, "connector_id": conn.connector_id, "tool": tool.name}),
+            );
+        } else if policy == ToolPolicy::Ask {
             let decision = self
                 .await_approval(session_id, &conn.connector_id, &conn.name, &tool.name, &args, None)
                 .await;
@@ -1002,12 +1072,13 @@ impl Gateway {
             "tool_kind": ToolKind::Write, "policy": ToolPolicy::Ask
         });
         let _ = self.ctx.append(session_id, EventType::ToolCall, base);
+        let by_mode = AtomicBool::new(false);
         let finish = |status: &str, output: &str| {
             let (out, truncated) = truncate(output, crate::session::TOOL_OUTPUT_LIMIT);
             let _ = self.ctx.append(
                 session_id,
                 EventType::ToolResult,
-                json!({"tool_call_id": call_id, "name": tool, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID}),
+                marked(json!({"tool_call_id": call_id, "name": tool, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID}), &by_mode),
             );
         };
         if self.rate_limited(session_id) {
@@ -1073,7 +1144,11 @@ impl Gateway {
             .and_then(|s| s.worktree)
             .is_some_and(|w| plan.head == w.branch);
         let by_automation = self.automation_allows(session_id, tool).filter(|_| own_branch);
-        let auto = self.builtin_policy(tool) == ToolPolicy::Auto || by_automation.is_some();
+        let mut auto = self.builtin_policy(tool) == ToolPolicy::Auto || by_automation.is_some();
+        if !auto && self.mode_allows(session_id, Asked::PullRequest) {
+            by_mode.store(true, Ordering::Relaxed);
+            auto = true;
+        }
         let decision = if auto {
             ApprovalDecision::Approve
         } else {
@@ -1082,7 +1157,7 @@ impl Gateway {
         };
         self.ctx.audit.log(
             "pr.decision",
-            json!({"session_id": session_id, "command": plan.command(), "dir": plan.dir, "decision": decision, "auto": auto, "automation_id": by_automation}),
+            json!({"session_id": session_id, "command": plan.command(), "dir": plan.dir, "decision": decision, "auto": auto, "automation_id": by_automation, "by_mode": by_mode.load(Ordering::Relaxed)}),
         );
         if decision != ApprovalDecision::Approve {
             finish("denied", "the user denied this pull request");
@@ -1117,12 +1192,13 @@ impl Gateway {
             "policy": if push { ToolPolicy::Ask } else { ToolPolicy::Auto }
         });
         let _ = self.ctx.append(session_id, EventType::ToolCall, base);
+        let by_mode = AtomicBool::new(false);
         let finish = |status: &str, output: &str| {
             let (out, truncated) = truncate(output, crate::session::TOOL_OUTPUT_LIMIT);
             let _ = self.ctx.append(
                 session_id,
                 EventType::ToolResult,
-                json!({"tool_call_id": call_id, "name": tool, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID}),
+                marked(json!({"tool_call_id": call_id, "name": tool, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID}), &by_mode),
             );
         };
         if self.rate_limited(session_id) {
@@ -1210,7 +1286,11 @@ impl Gateway {
                 .and_then(|s| s.worktree)
                 .is_some_and(|w| plan.branch.as_deref() == Some(w.branch.as_str()));
             let by_automation = self.automation_allows(session_id, tool).filter(|_| own_branch);
-            let auto = !plan.force && (self.builtin_policy(tool) == ToolPolicy::Auto || by_automation.is_some());
+            let mut auto = !plan.force && (self.builtin_policy(tool) == ToolPolicy::Auto || by_automation.is_some());
+            if !auto && self.mode_allows(session_id, Asked::Push { force: plan.force }) {
+                by_mode.store(true, Ordering::Relaxed);
+                auto = true;
+            }
             let decision = if auto {
                 ApprovalDecision::Approve
             } else {
@@ -1219,7 +1299,7 @@ impl Gateway {
             };
             self.ctx.audit.log(
                 "git.decision",
-                json!({"session_id": session_id, "command": plan.command(), "url": plan.url, "dir": plan.dir, "decision": decision, "auto": auto, "automation_id": by_automation, "protected": protected}),
+                json!({"session_id": session_id, "command": plan.command(), "url": plan.url, "dir": plan.dir, "decision": decision, "auto": auto, "automation_id": by_automation, "protected": protected, "by_mode": by_mode.load(Ordering::Relaxed)}),
             );
             if decision != ApprovalDecision::Approve {
                 finish("denied", "the user denied this push");
@@ -1239,12 +1319,16 @@ impl Gateway {
                 "note": "This folder's git settings can be changed from inside the sandbox, so the host asks before \
                          running git here. Check where it fetches from.",
             });
-            let decision = self
-                .await_approval(session_id, BUILTIN_CONNECTOR_ID, "AgentOS", tool, &shown, Some(plan.summary()))
-                .await;
+            let decision = if self.mode_allows(session_id, Asked::Fetch) {
+                by_mode.store(true, Ordering::Relaxed);
+                ApprovalDecision::Approve
+            } else {
+                self.await_approval(session_id, BUILTIN_CONNECTOR_ID, "AgentOS", tool, &shown, Some(plan.summary()))
+                    .await
+            };
             self.ctx.audit.log(
                 "git.decision",
-                json!({"session_id": session_id, "command": plan.command(), "url": plan.url, "dir": plan.dir, "decision": decision, "auto": false, "protected": false}),
+                json!({"session_id": session_id, "command": plan.command(), "url": plan.url, "dir": plan.dir, "decision": decision, "auto": false, "protected": false, "by_mode": by_mode.load(Ordering::Relaxed)}),
             );
             if decision != ApprovalDecision::Approve {
                 finish("denied", "the user denied this fetch");
@@ -1307,12 +1391,13 @@ impl Gateway {
             "tool_kind": ToolKind::Write, "policy": if rule.is_some() { ToolPolicy::Auto } else { ToolPolicy::Ask }
         });
         let _ = self.ctx.append(session_id, EventType::ToolCall, base);
+        let by_mode = AtomicBool::new(false);
         let finish = |status: &str, output: &str| {
             let (out, truncated) = truncate(output, crate::session::TOOL_OUTPUT_LIMIT);
             let _ = self.ctx.append(
                 session_id,
                 EventType::ToolResult,
-                json!({"tool_call_id": call_id, "name": tool, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID}),
+                marked(json!({"tool_call_id": call_id, "name": tool, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID}), &by_mode),
             );
         };
         if self.rate_limited(session_id) {
@@ -1344,6 +1429,9 @@ impl Gateway {
         };
         let decision = if rule.is_some() {
             ApprovalDecision::Approve
+        } else if self.mode_allows(session_id, Asked::Command { secrets: crate::hostcmd::touches_secrets(&plan.argv) }) {
+            by_mode.store(true, Ordering::Relaxed);
+            ApprovalDecision::Approve
         } else {
             let input = plan.stdin.as_deref().unwrap_or_default();
             let (mut details, cut) = truncate(input, 4000);
@@ -1374,7 +1462,7 @@ impl Gateway {
         };
         self.ctx.audit.log(
             "command.decision",
-            json!({"session_id": session_id, "argv": plan.argv, "dir": plan.dir, "decision": decision, "auto": rule}),
+            json!({"session_id": session_id, "argv": plan.argv, "dir": plan.dir, "decision": decision, "auto": rule, "by_mode": by_mode.load(Ordering::Relaxed)}),
         );
         if decision != ApprovalDecision::Approve {
             finish("denied", "the user denied this command");
@@ -1410,12 +1498,13 @@ impl Gateway {
             "tool_kind": ToolKind::Write, "policy": ToolPolicy::Ask
         });
         let _ = self.ctx.append(session_id, EventType::ToolCall, base);
+        let by_mode = AtomicBool::new(false);
         let finish = |status: &str, output: &str| {
             let (out, truncated) = truncate(output, crate::session::TOOL_OUTPUT_LIMIT);
             let _ = self.ctx.append(
                 session_id,
                 EventType::ToolResult,
-                json!({"tool_call_id": call_id, "name": "install_tool", "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID}),
+                marked(json!({"tool_call_id": call_id, "name": "install_tool", "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID}), &by_mode),
             );
         };
         if self.rate_limited(session_id) {
@@ -1448,12 +1537,16 @@ impl Gateway {
             "ask_title": "Install a Tool?",
             "note": "The package manager may run the package's install scripts with your permissions. Install only what you expected.",
         });
-        let decision = self
-            .await_approval(session_id, BUILTIN_CONNECTOR_ID, "AgentOS", "install_tool", &shown, Some(plan.summary()))
-            .await;
+        let decision = if self.mode_allows(session_id, Asked::Install) {
+            by_mode.store(true, Ordering::Relaxed);
+            ApprovalDecision::Approve
+        } else {
+            self.await_approval(session_id, BUILTIN_CONNECTOR_ID, "AgentOS", "install_tool", &shown, Some(plan.summary()))
+                .await
+        };
         self.ctx.audit.log(
             "install.decision",
-            json!({"session_id": session_id, "command": plan.command(), "decision": decision}),
+            json!({"session_id": session_id, "command": plan.command(), "decision": decision, "by_mode": by_mode.load(Ordering::Relaxed)}),
         );
         if decision != ApprovalDecision::Approve {
             finish("denied", "the user denied this install");
@@ -2116,6 +2209,13 @@ impl ConnectorAdmin for Arc<Gateway> {
         let bad = |e: serde_json::Error| RpcError::invalid_params(e.to_string());
         match method {
             m::BUILTIN_LIST => Ok(serde_json::to_value(self.builtin_list()).unwrap_or_default()),
+            m::APPROVAL_SETTINGS => Ok(serde_json::to_value(self.approval_settings()).unwrap_or_default()),
+            m::APPROVAL_SET_STILL_ASK => {
+                let sa: StillAsk = serde_json::from_value(p).map_err(bad)?;
+                self.ctx.store.setting_set(STILL_ASK_KEY, &sa).map_err(|e| RpcError::internal(e.to_string()))?;
+                self.ctx.audit.log("approval.still_ask", serde_json::to_value(sa).unwrap_or_default());
+                Ok(serde_json::to_value(self.approval_settings()).unwrap_or_default())
+            }
             m::BUILTIN_SET_POLICY => {
                 let bp: BuiltinPolicyParams = serde_json::from_value(p).map_err(bad)?;
                 let list = self.set_builtin_policy(&bp).map_err(RpcError::invalid_params)?;

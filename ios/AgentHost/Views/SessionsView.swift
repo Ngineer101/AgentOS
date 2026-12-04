@@ -673,7 +673,16 @@ struct SessionRow: View {
                     .foregroundStyle(ended ? Color.secondary : Color.primary)
                     .lineLimit(1)
                 HStack(spacing: 5) {
-                    SessionStatusMark(status: status)
+                    if showsBolt {
+                        // Runs everything without asking; "Needs you" keeps its dot.
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.orange)
+                            .frame(width: 11, height: 11)
+                            .accessibilityLabel("Runs without asking")
+                    } else {
+                        SessionStatusMark(status: status)
+                    }
                     Text(subtitle)
                         .font(.footnote)
                         .foregroundStyle(subtitleColor)
@@ -701,6 +710,10 @@ struct SessionRow: View {
     }
 
     private var title: String { model.sessionTitle(session) }
+
+    private var showsBolt: Bool {
+        session.runsEverything && (status == .working || status == .yourTurn)
+    }
 
     /// "Your turn · 3m", "Working · 2 agents running", "Needs approval"
     /// (no age while it needs you), then the pull request it opened ("· #48").

@@ -42,6 +42,15 @@ enum RPC {
     static let eventsUnsubscribe = "events.unsubscribe"
     static let approvalList = "approval.list"
     static let approvalRespond = "approval.respond"
+    /// How much a session asks first (protocol 22): `{session_id, mode,
+    /// confirmed}`, returns the session. The first Run Everything on a host
+    /// is refused with `errorConfirmationRequired` until it comes with
+    /// `confirmed`.
+    static let sessionSetApprovalMode = "session.set_approval_mode"
+    static let approvalModeProtocolVersion: UInt32 = 22
+    /// `codes::CONFIRMATION_REQUIRED` in `crates/proto`: show the warning,
+    /// then ask again with `confirmed`.
+    static let errorConfirmationRequired: Int64 = -32007
     static let deviceList = "device.list"
     /// New workspaces inside the project folders the desktop allows.
     static let projectBrowse = "project.browse"
@@ -204,8 +213,14 @@ struct SessionInfo: Codable, Identifiable, Hashable {
     /// before them did not finish, or the host restarted (protocol 15).
     /// `session.queue_resume` sends them.
     var queuePaused: Bool? = nil
+    /// How much the session asks first, as the host sends it (`ask`,
+    /// `ask_less`, `run_everything`; absent is `ask`, protocol 22). Kept
+    /// as text so a mode this app doesn't know yet can't break decoding.
+    var approvalModeRaw: String? = nil
 
     var id: String { sessionId }
+    var approvalMode: ApprovalMode { approvalModeRaw.flatMap(ApprovalMode.init(rawValue:)) ?? .ask }
+    var runsEverything: Bool { approvalMode == .runEverything }
     var isQueueHeld: Bool { queuePaused ?? false }
     var isArchived: Bool { archivedAt != nil }
     var branch: String? { worktree.flatMap { $0.branch.isEmpty ? nil : $0.branch } }
@@ -241,6 +256,34 @@ struct SessionInfo: Codable, Identifiable, Hashable {
         case pullRequest = "pull_request"
         case automationId = "automation_id"
         case queuePaused = "queue_paused"
+        case approvalModeRaw = "approval_mode"
+    }
+}
+
+/// How much a session asks before the host's own tools and connectors'
+/// write tools run (`ApprovalMode` in `crates/proto`).
+enum ApprovalMode: String, CaseIterable, Hashable {
+    /// Everything that asks today asks.
+    case ask
+    /// Pushes (not force-pushes) and pull requests run without asking.
+    case askLess = "ask_less"
+    /// Nothing asks but force-pushes, logins and secrets (by default).
+    case runEverything = "run_everything"
+
+    var title: String {
+        switch self {
+        case .ask: return "Ask"
+        case .askLess: return "Ask Less"
+        case .runEverything: return "Run Everything"
+        }
+    }
+
+    var subtitle: String? {
+        switch self {
+        case .ask: return nil
+        case .askLess: return "Pushes, PRs and allowed commands run"
+        case .runEverything: return "Only force-push, logins and secrets ask"
+        }
     }
 }
 

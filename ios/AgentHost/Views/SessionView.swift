@@ -55,6 +55,8 @@ private struct SessionScreen: View {
     @State private var subagentShown: SubagentRef?
     /// `session.resume` is on its way: one request at a time.
     @State private var resuming = false
+    /// The host wants the Run Everything warning confirmed (once per host).
+    @State private var confirmRunEverything = false
 
     private var session: SessionInfo? { model.session(sessionId) }
     private var rows: [TranscriptRow] { buildRows(model.transcripts[sessionId]?.events ?? []) }
@@ -346,6 +348,16 @@ private struct SessionScreen: View {
         } message: {
             Text(voiceAccessProblem ?? "")
         }
+        .alert("Run Everything Without Asking?", isPresented: $confirmRunEverything) {
+            Button("Run Everything", role: .destructive) {
+                Task {
+                    await run { _ = try await model.setApprovalMode(sessionId, .runEverything, confirmed: true) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Agents can run any command, install tools and push as you on \(model.hostName), with your logins. A web page or file they read could tell them to do something you didn't want. Force-push, logins and secrets still ask.")
+        }
     }
 
     // MARK: Composer
@@ -530,19 +542,69 @@ private struct SessionScreen: View {
         }
     }
 
+    private var canSetApprovalMode: Bool {
+        guard let s = session else { return false }
+        return model.canSetApprovalMode(s)
+    }
+
+    /// "When Claude Code needs your OK": Ask, Ask Less or Run Everything,
+    /// for the + menu and the bolt.
+    @ViewBuilder
+    private var approvalModeSection: some View {
+        if let s = session, model.canSetApprovalMode(s) {
+            Section {
+                Picker(selection: Binding(
+                    get: { s.approvalMode },
+                    set: { chooseApprovalMode($0) }
+                )) {
+                    ForEach(ApprovalMode.allCases, id: \.self) { mode in
+                        Label {
+                            Text(mode.title)
+                            if let sub = mode.subtitle { Text(sub) }
+                        } icon: {
+                            if mode == .runEverything { Image(systemName: "bolt.fill") }
+                        }
+                        .tag(mode)
+                    }
+                } label: {
+                    Text("Approvals")
+                }
+                .pickerStyle(.inline)
+            } header: {
+                Text("When \(agentDisplayName(s.agent)) needs your OK")
+            }
+        }
+    }
+
+    private func chooseApprovalMode(_ mode: ApprovalMode) {
+        guard mode != session?.approvalMode else { return }
+        Task {
+            await run {
+                let done = try await model.setApprovalMode(sessionId, mode)
+                if !done { confirmRunEverything = true }
+            }
+        }
+    }
+
     private var composerControls: some View {
         HStack(spacing: 2) {
-            if model.hostSupportsMedia {
+            if model.hostSupportsMedia || canSetApprovalMode {
                 Menu {
-                    Button {
-                        showPhotoPicker = true
-                    } label: {
-                        Label("Photo Library", systemImage: "photo.on.rectangle")
-                    }
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Label("Files", systemImage: "folder")
+                    approvalModeSection
+                    if model.hostSupportsMedia {
+                        Section {
+                            Button {
+                                showPhotoPicker = true
+                            } label: {
+                                Label("Photo Library", systemImage: "photo.on.rectangle")
+                            }
+                            Button {
+                                showFileImporter = true
+                            } label: {
+                                Label("Files", systemImage: "folder")
+                            }
+                        }
+                        .disabled(composer.remainingSlots == 0)
                     }
                 } label: {
                     Image(systemName: "plus")
@@ -552,7 +614,7 @@ private struct SessionScreen: View {
                         .contentShape(Circle())
                 }
                 .tint(.primary)
-                .disabled(!canPrompt || composer.remainingSlots == 0)
+                .disabled(!canPrompt || (!canSetApprovalMode && composer.remainingSlots == 0))
                 .accessibilityLabel("Attach")
             }
             // iOS dictation on the phone: works with any host.
@@ -568,6 +630,23 @@ private struct SessionScreen: View {
             .buttonStyle(.plain)
             .disabled(!canPrompt || dictation.isStarting)
             .accessibilityLabel("Dictate")
+
+            // In Run Everything: a bolt beside the mic, opening the same choice.
+            if canSetApprovalMode, session?.runsEverything == true {
+                Menu {
+                    approvalModeSection
+                } label: {
+                    Image(systemName: "bolt.fill")
+                        .font(.body)
+                        .foregroundStyle(.orange)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                }
+                .tint(.orange)
+                .disabled(!canPrompt)
+                .accessibilityLabel("Runs everything without asking")
+                .accessibilityHint("Choose when the agent asks first")
+            }
 
             Spacer(minLength: 8)
 
@@ -1197,6 +1276,12 @@ struct ToolCallRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if tool.status != "completed" { statusIcon }
+                    if tool.ranWithoutAsking {
+                        Image(systemName: "bolt.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel("Ran without asking")
+                    }
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
@@ -1206,7 +1291,7 @@ struct ToolCallRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(summary.text), \(statusLabel)")
+            .accessibilityLabel("\(summary.text), \(statusLabel)\(tool.ranWithoutAsking ? ", ran without asking" : "")")
             .accessibilityHint(expanded ? "Hides the details" : "Shows the arguments and output")
 
             if expanded {

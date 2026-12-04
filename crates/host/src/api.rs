@@ -535,7 +535,13 @@ impl Conn {
             }
 
             m::APPROVAL_LIST => to_value(h.gateway_pending()),
-            m::BUILTIN_LIST | m::BUILTIN_SET_POLICY => h.connector_call(method, p).await,
+            m::BUILTIN_LIST | m::BUILTIN_SET_POLICY | m::APPROVAL_SETTINGS | m::APPROVAL_SET_STILL_ASK => {
+                h.connector_call(method, p).await
+            }
+            m::SESSION_SET_APPROVAL_MODE => {
+                let r: agenthost_proto::SessionApprovalModeParams = params(p)?;
+                to_value(h.sessions.set_approval_mode(&r)?)
+            }
             m::APPROVAL_RESPOND => {
                 let ap: ApprovalRespondParams = params(p)?;
                 h.approval_respond(&ap, &self.principal)?;
