@@ -1,8 +1,8 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { b64urlDecode, b64urlEncode, decodeFixed, relayIdFor, sha256, verifyEd25519 } from "../src/codec";
-import { GENERIC_BODY, GENERIC_TITLE, SEND_RATE_LIMIT, register, sendMessage } from "../src/push";
-import { BASE, type Identity, newIdentity, relayId } from "./helpers";
+import { GENERIC_BODY, GENERIC_TITLE, REGISTER_RATE_LIMIT, SEND_RATE_LIMIT, register, sendMessage } from "../src/push";
+import { BASE, type Identity, connectHost, newIdentity, relayId } from "./helpers";
 
 // The APNs stand-in is in vitest.config.ts: tokens starting `dead` are
 // Unregistered, `5b` work only in the sandbox, `ec` echo the request back.
@@ -20,6 +20,15 @@ async function registerToken(
       body: JSON.stringify({ token, topic: TOPIC, environment: "production", relay_id: rid, ...extra }),
     }),
   );
+}
+
+/** A host identity that has authenticated to the relay (so push accepts it). */
+async function registeredHost(): Promise<{ host: Identity; rid: string }> {
+  const host = await newIdentity();
+  const { c, rid } = await connectHost(host);
+  c.ws.close(1000, "bye");
+  await c.closed;
+  return { host, rid };
 }
 
 async function handleFor(rid: string, token: string): Promise<string> {
@@ -60,8 +69,7 @@ const SEALED = b64urlEncode(new Uint8Array(60).fill(7));
 
 describe("push", () => {
   it("sends a host's notification to the phone that registered for it", async () => {
-    const host = await newIdentity();
-    const rid = await relayId(host);
+    const { host, rid } = await registeredHost();
     const handle = await handleFor(rid, "a0".repeat(32));
     const r = await send(host, { handle, sealed: SEALED, collapse_id: "apr_1" });
     expect(r.status).toBe(200);
@@ -69,8 +77,8 @@ describe("push", () => {
   });
 
   it("shows Apple only the generic alert and the sealed content", async () => {
-    const host = await newIdentity();
-    const handle = await handleFor(await relayId(host), "ec".repeat(32));
+    const { host, rid } = await registeredHost();
+    const handle = await handleFor(rid, "ec".repeat(32));
     const r = await send(host, { handle, sealed: SEALED, collapse_id: "turn-ses_1" });
     expect(r.status).toBe(400);
     const seen = JSON.parse(((await r.json()) as { reason: string }).reason);
@@ -86,25 +94,25 @@ describe("push", () => {
   });
 
   it("tries the other environment when Apple says BadDeviceToken", async () => {
-    const host = await newIdentity();
-    const handle = await handleFor(await relayId(host), "5b".repeat(32));
+    const { host, rid } = await registeredHost();
+    const handle = await handleFor(rid, "5b".repeat(32));
     const r = await send(host, { handle, sealed: SEALED });
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ environment: "sandbox" });
   });
 
   it("passes on Unregistered, so the host forgets the phone", async () => {
-    const host = await newIdentity();
-    const handle = await handleFor(await relayId(host), "dead".repeat(16));
+    const { host, rid } = await registeredHost();
+    const handle = await handleFor(rid, "dead".repeat(16));
     const r = await send(host, { handle, sealed: SEALED });
     expect(r.status).toBe(410);
     expect(await r.json()).toEqual({ reason: "Unregistered" });
   });
 
   it("lets only the host a handle names use it", async () => {
-    const a = await newIdentity();
-    const b = await newIdentity();
-    const handle = await handleFor(await relayId(a), "a1".repeat(32));
+    const { host: a, rid: ridA } = await registeredHost();
+    const { host: b } = await registeredHost();
+    const handle = await handleFor(ridA, "a1".repeat(32));
     const r = await send(b, { handle, sealed: SEALED });
     expect(r.status).toBe(400);
     expect(await r.json()).toEqual({ reason: "BadHandle" });
@@ -115,10 +123,33 @@ describe("push", () => {
     expect(((await bad.json()) as { reason: string }).reason).toBe("BadHandle");
   });
 
+  it("refuses unknown hosts on both register and send", async () => {
+    const stranger = await newIdentity();
+    const rid = await relayId(stranger);
+    // An attacker inventing arbitrary Ed25519 keys cannot mint handles or
+    // burn APNs quota through this relay.
+    const reg = await registerToken(rid, "a5".repeat(32));
+    expect(reg.status).toBe(403);
+    const s = await send(stranger, { handle: "not-even-used", sealed: SEALED });
+    expect(s.status).toBe(403);
+    expect(await s.json()).toEqual({ reason: "HostNotAllowed" });
+  });
+
+  it("rate-limits push handle registrations per host", async () => {
+    const { rid } = await registeredHost();
+    const results = await Promise.all(
+      Array.from({ length: REGISTER_RATE_LIMIT + 1 }, (_, i) =>
+        registerToken(rid, `${i.toString(16).padStart(2, "0")}${"ab".repeat(31)}`),
+      ),
+    );
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 200).length).toBe(REGISTER_RATE_LIMIT);
+    expect(statuses.filter((s) => s === 429).length).toBe(1);
+  });
+
   it("refuses requests the host didn't sign, or signed long ago", async () => {
-    const host = await newIdentity();
+    const { host, rid } = await registeredHost();
     const other = await newIdentity();
-    const rid = await relayId(host);
     const handle = await handleFor(rid, "a2".repeat(32));
     const body = { handle, sealed: SEALED };
     for (const r of [
@@ -137,8 +168,7 @@ describe("push", () => {
   });
 
   it("checks what it is given", async () => {
-    const host = await newIdentity();
-    const rid = await relayId(host);
+    const { host, rid } = await registeredHost();
     expect((await registerToken(rid, "not hex")).status).toBe(400);
     expect((await registerToken(rid, "a0".repeat(32), { environment: "staging" })).status).toBe(400);
     expect((await registerToken("nope", "a0".repeat(32))).status).toBe(400);
@@ -256,8 +286,8 @@ describe("push", () => {
   });
 
   it("limits how many notifications one host sends", async () => {
-    const host = await newIdentity();
-    const handle = await handleFor(await relayId(host), "a4".repeat(32));
+    const { host, rid } = await registeredHost();
+    const handle = await handleFor(rid, "a4".repeat(32));
     const results = await Promise.all(
       Array.from({ length: SEND_RATE_LIMIT + 1 }, () => send(host, { handle, sealed: SEALED })),
     );

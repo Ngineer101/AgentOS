@@ -2,7 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { b64urlDecode, b64urlEncode } from "../src/codec";
-import { HOOK_RATE_LIMIT, MAX_FRAME, MAX_HOOK_BODY, MAX_HOOKS, MAX_QUEUED_HOOKS } from "../src/relay";
+import { HOOK_RATE_LIMIT, MAX_FRAME, MAX_HOOKS, MAX_HOOKS_IN_FLIGHT, MAX_HOOK_BODY, MAX_QUEUED_HOOKS } from "../src/relay";
 import { sealToHost } from "../src/seal";
 import {
   BASE,
@@ -392,15 +392,63 @@ describe("hook limits", () => {
     expect(await full.json()).toEqual({ error: "queue full" });
 
     const { c } = await authHost(s.host);
-    let first = "";
-    for (let i = 0; i < MAX_QUEUED_HOOKS; i++) {
+    // Replay is paced to MAX_HOOKS_IN_FLIGHT at a time; each ack releases the next.
+    const seen = new Set<string>();
+    for (let i = 0; i < MAX_HOOKS_IN_FLIGHT; i++) {
       const m = await c.json();
       expect(m.type).toBe("hook");
-      if (i === 0) first = m.delivery_id as string;
+      seen.add(m.delivery_id as string);
     }
+    // Nothing more is pushed until the host acks at least one.
+    await ping(c);
+    const first = [...seen][0]!;
     c.send({ type: "hook.ack", delivery_id: first });
+    const next = await c.json();
+    expect(next.type).toBe("hook");
+    expect(seen.has(next.delivery_id as string)).toBe(false);
     await ping(c);
     await accepted(await postHook(s.rid, s.hookIds[1]!));
+  });
+
+  it("paces queued webhook replay across acks and delivers all in order", async () => {
+    const count = MAX_HOOKS_IN_FLIGHT + 5;
+    const s = await offlineWithHooks(1);
+    const expected: string[] = [];
+    for (let i = 0; i < count; i++) {
+      expected.push(await accepted(await postHook(s.rid, s.hookIds[0]!, `{"i":${i}}`)));
+    }
+    const { c } = await authHost(s.host);
+    const got: string[] = [];
+    for (let i = 0; i < MAX_HOOKS_IN_FLIGHT; i++) {
+      const m = await nextHook(c, s.seal);
+      got.push(m.deliveryId);
+    }
+    // Window is full: ping answers without any extra hooks sneaking ahead.
+    await ping(c);
+    for (let i = 0; i < count - MAX_HOOKS_IN_FLIGHT; i++) {
+      c.send({ type: "hook.ack", delivery_id: got[i]! });
+      const m = await nextHook(c, s.seal);
+      got.push(m.deliveryId);
+    }
+    expect(got).toEqual(expected);
+  });
+
+  it("preserves an earlier alarm when a webhook and a socket race", async () => {
+    const s = await offlineWithHooks(1);
+    const stub = storageOf(s.rid);
+    // Fire a webhook (24 h alarm) and an unauthenticated socket (10 s alarm) concurrently.
+    const [hookRes, sockRes] = await Promise.all([
+      postHook(s.rid, s.hookIds[0]!, `{"race":true}`),
+      exports.default.fetch(`${BASE}/v1/relay/${s.rid}/host`, { headers: { Upgrade: "websocket" } }),
+    ]);
+    await accepted(hookRes);
+    expect(sockRes.status).toBe(101);
+    sockRes.webSocket!.accept();
+    const alarm = await runInDurableObject(stub, (_i, state) => state.storage.getAlarm());
+    expect(alarm).not.toBeNull();
+    // Must stay near the 10 s auth timeout, not overwritten by the 24 h webhook TTL.
+    expect(alarm!).toBeLessThan(Date.now() + 60_000);
+    sockRes.webSocket!.close(1000, "done");
   });
 
   it("429s more than the per-hook rate limit per minute", async () => {

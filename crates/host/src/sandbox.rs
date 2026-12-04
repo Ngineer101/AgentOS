@@ -657,12 +657,18 @@ pub fn kill_tree(child: &mut Child) {
     let _ = child.start_kill();
 }
 
-/// SIGKILL anything left in the group (the leader is already gone).
+/// SIGKILL anything left in the process group `pgid`.
+pub fn kill_group_pid(pgid: u32) {
+    unsafe {
+        libc::kill(-(pgid as i32), libc::SIGKILL);
+    }
+}
+
+/// SIGKILL anything left in the group (the leader must not be reaped yet;
+/// capture `child.id()` beforehand and call [`kill_group_pid`] if you wait first).
 pub fn kill_group(child: &mut Child) {
     if let Some(pid) = child.id() {
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
+        kill_group_pid(pid);
     }
 }
 
@@ -1188,5 +1194,34 @@ mod tests {
             &NetworkProfile::default(),
         );
         assert!(p.deny_read.contains(&PathBuf::from("/home/u/.gemini")));
+    }
+
+    #[tokio::test]
+    async fn kill_group_pid_reaps_orphaned_grandchildren_after_leader_exits() {
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.args(["-c", "sleep 30 & echo $!"]);
+        cmd.stdout(std::process::Stdio::piped());
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+        let child = cmd.spawn().unwrap();
+        let pgid = child.id().unwrap();
+        let out = child.wait_with_output().await.unwrap();
+        let grand_pid: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        assert_eq!(unsafe { libc::kill(grand_pid, 0) }, 0, "grandchild should still be alive");
+
+        kill_group_pid(pgid);
+        let mut gone = false;
+        for _ in 0..50 {
+            if unsafe { libc::kill(grand_pid, 0) } != 0 {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(gone, "grandchild {grand_pid} survived kill_group_pid({pgid})");
     }
 }

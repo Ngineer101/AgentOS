@@ -29,11 +29,119 @@ use tokio_tungstenite::tungstenite::Message as WsMsg;
 const NOISE_SECRET: &str = "host-noise-key";
 const RELAY_SECRET: &str = "host-relay-key";
 
-enum Out {
+enum ControlOut {
     Text(String),
-    Binary(Vec<u8>),
     /// A ping with an id, whose pong is reported on the sender (see `relay_caught_up`).
     Barrier(oneshot::Sender<()>),
+}
+
+/// Outbound channels for one relay host WebSocket, separated by priority so
+/// bulk H.264 screen frames cannot starve relay control messages, keepalives,
+/// or interactive device/pairing RPCs — and Noise frames are never dropped.
+#[derive(Clone)]
+struct RelayOut {
+    control: mpsc::UnboundedSender<ControlOut>,
+    device: mpsc::Sender<Vec<u8>>,
+    video: mpsc::Sender<Vec<u8>>,
+}
+
+struct RelayOutRx {
+    control: mpsc::UnboundedReceiver<ControlOut>,
+    device: mpsc::Receiver<Vec<u8>>,
+    video: mpsc::Receiver<Vec<u8>>,
+}
+
+const DEVICE_OUT_CAP: usize = 1024;
+const VIDEO_OUT_CAP: usize = 64;
+
+fn frame_bytes(conn_id: &str, payload: &[u8]) -> Option<Vec<u8>> {
+    let n = u8::try_from(conn_id.len()).ok()?;
+    let mut f = Vec::with_capacity(payload.len() + conn_id.len() + 1);
+    f.push(n);
+    f.extend_from_slice(conn_id.as_bytes());
+    f.extend_from_slice(payload);
+    Some(f)
+}
+
+impl RelayOut {
+    fn channel(device_cap: usize, video_cap: usize) -> (RelayOut, RelayOutRx) {
+        let (control, control_rx) = mpsc::unbounded_channel();
+        let (device, device_rx) = mpsc::channel(device_cap);
+        let (video, video_rx) = mpsc::channel(video_cap);
+        (
+            RelayOut { control, device, video },
+            RelayOutRx {
+                control: control_rx,
+                device: device_rx,
+                video: video_rx,
+            },
+        )
+    }
+
+    fn control(&self, text: String) {
+        let _ = self.control.send(ControlOut::Text(text));
+    }
+
+    fn barrier(&self, done: oneshot::Sender<()>) {
+        let _ = self.control.send(ControlOut::Barrier(done));
+    }
+
+    async fn send_device(&self, conn_id: &str, payload: &[u8]) -> bool {
+        let Some(f) = frame_bytes(conn_id, payload) else {
+            return false;
+        };
+        self.device.send(f).await.is_ok()
+    }
+
+    async fn send_video(&self, conn_id: &str, payload: &[u8]) -> bool {
+        let Some(f) = frame_bytes(conn_id, payload) else {
+            return false;
+        };
+        self.video.send(f).await.is_ok()
+    }
+}
+
+async fn next_outbound(
+    rx: &mut RelayOutRx,
+    ping: &mut tokio::time::Interval,
+    barriers: &Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>>,
+    next_id: &mut u64,
+) -> Option<WsMsg> {
+    // Priority: control > keepalive ping > interactive device/pairing frames > video.
+    // Every Noise frame for a single tunnel stays on one channel (device or video),
+    // preserving strict per-tunnel FIFO ordering while preventing video from
+    // starving control messages or approvals.
+    //
+    // Only return `None` when all three channels are closed so a dropped sender
+    // on one channel (e.g. control closing right after the final frames are
+    // queued) never truncates buffered frames on another.
+    let mut control_open = true;
+    let mut device_open = true;
+    let mut video_open = true;
+    while control_open || device_open || video_open {
+        tokio::select! {
+            biased;
+            c = rx.control.recv(), if control_open => match c {
+                Some(ControlOut::Text(t)) => return Some(WsMsg::Text(t)),
+                Some(ControlOut::Barrier(done)) => {
+                    *next_id += 1;
+                    barriers.lock().unwrap().insert(*next_id, done);
+                    return Some(WsMsg::Text(json!({"type":"ping","id":*next_id}).to_string()));
+                }
+                None => control_open = false,
+            },
+            _ = ping.tick() => return Some(WsMsg::Text(r#"{"type":"ping"}"#.to_string())),
+            b = rx.device.recv(), if device_open => match b {
+                Some(b) => return Some(WsMsg::Binary(b)),
+                None => device_open = false,
+            },
+            b = rx.video.recv(), if video_open => match b {
+                Some(b) => return Some(WsMsg::Binary(b)),
+                None => video_open = false,
+            },
+        }
+    }
+    None
 }
 
 struct Pairing {
@@ -56,7 +164,7 @@ pub struct Remote {
     pub relay_id: String,
     url: Option<String>,
     status: Mutex<RelayStatus>,
-    out: Mutex<Option<mpsc::Sender<Out>>>,
+    out: Arc<Mutex<Option<RelayOut>>>,
     conns: Mutex<HashMap<String, mpsc::Sender<Vec<u8>>>>,
     pairing: Mutex<Option<Pairing>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -118,7 +226,7 @@ impl Remote {
                 error: None,
             }),
             url,
-            out: Mutex::new(None),
+            out: Arc::new(Mutex::new(None)),
             conns: Mutex::new(HashMap::new()),
             pairing: Mutex::new(None),
             task: Mutex::new(None),
@@ -159,14 +267,14 @@ impl Remote {
         *self.task.lock().unwrap() = Some(task);
     }
 
-    fn send(&self, o: Out) {
-        if let Some(tx) = self.out.lock().unwrap().as_ref() {
-            let _ = tx.try_send(o);
-        }
+    fn control(&self, v: Value) {
+        self.send_control_text(v.to_string());
     }
 
-    fn control(&self, v: Value) {
-        self.send(Out::Text(v.to_string()));
+    fn send_control_text(&self, text: String) {
+        if let Some(tx) = self.out.lock().unwrap().as_ref() {
+            tx.control(text);
+        }
     }
 
     /// Wait until the relay has handled every control message sent so far.
@@ -176,7 +284,11 @@ impl Remote {
     /// older relay doesn't echo the id, and a dropped link re-sends on connect.
     async fn relay_caught_up(&self) {
         let (tx, rx) = oneshot::channel();
-        self.send(Out::Barrier(tx));
+        if let Some(out) = self.out.lock().unwrap().as_ref() {
+            out.barrier(tx);
+        } else {
+            return;
+        }
         if !matches!(tokio::time::timeout(Duration::from_secs(5), rx).await, Ok(Ok(()))) {
             tracing::warn!("relay did not confirm pending control messages");
         }
@@ -189,7 +301,7 @@ impl Remote {
         let msg = host.automations.relay_hooks().to_string();
         let mut sent = self.hooks_sent.lock().unwrap();
         if sent.as_deref() != Some(msg.as_str()) {
-            self.send(Out::Text(msg.clone()));
+            self.send_control_text(msg.clone());
             *sent = Some(msg);
         }
     }
@@ -258,15 +370,15 @@ impl Remote {
                 None => bail!("relay closed during auth"),
             }
         }
-        let (tx, mut rx) = mpsc::channel::<Out>(4096);
-        *self.out.lock().unwrap() = Some(tx);
+        let (out, mut out_rx) = RelayOut::channel(DEVICE_OUT_CAP, VIDEO_OUT_CAP);
+        *self.out.lock().unwrap() = Some(out.clone());
         {
             let mut st = self.status.lock().unwrap();
             st.connected = true;
             st.error = None;
         }
         tracing::info!(relay_id = %self.relay_id, "relay connected");
-        self.control(json!({"type":"devices.set","public_keys": self.device_keys_b64()}));
+        out.control(json!({"type":"devices.set","public_keys": self.device_keys_b64()}).to_string());
         *self.hooks_sent.lock().unwrap() = None;
         self.send_hooks();
         // Automations that gain, lose or rotate a webhook update the relay.
@@ -291,29 +403,19 @@ impl Remote {
             .as_ref()
             .filter(|p| !p.used && p.expires_at > now_ms())
         {
-            self.control(json!({"type":"pairing.open","token_hash": b64(&tunnel::sha256(&tunnel::pairing_token(&p.secret))),"expires_at": p.expires_at}));
+            out.control(json!({"type":"pairing.open","token_hash": b64(&tunnel::sha256(&tunnel::pairing_token(&p.secret))),"expires_at": p.expires_at}).to_string());
         }
         // Pings sent by `relay_caught_up`, by id, until their pong comes back.
         let barriers: Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>> = Default::default();
         let writer_barriers = barriers.clone();
         let writer = tokio::spawn(async move {
             let mut ping = tokio::time::interval(RELAY_PING);
+            ping.tick().await;
             let mut next_id = 0u64;
-            loop {
-                let msg = tokio::select! {
-                    o = rx.recv() => match o {
-                        None => break,
-                        Some(Out::Text(t)) => WsMsg::Text(t),
-                        Some(Out::Binary(b)) => WsMsg::Binary(b),
-                        Some(Out::Barrier(done)) => {
-                            next_id += 1;
-                            writer_barriers.lock().unwrap().insert(next_id, done);
-                            WsMsg::Text(json!({"type":"ping","id":next_id}).to_string())
-                        }
-                    },
-                    _ = ping.tick() => WsMsg::Text(r#"{"type":"ping"}"#.to_string()),
-                };
-                if sink.send(msg).await.is_err() { break; }
+            while let Some(msg) = next_outbound(&mut out_rx, &mut ping, &writer_barriers, &mut next_id).await {
+                if sink.send(msg).await.is_err() {
+                    break;
+                }
             }
         });
         // The relay answers every ping; silence this long means the link is
@@ -335,7 +437,7 @@ impl Remote {
                         Some("open") => {
                             let conn_id = v["conn_id"].as_str().unwrap_or_default().to_string();
                             let role = v["role"].as_str().unwrap_or_default().to_string();
-                            self.open_conn(conn_id, role);
+                            self.open_conn(conn_id, role, out.clone());
                         }
                         Some("closed") => {
                             let id = v["conn_id"].as_str().unwrap_or_default();
@@ -386,22 +488,18 @@ impl Remote {
         self.control(json!({"type":"close","conn_id": conn_id, "code": code}));
     }
 
-    fn send_frame(&self, conn_id: &str, payload: &[u8]) {
-        let mut f = Vec::with_capacity(payload.len() + conn_id.len() + 1);
-        f.push(conn_id.len() as u8);
-        f.extend_from_slice(conn_id.as_bytes());
-        f.extend_from_slice(payload);
-        self.send(Out::Binary(f));
-    }
-
-    fn open_conn(self: &Arc<Self>, conn_id: String, role: String) {
+    fn open_conn(self: &Arc<Self>, conn_id: String, role: String, out: RelayOut) {
+        if conn_id.is_empty() || conn_id.len() > u8::MAX as usize {
+            tracing::warn!("relay sent invalid conn_id length {}", conn_id.len());
+            return;
+        }
         let (tx, rx) = mpsc::channel::<Vec<u8>>(1024);
         self.conns.lock().unwrap().insert(conn_id.clone(), tx);
         let me = self.clone();
         tokio::spawn(async move {
             let r = match role.as_str() {
-                "device" => me.serve_device(&conn_id, rx).await,
-                "pair" => me.serve_pairing(&conn_id, rx).await,
+                "device" => me.serve_device(&conn_id, rx, out).await,
+                "pair" => me.serve_pairing(&conn_id, rx, out).await,
                 _ => Err(anyhow!("unknown role {role}")),
             };
             if let Err(e) = &r {
@@ -421,6 +519,7 @@ impl Remote {
         self: &Arc<Self>,
         conn_id: &str,
         mut rx: mpsc::Receiver<Vec<u8>>,
+        out: RelayOut,
     ) -> Result<()> {
         let mut hs = Handshake::connect_responder(&self.noise)?;
         let m1 = tokio::time::timeout(Duration::from_secs(15), rx.recv())
@@ -435,7 +534,9 @@ impl Remote {
             bail!("unknown device key");
         };
         let m2 = hs.write(&[])?;
-        self.send_frame(conn_id, &m2);
+        if !out.send_device(conn_id, &m2).await {
+            bail!("relay closed");
+        }
         let mut transport = hs.into_transport()?;
         let host = self.host.upgrade().ok_or_else(|| anyhow!("host gone"))?;
         let principal = Principal {
@@ -457,7 +558,7 @@ impl Remote {
         };
         if let Ok(Message::Request(req)) = Message::parse(&first) {
             if req.method == m::SCREEN_ATTACH {
-                return self.serve_screen(conn_id, rx, transport, &host, &principal, req).await;
+                return self.serve_screen(conn_id, rx, transport, &host, &principal, req, out).await;
             }
         }
         let (in_tx, in_rx) = mpsc::channel::<String>(256);
@@ -466,7 +567,7 @@ impl Remote {
         let serve = tokio::spawn(serve_connection(host, principal, in_rx, out_tx));
         let mut bus = self.ctx.bus.subscribe();
         let device_id = rec.device.device_id.clone();
-        loop {
+        'tunnel: loop {
             tokio::select! {
                 frame = rx.recv() => {
                     let Some(frame) = frame else { break };
@@ -478,8 +579,12 @@ impl Remote {
                 }
                 line = out_rx.recv() => {
                     let Some(line) = line else { break };
+                    // Wait for room in the relay queue: dropping a sealed Noise
+                    // frame permanently desynchronizes decryption on the device.
                     for f in transport.seal(line.as_bytes())? {
-                        self.send_frame(conn_id, &f);
+                        if !out.send_device(conn_id, &f).await {
+                            break 'tunnel;
+                        }
                     }
                 }
                 msg = bus.recv() => {
@@ -487,9 +592,14 @@ impl Remote {
                         if id == device_id {
                             // serve_connection sends device.revoked and exits; flush it.
                             tokio::time::sleep(Duration::from_millis(100)).await;
-                            while let Ok(line) = out_rx.try_recv() {
+                            'flush: while let Ok(line) = out_rx.try_recv() {
                                 for f in transport.seal(line.as_bytes())? {
-                                    self.send_frame(conn_id, &f);
+                                    if !tokio::time::timeout(Duration::from_secs(2), out.send_device(conn_id, &f))
+                                        .await
+                                        .unwrap_or(false)
+                                    {
+                                        break 'flush;
+                                    }
                                 }
                             }
                             serve.abort();
@@ -517,6 +627,7 @@ impl Remote {
         host: &Arc<Host>,
         principal: &Principal,
         req: Request,
+        out: RelayOut,
     ) -> Result<()> {
         let allowed = m::required_capability(m::SCREEN_ATTACH)
             .is_some_and(|c| principal.capabilities.contains(&c));
@@ -531,8 +642,12 @@ impl Remote {
             Ok(_) => Response::ok(req.id.clone(), json!({"attached": true})),
             Err(e) => Response::err(req.id.clone(), e.clone()),
         };
+        // Every frame for this tunnel (response + video) uses the video channel
+        // so per-tunnel Noise nonces stay strictly ordered.
         for f in transport.seal(Message::Response(resp).to_json().as_bytes())? {
-            self.send_frame_wait(conn_id, &f).await;
+            if !out.send_video(conn_id, &f).await {
+                return Ok(());
+            }
         }
         let Ok(attached) = attached else { return Ok(()) };
         let (in_tx, in_rx) = mpsc::channel::<Vec<u8>>(64);
@@ -541,7 +656,7 @@ impl Remote {
         let mut pipe = tokio::spawn(async move { screen.pipe(attached, in_rx, out_tx).await });
         let mut bus = self.ctx.bus.subscribe();
         let device_id = principal.device_id.clone();
-        let result = loop {
+        let result = 'screen: loop {
             tokio::select! {
                 r = &mut pipe => break r.map_err(|e| anyhow!("{e}")).and_then(|r| r),
                 frame = rx.recv() => {
@@ -552,11 +667,13 @@ impl Remote {
                 }
                 msg = out_rx.recv() => {
                     let Some(msg) = msg else { continue };
-                    // Waits for room in the relay queue: a dropped Noise
-                    // frame would break the tunnel, and waiting here holds
+                    // Waits for room in the low-priority video queue: a dropped
+                    // Noise frame would break the tunnel, and waiting here holds
                     // the engine back, which its rate control notices.
                     for f in transport.seal(&msg)? {
-                        self.send_frame_wait(conn_id, &f).await;
+                        if !out.send_video(conn_id, &f).await {
+                            break 'screen Ok(());
+                        }
                     }
                 }
                 msg = bus.recv() => {
@@ -573,21 +690,12 @@ impl Remote {
         result
     }
 
-    /// Like `send_frame`, but waits for room instead of dropping the frame.
-    async fn send_frame_wait(&self, conn_id: &str, payload: &[u8]) {
-        let Some(tx) = self.out.lock().unwrap().clone() else { return };
-        let mut f = Vec::with_capacity(payload.len() + conn_id.len() + 1);
-        f.push(conn_id.len() as u8);
-        f.extend_from_slice(conn_id.as_bytes());
-        f.extend_from_slice(payload);
-        let _ = tx.send(Out::Binary(f)).await;
-    }
-
     /// Pairing: XXpsk3 with the QR secret, then wait for the desktop to confirm.
     async fn serve_pairing(
         self: &Arc<Self>,
         conn_id: &str,
         mut rx: mpsc::Receiver<Vec<u8>>,
+        out: RelayOut,
     ) -> Result<()> {
         let (secret, pairing_id) = {
             let mut p = self.pairing.lock().unwrap();
@@ -601,7 +709,9 @@ impl Remote {
             let mut hs = Handshake::pair_responder(&self.noise, &secret)?;
             hs.read(&recv_frame(&mut rx).await?)?;
             let m2 = hs.write(&[])?;
-            self.send_frame(conn_id, &m2);
+            if !out.send_device(conn_id, &m2).await {
+                bail!("relay closed");
+            }
             let hello: PairHello = serde_json::from_slice(&hs.read(&recv_frame(&mut rx).await?)?)?;
             let device_key = hs.remote_static().ok_or_else(|| anyhow!("no device key"))?;
             let relay_key = unb64(&hello.relay_key)?;
@@ -626,14 +736,16 @@ impl Remote {
                     relay_key: hex::encode(&relay_key),
                 };
                 self.ctx.store.device_insert(&rec)?;
-                self.control(json!({"type":"device.allow","public_key": b64(&relay_key)}));
+                out.control(json!({"type":"device.allow","public_key": b64(&relay_key)}).to_string());
                 self.ctx.audit.log("pairing.accepted", json!({"device_id": device_id, "device_name": name}));
                 PairResult { accepted: true, device_id: Some(device_id), host_id: Some(self.ctx.host_id.clone()), reason: None }
             } else {
                 PairResult { accepted: false, device_id: None, host_id: None, reason: Some("refused on the host".into()) }
             };
             for f in transport.seal(&serde_json::to_vec(&result)?)? {
-                self.send_frame(conn_id, &f);
+                if !out.send_device(conn_id, &f).await {
+                    bail!("relay closed");
+                }
             }
             self.ctx.bus.publish(BusMsg::PairingDone {
                 pairing_id: pairing_id.clone(),
@@ -787,12 +899,12 @@ impl DeviceAdmin for Remote {
                 // relay drop it and refuse it from now on.
                 self.ctx.bus.publish(BusMsg::DeviceRevoked(id.id.clone()));
                 if let Ok(k) = hex::decode(&rec.relay_key) {
-                    let msg = json!({"type":"device.revoke","public_key": b64(&k)});
-                    let out = self.out.lock().unwrap().clone();
+                    let msg = json!({"type":"device.revoke","public_key": b64(&k)}).to_string();
+                    let out = self.out.clone();
                     tokio::spawn(async move {
                         tokio::time::sleep(Duration::from_millis(300)).await;
-                        if let Some(tx) = out {
-                            let _ = tx.send(Out::Text(msg.to_string())).await;
+                        if let Some(tx) = out.lock().unwrap().as_ref() {
+                            tx.control(msg);
                         }
                     });
                 }
@@ -815,5 +927,69 @@ impl DeviceAdmin for Remote {
         }
         *self.out.lock().unwrap() = None;
         self.status.lock().unwrap().connected = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn control_and_device_preempt_saturated_video() {
+        let (out, mut rx) = RelayOut::channel(8, 4);
+        // Saturate the video queue first.
+        for i in 0..4u8 {
+            assert!(out.send_video("vid", &[i]).await);
+        }
+        // Enqueue a device frame and a control message after video is full.
+        assert!(out.send_device("dev", b"rpc").await);
+        out.control(r#"{"type":"hook.ack","delivery_id":"1"}"#.to_string());
+        let (btx, _brx) = oneshot::channel();
+        out.barrier(btx);
+
+        let barriers: Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>> = Default::default();
+        let mut ping = tokio::time::interval(Duration::from_secs(60));
+        ping.tick().await;
+        let mut next_id = 0u64;
+
+        // 1. Control text comes first.
+        let m1 = next_outbound(&mut rx, &mut ping, &barriers, &mut next_id).await.unwrap();
+        assert_eq!(m1, WsMsg::Text(r#"{"type":"hook.ack","delivery_id":"1"}"#.into()));
+
+        // 2. Barrier stays strictly ordered right after prior control text.
+        let m2 = next_outbound(&mut rx, &mut ping, &barriers, &mut next_id).await.unwrap();
+        assert_eq!(m2, WsMsg::Text(r#"{"id":1,"type":"ping"}"#.into()));
+        assert!(barriers.lock().unwrap().contains_key(&1));
+
+        // 3. Interactive device frame preempts queued video frames.
+        let m3 = next_outbound(&mut rx, &mut ping, &barriers, &mut next_id).await.unwrap();
+        assert_eq!(m3, WsMsg::Binary(frame_bytes("dev", b"rpc").unwrap()));
+
+        // 4. Video frames drain afterwards in FIFO order.
+        for i in 0..4u8 {
+            let mv = next_outbound(&mut rx, &mut ping, &barriers, &mut next_id).await.unwrap();
+            assert_eq!(mv, WsMsg::Binary(frame_bytes("vid", &[i]).unwrap()));
+        }
+    }
+
+    #[tokio::test]
+    async fn device_frames_backpressure_without_dropping() {
+        let (out, mut rx) = RelayOut::channel(2, 2);
+        let producer = tokio::spawn(async move {
+            for i in 0..200u32 {
+                assert!(out.send_device("c1", &i.to_be_bytes()).await);
+            }
+        });
+
+        let barriers: Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>> = Default::default();
+        let mut ping = tokio::time::interval(Duration::from_secs(60));
+        ping.tick().await;
+        let mut next_id = 0u64;
+
+        for i in 0..200u32 {
+            let m = next_outbound(&mut rx, &mut ping, &barriers, &mut next_id).await.unwrap();
+            assert_eq!(m, WsMsg::Binary(frame_bytes("c1", &i.to_be_bytes()).unwrap()));
+        }
+        producer.await.unwrap();
     }
 }

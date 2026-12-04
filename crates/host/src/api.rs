@@ -120,7 +120,12 @@ struct Conn {
     pending_after: Option<After>,
     /// This connection in `Ctx::presence`.
     presence: u64,
+    /// Last time `device_seen` was flushed to SQLite for this connection.
+    last_seen_written: Option<std::time::Instant>,
 }
+
+/// Minimum interval between SQLite `devices.last_seen_at` updates per connection.
+const DEVICE_SEEN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Drop for Conn {
     fn drop(&mut self) {
@@ -155,6 +160,7 @@ pub async fn serve_connection(
         browser_tabs: HashMap::new(),
         greeted: false,
         pending_after: None,
+        last_seen_written: None,
     };
     loop {
         tokio::select! {
@@ -293,7 +299,13 @@ impl Conn {
             .with_data(json!({"required": cap})));
         }
         if let Some(d) = &self.principal.device_id {
-            let _ = self.host.ctx.store.device_seen(d);
+            let due = self
+                .last_seen_written
+                .is_none_or(|t| t.elapsed() >= DEVICE_SEEN_INTERVAL);
+            if due {
+                let _ = self.host.ctx.store.device_seen(d);
+                self.last_seen_written = Some(std::time::Instant::now());
+            }
         }
         let h = self.host.clone();
         let p = req.params;
@@ -509,9 +521,8 @@ impl Conn {
                 let pending = h
                     .ctx
                     .store
-                    .events_after(&sp.session_id, sp.after_seq, usize::MAX >> 1)
-                    .map_err(internal)?
-                    .len();
+                    .events_count_after(&sp.session_id, sp.after_seq)
+                    .map_err(internal)?;
                 self.pending_after = Some(After::Replay {
                     session_id: sp.session_id,
                     after_seq: sp.after_seq,

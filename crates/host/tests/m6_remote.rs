@@ -71,6 +71,7 @@ async fn pair(th: &TestHost, accept: bool) -> anyhow::Result<DeviceState> {
 #[tokio::test]
 async fn pair_then_use_sessions_over_the_relay() {
     let (th, relay) = host_with_relay().await;
+    relay.tamper.lock().unwrap().record_log = true;
     let t0 = Instant::now();
     let state = pair(&th, true).await.unwrap();
     let (phone, mut pn, _closed) = remote::connect(&state).await.unwrap();

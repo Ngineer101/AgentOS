@@ -22,7 +22,11 @@ use tokio_tungstenite::tungstenite::Message;
 /// What a test relay does to frames it forwards.
 #[derive(Default)]
 pub struct Tamper {
-    /// Every forwarded binary payload, as the relay saw it.
+    /// Whether to record every forwarded binary payload into `log`. Off by
+    /// default so `agenthostd dev-relay` doesn't grow RAM without bound; tests
+    /// that inspect frames turn it on.
+    pub record_log: bool,
+    /// Forwarded binary payloads recorded while `record_log` was true.
     pub log: Vec<Vec<u8>>,
     /// Flip a byte in the Nth device→host frame (counting from 1).
     pub flip_device_frame: Option<usize>,
@@ -148,11 +152,13 @@ impl DevRelay {
         let (tx, mut rx) = mpsc::unbounded_channel::<Ctl>();
         let conn_id = format!("{:016x}", rand::random::<u64>());
         let mut device_key = None;
+        let host_id;
         // Verify (no await while the lock is held).
         let fail: Option<u16> = {
             let mut st = self.state.lock().unwrap();
             st.next += 1;
             let my_id = st.next;
+            host_id = my_id;
             let room = st.rooms.entry(rid.clone()).or_default();
             let fail = match role.as_str() {
                 "host" => {
@@ -164,6 +170,10 @@ impl DevRelay {
                     {
                         if let Some((_, old)) = room.host.replace((my_id, tx.clone())) {
                             let _ = old.send(Ctl::Close(4409, "replaced".into()));
+                            // Old device/pair sessions belonged to the replaced host.
+                            for (_, (d, _)) in room.conns.drain() {
+                                let _ = d.send(Ctl::Close(4404, "host offline".into()));
+                            }
                         }
                         None
                     } else {
@@ -266,10 +276,15 @@ impl DevRelay {
                     }
                     let cid = String::from_utf8_lossy(&rest[..n as usize]).to_string();
                     let payload = rest[n as usize..].to_vec();
-                    if self.tamper.lock().unwrap().stall_devices {
-                        continue;
+                    {
+                        let mut t = self.tamper.lock().unwrap();
+                        if t.stall_devices {
+                            continue;
+                        }
+                        if t.record_log {
+                            t.log.push(payload.clone());
+                        }
                     }
-                    self.tamper.lock().unwrap().log.push(payload.clone());
                     let st = self.state.lock().unwrap();
                     if let Some((d, _)) = st.rooms.get(&rid).and_then(|r| r.conns.get(&cid)) {
                         let _ = d.send(Ctl::Msg(Message::Binary(payload)));
@@ -282,7 +297,9 @@ impl DevRelay {
                         let mut t = self.tamper.lock().unwrap();
                         t.device_frames += 1;
                         let n = t.device_frames;
-                        t.log.push(b.to_vec());
+                        if t.record_log {
+                            t.log.push(b.to_vec());
+                        }
                         if t.flip_device_frame == Some(n) {
                             let i = payloads[0].len() / 2;
                             payloads[0][i] ^= 0x40;
@@ -316,9 +333,14 @@ impl DevRelay {
         let mut st = self.state.lock().unwrap();
         if let Some(room) = st.rooms.get_mut(&rid) {
             if role == "host" {
-                room.host = None;
-                for (_, (d, _)) in room.conns.drain() {
-                    let _ = d.send(Ctl::Close(4404, "host offline".into()));
+                // Only tear down the room if we are still the active host; a
+                // replaced host must not clobber its successor or drop the
+                // successor's clients.
+                if room.host.as_ref().is_some_and(|(id, _)| *id == host_id) {
+                    room.host = None;
+                    for (_, (d, _)) in room.conns.drain() {
+                        let _ = d.send(Ctl::Close(4404, "host offline".into()));
+                    }
                 }
             } else if room.conns.remove(&conn_id).is_some() {
                 if let Some((_, h)) = &room.host {
@@ -358,6 +380,17 @@ impl DevRelay {
                     .flatten()
                     .filter_map(|k| k.as_str().map(str::to_string))
                     .collect();
+                let revoked: Vec<String> = room
+                    .conns
+                    .iter()
+                    .filter(|(_, (_, k))| k.as_ref().is_some_and(|k| !room.devices.contains(k)))
+                    .map(|(c, _)| c.clone())
+                    .collect();
+                for c in revoked {
+                    if let Some((d, _)) = room.conns.remove(&c) {
+                        let _ = d.send(Ctl::Close(4401, "revoked".into()));
+                    }
+                }
             }
             Some("device.allow") => {
                 if let Some(k) = v["public_key"].as_str() {
@@ -506,5 +539,110 @@ impl DevRelay {
         );
         s.write_all(resp.as_bytes()).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agenthost_proto::tunnel::RelayKey;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message as WsMsg;
+
+    async fn connect_host(url: &str, key: &RelayKey) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+        let rid = key.relay_id();
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("{url}/v1/relay/{rid}/host"))
+            .await
+            .unwrap();
+        let ch: Value = match ws.next().await.unwrap().unwrap() {
+            WsMsg::Text(t) => serde_json::from_str(&t).unwrap(),
+            other => panic!("expected challenge, got {other:?}"),
+        };
+        let nonce = ch["nonce"].as_str().unwrap();
+        let sig = key.sign_challenge("host", &rid, nonce);
+        ws.send(WsMsg::Text(
+            json!({"type":"auth","role":"host","public_key": b64(&key.public()), "signature": sig}).to_string(),
+        ))
+        .await
+        .unwrap();
+        let ready: Value = match ws.next().await.unwrap().unwrap() {
+            WsMsg::Text(t) => serde_json::from_str(&t).unwrap(),
+            other => panic!("expected ready, got {other:?}"),
+        };
+        assert_eq!(ready["type"], "ready");
+        ws
+    }
+
+    #[tokio::test]
+    async fn replaced_host_disconnect_does_not_clobber_successor() {
+        let relay = DevRelay::start("127.0.0.1:0").await.unwrap();
+        let host_key = RelayKey::generate();
+        let dev_key = RelayKey::generate();
+        let rid = host_key.relay_id();
+
+        let mut h1 = connect_host(&relay.url(), &host_key).await;
+        // Second host replaces the first.
+        let mut h2 = connect_host(&relay.url(), &host_key).await;
+        // Allow the first host's close + teardown to complete.
+        while let Some(Ok(m)) = h1.next().await {
+            if matches!(m, WsMsg::Close(_)) {
+                break;
+            }
+        }
+        drop(h1);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // Register a device on the surviving host h2 and verify it stays online.
+        h2.send(WsMsg::Text(
+            json!({"type":"devices.set","public_keys":[b64(&dev_key.public())]}).to_string(),
+        ))
+        .await
+        .unwrap();
+        h2.send(WsMsg::Text(json!({"type":"ping","id":1}).to_string()))
+            .await
+            .unwrap();
+        let pong: Value = match h2.next().await.unwrap().unwrap() {
+            WsMsg::Text(t) => serde_json::from_str(&t).unwrap(),
+            other => panic!("expected pong, got {other:?}"),
+        };
+        assert_eq!(pong["type"], "pong");
+
+        // A device connecting to h2 must succeed (not 4404).
+        let (mut dev, _) =
+            tokio_tungstenite::connect_async(format!("{}/v1/relay/{rid}/device", relay.url()))
+                .await
+                .unwrap();
+        let ch: Value = match dev.next().await.unwrap().unwrap() {
+            WsMsg::Text(t) => serde_json::from_str(&t).unwrap(),
+            other => panic!("expected challenge, got {other:?}"),
+        };
+        let sig = dev_key.sign_challenge("device", &rid, ch["nonce"].as_str().unwrap());
+        dev.send(WsMsg::Text(
+            json!({"type":"auth","role":"device","public_key": b64(&dev_key.public()), "signature": sig}).to_string(),
+        ))
+        .await
+        .unwrap();
+        let ready: Value = match dev.next().await.unwrap().unwrap() {
+            WsMsg::Text(t) => serde_json::from_str(&t).unwrap(),
+            other => panic!("expected ready, got {other:?}"),
+        };
+        assert_eq!(ready["type"], "ready");
+
+        // Dropping the key via `devices.set` revokes the open device socket with 4401.
+        h2.send(WsMsg::Text(json!({"type":"devices.set","public_keys":[]}).to_string()))
+            .await
+            .unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(2), dev.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        match closed {
+            WsMsg::Close(Some(f)) => assert_eq!(u16::from(f.code), 4401),
+            other => panic!("expected 4401 close, got {other:?}"),
+        }
+
+        // By default, forwarded frames are not recorded in RAM.
+        assert!(relay.tamper.lock().unwrap().log.is_empty());
     }
 }

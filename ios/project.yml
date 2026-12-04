@@ -138,3 +138,28 @@ targets:
         # The same team as the app.
         DEVELOPMENT_TEAM: ""
         APPLICATION_EXTENSION_API_ONLY: true
+
+  AgentHostTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AgentHostTests
+    dependencies:
+      - target: AgentHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.agenthost.ios.tests
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+
+schemes:
+  AgentHost:
+    build:
+      targets:
+        AgentHost: all
+        AgentHostTests: [test]
+    test:
+      targets:
+        - AgentHostTests

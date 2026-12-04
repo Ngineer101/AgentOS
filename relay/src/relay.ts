@@ -34,7 +34,8 @@ const MAX_HOST_FRAME = MAX_FRAME + 256;
 /** Upper bound on simultaneously open pairing slots per host. */
 export const MAX_PAIRING_SLOTS = 64;
 
-/** Webhook ingress limits. */
+/** Maximum number of unacknowledged webhooks in flight to a host at once. */
+export const MAX_HOOKS_IN_FLIGHT = 10;
 export const MAX_HOOK_BODY = 262_144;
 export const MAX_HOOKS = 256;
 export const MAX_QUEUED_HOOKS = 200;
@@ -87,10 +88,14 @@ export class RelayObject extends DurableObject<Env> {
   private queued = new Map<WebSocket, (string | ArrayBuffer)[]>();
   /** Number of `hookq:` entries; loaded lazily, then kept in step (awake only). */
   private hookQueueSize: number | null = null;
+  /** Webhook delivery ids sent on the current host socket and awaiting `hook.ack`. */
+  private hooksInFlight = new Set<string>();
   /** Recent request times per hook hash, for the rate limit (awake only). */
   private hookHits = new Map<string, number[]>();
   /** Last millisecond used in a delivery_id, so ids sort in arrival order. */
   private lastDeliveryMs = 0;
+  /** Serialized chain for alarm updates so an earlier deadline can't be overwritten by a later one. */
+  private alarmChain: Promise<void> = Promise.resolve();
   /** Push notifications this host sends through the relay (awake only). */
   private push: PushSender;
 
@@ -110,7 +115,15 @@ export class RelayObject extends DurableObject<Env> {
     const hook = /^\/v1\/hook\/([0-9a-f]{32})\/([A-Za-z0-9_-]{22,64})$/.exec(url.pathname);
     if (hook) return this.ingestHook(request, hook[1]!, hook[2]!);
     const send = /^\/v1\/push\/([0-9a-f]{32})\/send$/.exec(url.pathname);
-    if (send) return this.push.send(request, send[1]!);
+    if (send) {
+      const hostKnown = this.ctx.storage.kv.get(HOST_KEY) !== undefined;
+      return this.push.send(request, send[1]!, hostKnown);
+    }
+    const pushCheck = /^\/v1\/push\/([0-9a-f]{32})\/register$/.exec(url.pathname);
+    if (pushCheck) {
+      const hostKnown = this.ctx.storage.kv.get(HOST_KEY) !== undefined;
+      return this.push.registerForHost(request, pushCheck[1]!, hostKnown);
+    }
     const m = /^\/v1\/relay\/([0-9a-f]{32})\/(host|device|pair)$/.exec(url.pathname);
     if (!m) return new Response("not found", { status: 404 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
@@ -142,7 +155,10 @@ export class RelayObject extends DurableObject<Env> {
     const att = attachment(ws);
     if (!att || att.stage === "closed") return;
 
-    const limit = att.role === "host" && att.stage === "ready" ? MAX_HOST_FRAME : MAX_FRAME;
+    const limit =
+      att.role === "host" && att.stage === "ready" && typeof message !== "string"
+        ? MAX_HOST_FRAME
+        : MAX_FRAME;
     if (frameSize(message) > limit) {
       this.closeSocket(ws, CLOSE.TOO_LARGE, "frame too large");
       return;
@@ -315,14 +331,29 @@ export class RelayObject extends DurableObject<Env> {
     att.publicKey = key;
     ws.serializeAttachment(att);
     safeSend(ws, JSON.stringify({ type: "ready", conn_id: att.connId }));
-    // Undelivered (or unacknowledged) webhooks, oldest first.
+    // Reset in-flight tracking for the new host socket and pump a bounded
+    // window of undelivered (or unacknowledged) webhooks, oldest first.
+    this.hooksInFlight.clear();
+    this.pumpHooks(ws);
+  }
+
+  /**
+   * Send queued webhooks up to `MAX_HOOKS_IN_FLIGHT` unacked deliveries at a
+   * time, oldest first, so a full queue of large sealed webhooks never bursts
+   * ~100 MB synchronously onto a single host socket.
+   */
+  private pumpHooks(host: WebSocket): void {
     const cutoff = Date.now() - HOOK_TTL_MS;
     for (const [k, entry] of this.ctx.storage.kv.list<QueuedHook>({ prefix: HOOKQ_PREFIX })) {
+      if (this.hooksInFlight.size >= MAX_HOOKS_IN_FLIGHT) break;
       if (entry.at <= cutoff) {
         this.deleteQueued(k);
         continue;
       }
-      safeSend(ws, hookFrame(k.slice(HOOKQ_PREFIX.length), entry.sealed));
+      const deliveryId = k.slice(HOOKQ_PREFIX.length);
+      if (this.hooksInFlight.has(deliveryId)) continue;
+      this.hooksInFlight.add(deliveryId);
+      safeSend(host, hookFrame(deliveryId, entry.sealed));
     }
   }
 
@@ -431,7 +462,7 @@ export class RelayObject extends DurableObject<Env> {
           if (count >= MAX_PAIRING_SLOTS) return error("pairing.open: too many open slots");
         }
         kv.put(key, expiresAt);
-        void this.scheduleAlarm(expiresAt);
+        this.ctx.waitUntil(this.scheduleAlarm(expiresAt));
         return;
       }
 
@@ -466,7 +497,9 @@ export class RelayObject extends DurableObject<Env> {
 
       case "hook.ack": {
         if (typeof msg.delivery_id !== "string") return error("hook.ack: invalid delivery_id");
+        this.hooksInFlight.delete(msg.delivery_id);
         this.deleteQueued(HOOKQ_PREFIX + msg.delivery_id); // unknown id: nothing to do
+        this.pumpHooks(host);
         return;
       }
 
@@ -574,7 +607,7 @@ export class RelayObject extends DurableObject<Env> {
     kv.put(HOOKQ_PREFIX + deliveryId, entry); // before the 202: at-least-once
     if (this.hookQueueSize !== null) this.hookQueueSize++;
     const host = this.currentHost();
-    if (host) safeSend(host, hookFrame(deliveryId, sealed));
+    if (host) this.pumpHooks(host);
     await this.scheduleAlarm(receivedAt + HOOK_TTL_MS);
     return done(202, { delivery_id: deliveryId });
   }
@@ -682,7 +715,10 @@ export class RelayObject extends DurableObject<Env> {
     if (att.role === "host") {
       // Only the current host going away takes the devices down; a replaced
       // host is closed after its successor is already in charge.
-      if (!this.currentHost()) this.closeClients();
+      if (!this.currentHost()) {
+        this.hooksInFlight.clear();
+        this.closeClients();
+      }
       return;
     }
     const host = this.currentHost();
@@ -696,9 +732,19 @@ export class RelayObject extends DurableObject<Env> {
     }
   }
 
-  private async scheduleAlarm(at: number): Promise<void> {
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || at < current) await this.ctx.storage.setAlarm(at);
+  /**
+   * Serialize alarm updates so an async `getAlarm()` for a far-future deadline
+   * (e.g. a 24 h webhook TTL) can never overwrite a nearer deadline (e.g. a
+   * 10 s auth timeout or pairing expiry) scheduled while it was awaiting.
+   */
+  private scheduleAlarm(at: number): Promise<void> {
+    const run = this.alarmChain.then(async () => {
+      const current = await this.ctx.storage.getAlarm();
+      if (current === null || at < current) await this.ctx.storage.setAlarm(at);
+    });
+    // Keep the chain alive even if a single storage call rejects.
+    this.alarmChain = run.catch(() => {});
+    return run;
   }
 }
 

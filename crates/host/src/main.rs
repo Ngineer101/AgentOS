@@ -131,6 +131,8 @@ async fn run(cfg: HostConfig) -> Result<()> {
     tracing::info!("shutting down");
     host.terminals.close_all();
     host.logins.close_all();
+    // Stop any owned screen-relay engine so it isn't left running after exit.
+    host.screen.stop("host shutdown").await;
     // Browsers save their cookies (your sign-ins) as they quit.
     host.browsers.close_all().await;
     host.sessions

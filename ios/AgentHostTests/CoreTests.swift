@@ -1,0 +1,155 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import AgentHost
+
+final class CoreTests: XCTestCase {
+
+    // MARK: - Transcript ordering & gap buffering
+
+    func testTranscriptDeduplicatesAndHealsGaps() {
+        var t = Transcript(sessionId: "ses_1")
+        let e1 = HostEvent(sessionId: "ses_1", seq: 1, type: EventKind.prompt, payload: .object(["text": .string("hi")]), ts: 1)
+        let e2 = HostEvent(sessionId: "ses_1", seq: 2, type: EventKind.agentMessage, payload: .object(["text": .string("hello")]), ts: 2)
+        let e3 = HostEvent(sessionId: "ses_1", seq: 3, type: EventKind.turnEnd, payload: .object(["stop_reason": .string("end_turn")]), ts: 3)
+
+        XCTAssertEqual(t.ingest(e1), .appended)
+        XCTAssertEqual(t.lastSeq, 1)
+        XCTAssertEqual(t.ingest(e1), .duplicate)
+
+        // Event 3 arrives before 2: held back as a gap.
+        XCTAssertEqual(t.ingest(e3), .gap)
+        XCTAssertEqual(t.lastSeq, 1)
+        XCTAssertEqual(t.events.count, 1)
+        XCTAssertEqual(t.ingest(e3), .duplicate)
+
+        // Event 2 arrives: fills the gap and drains 3 in order.
+        XCTAssertEqual(t.ingest(e2), .appended)
+        XCTAssertEqual(t.lastSeq, 3)
+        XCTAssertEqual(t.events.map(\.seq), [1, 2, 3])
+        XCTAssertTrue(t.held.isEmpty)
+    }
+
+    // MARK: - Markdown block parser
+
+    func testMarkdownParserHandlesHeadingsCodeTablesAndStreaming() {
+        let src = """
+        # Title
+
+        Hello **world**
+
+        | A | B |
+        | :--- | ---: |
+        | 1 | 2 |
+
+        ```swift
+        let x = 1
+        ```
+        """
+        let doc = MarkdownParser.parseDocument(src)
+        XCTAssertEqual(doc.blocks.count, 4)
+        XCTAssertEqual(doc.blocks[0], .heading(level: 1, text: "Title"))
+        XCTAssertEqual(doc.blocks[1], .paragraph("Hello **world**"))
+        if case let .table(tbl) = doc.blocks[2] {
+            XCTAssertEqual(tbl.header, ["A", "B"])
+            XCTAssertEqual(tbl.alignments, [.left, .right])
+            XCTAssertEqual(tbl.rows, [["1", "2"]])
+        } else {
+            XCTFail("expected table block")
+        }
+        XCTAssertEqual(doc.blocks[3], .code(language: "swift", code: "let x = 1", closed: true))
+
+        // Unclosed fence while streaming stays marked open.
+        let streaming = MarkdownParser.parse("```rust\nfn main() {", streaming: true)
+        XCTAssertEqual(streaming, [.code(language: "rust", code: "fn main() {", closed: false)])
+    }
+
+    // MARK: - Live Markdown highlighter
+
+    func testMarkdownLiveHighlightsBoldAndInlineCode() {
+        let runs = MarkdownLive.runs("hi **bold** `code`")
+        XCTAssertFalse(runs.isEmpty)
+        XCTAssertTrue(runs.contains { $0.style.contains(.bold) })
+        XCTAssertTrue(runs.contains { $0.style.contains(.code) })
+        XCTAssertTrue(runs.contains { $0.style.contains(.mark) })
+    }
+
+    // MARK: - Push encryption round-trip (ChaCha20-Poly1305)
+
+    func testPushCryptoDecryptsValidPayloadAndRejectsWrongKeyOrTamper() throws {
+        let key = Data((0..<32).map { UInt8($0) })
+        let content = PushContent(
+            kind: "approval",
+            title: "AgentOS",
+            body: "Approve git push",
+            sessionId: "ses_123",
+            approvalId: "apr_456"
+        )
+        let plain = try JSONEncoder().encode(content)
+        let box = try ChaChaPoly.seal(
+            plain,
+            using: SymmetricKey(data: key),
+            authenticating: PushCrypto.associatedData
+        )
+        let sealed = PushCrypto.base64URLEncode(box.combined)
+
+        let opened = try PushCrypto.decrypt(sealed, key: key)
+        XCTAssertEqual(opened, content)
+
+        // Wrong key must fail.
+        let wrongKey = Data(repeating: 9, count: 32)
+        XCTAssertThrowsError(try PushCrypto.decrypt(sealed, key: wrongKey))
+
+        // Tampered ciphertext must fail.
+        var tampered = box.combined
+        tampered[tampered.count - 1] ^= 1
+        XCTAssertThrowsError(try PushCrypto.decrypt(PushCrypto.base64URLEncode(tampered), key: key))
+    }
+
+    // MARK: - Slash commands
+
+    func testSlashCommandsRankingAndLeadingDetection() {
+        let cmds = [
+            SessionCommand(name: "review", description: "Review changes", hint: nil),
+            SessionCommand(name: "project:release", description: "Cut a release", hint: nil),
+        ]
+        let all = SlashCommands.suggestions(text: "/", sideQuestions: true, commands: cmds)
+        XCTAssertEqual(all.map(\.command), ["/btw", "/review", "/project:release"])
+
+        let partMatch = SlashCommands.suggestions(text: "/rel", sideQuestions: true, commands: cmds)
+        XCTAssertEqual(partMatch.map(\.command), ["/project:release"])
+
+        XCTAssertEqual(SlashCommands.leading(text: "/review the diff", sideQuestions: true, commands: cmds), "/review")
+        XCTAssertEqual(SlashCommands.leading(text: "/btw quick question", sideQuestions: true, commands: cmds), "/btw")
+        XCTAssertNil(SlashCommands.leading(text: "/unknown cmd", sideQuestions: true, commands: cmds))
+    }
+
+    // MARK: - Automation schedules & notes
+
+    func testScheduleDraftRoundTripsPresets() {
+        let weekdays = ScheduleDraft(cron: "30 9 * * 1-5")
+        XCTAssertEqual(weekdays.preset, .weekdays)
+        XCTAssertEqual(weekdays.hour, 9)
+        XCTAssertEqual(weekdays.minute, 30)
+        XCTAssertEqual(weekdays.cron, "30 9 * * 1-5")
+
+        let hourly = ScheduleDraft(cron: "@hourly")
+        XCTAssertEqual(hourly.preset, .hourly)
+        XCTAssertEqual(hourly.cron, "0 * * * *")
+
+        let custom = ScheduleDraft(cron: "*/15 * * * *")
+        XCTAssertEqual(custom.preset, .custom)
+        XCTAssertEqual(custom.cron, "*/15 * * * *")
+    }
+
+    func testNoteTitleBodyAndSorting() {
+        XCTAssertEqual(NoteModel.title(of: "\n  First line  \nSecond line"), "First line")
+        XCTAssertEqual(NoteModel.body(of: "First line\nSecond line\nThird"), "Second line\nThird")
+        XCTAssertEqual(NoteModel.clean("\n\nHello   \n"), "Hello")
+
+        let openOld = NoteModel(noteId: "n1", workspaceId: "w", text: "a", doneAt: nil, createdAt: 10, updatedAt: 10)
+        let openNew = NoteModel(noteId: "n2", workspaceId: "w", text: "b", doneAt: nil, createdAt: 20, updatedAt: 20)
+        let doneRecent = NoteModel(noteId: "n3", workspaceId: "w", text: "c", doneAt: 30, createdAt: 5, updatedAt: 30)
+        XCTAssertEqual(NoteModel.sorted([doneRecent, openOld, openNew]).map(\.noteId), ["n2", "n1", "n3"])
+    }
+}
