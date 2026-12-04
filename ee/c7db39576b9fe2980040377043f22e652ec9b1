@@ -1,0 +1,50 @@
+.github/workflows/ios.yml
+  h_7320bc3eb8eb87 1-87
+crates/host/src/api.rs
+  h_7320bc3eb8eb87 123-124,127-129,163,302-308,524-525
+crates/host/src/main.rs
+  h_7320bc3eb8eb87 134-135
+crates/host/src/mcp.rs
+  h_7320bc3eb8eb87 26,127,455,600,602-607,1680-1688,1693-1713,1715-1730,1732-1733,1737,1739-1745,1749-1753,2020,2434,2444,2571-2667
+crates/host/src/relay_dev.rs
+  h_7320bc3eb8eb87 25-29,155,161,173-176,279-286,300-302,336-343,383-393,544-648
+crates/host/src/remote.rs
+  h_7320bc3eb8eb87 32,38-146,167,229,270-271,274-277,287-291,304,373-374,381,406,413,415-418,440,491-495,501-502,522,537-539,561,570,582-583,585-587,595,597-602,630,645-646,648-650,659,670-671,674-676,698,712-714,739,746-748,902-903,906-907,932-995
+crates/host/src/sandbox.rs
+  h_7320bc3eb8eb87 660-668,671,1198-1226
+crates/host/src/session.rs
+  h_7320bc3eb8eb87 3179-3182,3198-3200
+crates/host/src/store.rs
+  h_7320bc3eb8eb87 1220-1228,2327-2329
+crates/host/tests/m6_remote.rs
+  h_7320bc3eb8eb87 74
+docs/relay-protocol.md
+  h_7320bc3eb8eb87 231-232,263,271-274,301-303
+ios/AgentHostTests/CoreTests.swift
+  h_7320bc3eb8eb87 1-155
+ios/build-rust.sh
+  h_7320bc3eb8eb87 6,25-29
+ios/project.yml
+  h_7320bc3eb8eb87 141-165
+relay/src/index.ts
+  h_7320bc3eb8eb87 1,21-37
+relay/src/push.ts
+  h_7320bc3eb8eb87 38-46,62-64,80-88,134,231-233,242-244,276-277,279-288,290,292,294-297,299,303-308,311,313-331,335,338,342-367,375,377,400-402,458-466
+relay/src/relay.ts
+  h_7320bc3eb8eb87 37-38,91-92,97-98,118-126,158-161,334-345,348,353-356,465,500,502,610,718-721,735-747
+relay/test/hooks.test.ts
+  h_7320bc3eb8eb87 5,395-397,400,402-404,406-408,413-453
+relay/test/push.test.ts
+  h_7320bc3eb8eb87 4-5,25-33,72,80-81,97-98,105-106,113-115,126-149,151,171,289-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "eec7db39576b9fe2980040377043f22e652ec9b1",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
