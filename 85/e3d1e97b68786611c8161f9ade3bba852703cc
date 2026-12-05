@@ -1,0 +1,65 @@
+crates/host/src/agents.rs
+  s_42e097593324e3::t_6f2e3b7c94ec73 643-688,830-841
+crates/host/src/api.rs
+  s_42e097593324e3::t_fb54395a96f4a5 556-570,1006-1019
+crates/host/src/ctx.rs
+  s_42e097593324e3::t_7518f00faf1c24 20-27
+crates/host/src/mcp.rs
+  s_42e097593324e3::t_047cb15f8772b7 57-59,918,926-941,986,988,2203-2226
+crates/host/src/proxy.rs
+  s_42e097593324e3::t_713da58c8a11e2 14-15,19-20,27,35-43,58-63,95-99,128-129,231-289,308-316,318-327,329-332,431,443,485,519,562,682-806
+crates/host/src/push.rs
+  s_42e097593324e3::t_3da824ebf65e81 1005,1202
+crates/host/src/session.rs
+  s_42e097593324e3::t_3efb8aa768c1e5 260,908-917,931-933,936-950
+crates/host/src/stats.rs
+  s_42e097593324e3::t_8e3bac232eaa06 193
+crates/host/src/store.rs
+  s_42e097593324e3::t_19622b980289f2 398-401,406,471-472,1038-1062,2323
+crates/host/tests/approval_modes.rs
+  s_42e097593324e3::t_06f7ade67dd8eb 155
+crates/host/tests/net_allow_core.rs
+  s_42e097593324e3::t_75b0be26bc3f33 1-131
+crates/host/tests/net_approval.rs
+  s_42e097593324e3::t_071fe25b04663a 1-70
+crates/host/tests/session_start_core.rs
+  s_42e097593324e3::t_d19eb5fa829591 152
+crates/proto/src/lib.rs
+  s_42e097593324e3::t_492f8c1f782ea9 76-80
+crates/proto/src/methods.rs
+  s_42e097593324e3::t_d55d5f8f1de46a 70-74,393,500
+crates/proto/src/types.rs
+  s_42e097593324e3::t_40ffdcdcfb6600 481-485,1181-1190
+desktop/src/demo.rs
+  s_42e097593324e3::t_a5c53aed11a109 154,553,1226,1525-1546
+desktop/src/session.rs
+  s_42e097593324e3::t_534b1be9f2e74d 1868-1869,1871-1880,1896,1904-1911,2157-2233,2360-2362
+desktop/src/tests.rs
+  s_42e097593324e3::t_b4c4c2645af4fd 4693-4739
+ios/AgentHost/App/AppModel.swift
+  s_42e097593324e3::t_57db87d77a3508 1255-1274
+ios/AgentHost/Core/ProtocolModels.swift
+  s_42e097593324e3::t_5a31a47d730c8a 51-55,225-227,230-234,273,603-611,624,627-630,637
+ios/AgentHost/Views/ApprovalView.swift
+  s_42e097593324e3::t_509c20328cab84 21-31
+ios/AgentHost/Views/SessionView.swift
+  s_42e097593324e3::t_12332ea9938a0f 1136,1166-1186,1190-1192,1214-1293,1755,1762,1764
+ios/AgentHost/Views/SessionsView.swift
+  s_42e097593324e3::t_22a19de33b8487 758
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "85e3d1e97b68786611c8161f9ade3bba852703cc",
+  "prompts": {},
+  "sessions": {
+    "s_42e097593324e3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_42e097593324e3",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
