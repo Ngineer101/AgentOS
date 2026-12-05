@@ -1,0 +1,43 @@
+crates/host/src/browser/mod.rs
+  s_21f639248c775c::t_fbc1e30ef4ea2c 812-814,818-820,925-926,929,932-934,938-939
+crates/host/src/cgroups.rs
+  s_21f639248c775c::t_ca75b72a6039c0 1-432
+crates/host/src/hostcmd.rs
+  s_21f639248c775c::t_25fd25c7a5eef7 365-374
+crates/host/src/lib.rs
+  s_21f639248c775c::t_84c8b2adb3bed5 11
+crates/host/src/main.rs
+  s_21f639248c775c::t_01a72b33c9ba85 109-110
+crates/host/src/sandbox.rs
+  s_21f639248c775c::t_3e63a9b47d458c 531-533,543,591,593,596-598,606,617,639,641,643-645,652
+crates/host/src/session.rs
+  s_21f639248c775c::t_7f842e6e29a313 37-38,1025-1026,1112-1114,1288,1403-1440,1457-1460,1501-1503,1536-1547,1720-1722,1724,1732,1749,2070-2072,2208-2209,2218-2219,2222-2227,3301-3305
+crates/host/src/terminal.rs
+  s_21f639248c775c::t_390e632259b4ed 367-368,370,374-376
+crates/host/src/voice.rs
+  s_21f639248c775c::t_4f0bfd43f07cc0 473-480
+crates/host/tests/cgroups_real.rs
+  s_21f639248c775c::t_87284eeb816ebb 1-85
+crates/host/tests/m1_host_core.rs
+  s_21f639248c775c::t_c9bd5b14c51877 269-271,277,281-283
+crates/host/tests/queue_core.rs
+  s_21f639248c775c::t_d0907bd7e6fcd6 338-381
+scripts/install.sh
+  s_21f639248c775c::t_a52e907fc99531 329-334
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3a9d326d267987cecc27bed2fc51fbaa0b26cf69",
+  "prompts": {},
+  "sessions": {
+    "s_21f639248c775c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_21f639248c775c",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
