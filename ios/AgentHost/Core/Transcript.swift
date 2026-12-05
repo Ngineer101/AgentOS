@@ -82,7 +82,8 @@ enum TranscriptRow: Identifiable {
     case netDenied(seq: Int64, host: String, port: Int64?, reason: String)
     /// `signIn`: it failed for want of a login that can be signed in from the app.
     case state(seq: Int64, state: String, reason: String?, fix: String?, signIn: Bool)
-    case turnEnd(seq: Int64, stopReason: String, detail: String?)
+    /// `signIn`: it failed for want of a login that can be signed in from the app (protocol 25).
+    case turnEnd(seq: Int64, stopReason: String, detail: String?, signIn: Bool)
 
     var id: String {
         switch self {
@@ -97,7 +98,7 @@ enum TranscriptRow: Identifiable {
         case let .approvalResolved(seq, _, _, _): return "e\(seq)"
         case let .netDenied(seq, _, _, _): return "e\(seq)"
         case let .state(seq, _, _, _, _): return "e\(seq)"
-        case let .turnEnd(seq, _, _): return "e\(seq)"
+        case let .turnEnd(seq, _, _, _): return "e\(seq)"
         }
     }
 }
@@ -457,7 +458,7 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
             }
             let stop = p["stop_reason"].string ?? "end_turn"
             let detail = p["host_reason"].string ?? p["error"].string
-            rows.append(.turnEnd(seq: e.seq, stopReason: stop, detail: detail))
+            rows.append(.turnEnd(seq: e.seq, stopReason: stop, detail: detail, signIn: p["sign_in"].bool ?? false))
         default:
             break
         }

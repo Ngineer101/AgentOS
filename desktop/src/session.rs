@@ -1947,7 +1947,19 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             if sr == "end_turn" {
                 return None;
             }
-            t.faint(format!("Turn {sr}{}", p["host_reason"].as_str().map(|r| format!(" — {r}")).unwrap_or_default()))
+            let line = t.faint(format!("Turn {sr}{}", p["host_reason"].as_str().or(p["error"].as_str()).map(|r| format!(" — {r}")).unwrap_or_default()));
+            // Its login ran out: sign in again from here (protocol 25).
+            if p["sign_in"] == true {
+                let (agent, profile) = (sess.agent, sess.profile_id.clone());
+                col()
+                    .w_full()
+                    .items_center()
+                    .gap(6.0)
+                    .child(line)
+                    .child(t.small_button(&format!("Sign In to {}", agent.display_name()), move |s: &mut App| s.sign_in_for(agent, profile.clone())).key("turn-sign-in"))
+            } else {
+                line
+            }
         }
     })
 }

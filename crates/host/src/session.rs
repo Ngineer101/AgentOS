@@ -2794,6 +2794,13 @@ impl Actor {
             }),
             Err(e) => json!({"stop_reason": "error", "error": e.message}),
         };
+        // Its login ran out mid-session (OpenCode says so per turn): the
+        // apps can offer to sign in again from here.
+        if let Err(e) = &r {
+            if acp::is_auth_error(e) && self.can_sign_in() {
+                payload["sign_in"] = json!(true);
+            }
+        }
         if self.cancel_requested && payload["stop_reason"] != "error" {
             payload["stop_reason"] = json!("cancelled");
         }

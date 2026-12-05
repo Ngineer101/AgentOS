@@ -43,9 +43,17 @@ pub struct Recipe {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     /// What the command prints when it waits for the page's code. `None`:
-    /// the command finishes on its own once you signed in.
+    /// the command finishes on its own once you signed in. Matched without
+    /// spaces: some commands draw their prompt with cursor moves.
     pub code_prompt: Option<&'static str>,
+    /// The page to show when the command prints none of its own (where to
+    /// make an API key).
+    pub page: Option<&'static str>,
+    pub answer: AgentLoginAnswer,
 }
+
+/// Where OpenCode's API keys are made (OpenCode Zen / Console).
+pub const OPENCODE_KEYS_PAGE: &str = "https://opencode.ai/auth";
 
 /// The `claude` the host installed with its adapter (the one sessions run),
 /// else the one on the host's `PATH`.
@@ -86,12 +94,26 @@ pub fn recipe(spec: &AgentSpec, cfg: &HostConfig) -> Option<Recipe> {
             args: vec!["auth".into(), "login".into()],
             env: profile_env(),
             code_prompt: Some("Paste code here"),
+            page: None,
+            answer: AgentLoginAnswer::Code,
+        }),
+        // OpenCode's own account takes an API key from its dashboard. Its
+        // own process, not the background service, writes the login.
+        AgentKind::Opencode if spec.program.is_file() => Some(Recipe {
+            program: spec.program.clone(),
+            args: ["auth", "login", "opencode", "--standalone", "--method", "key"].map(String::from).to_vec(),
+            env: spec.env.iter().cloned().chain(profile_env()).collect(),
+            code_prompt: Some("API key"),
+            page: Some(OPENCODE_KEYS_PAGE),
+            answer: AgentLoginAnswer::ApiKey,
         }),
         AgentKind::Fake => Some(Recipe {
             program: spec.program.clone(),
             args: vec!["login".into()],
             env: spec.env.iter().cloned().chain(profile_env()).collect(),
             code_prompt: Some("Paste code here"),
+            page: None,
+            answer: AgentLoginAnswer::Code,
         }),
         _ => None,
     }
@@ -109,12 +131,19 @@ pub fn plain_text(raw: &[u8]) -> String {
             continue;
         }
         match it.next() {
-            // CSI: parameters, then one final byte.
+            // CSI: parameters, then one final byte. Moving the cursor
+            // forward is how some commands draw a space.
             Some('[') => {
+                let mut params = String::new();
                 for c in it.by_ref() {
                     if ('\x40'..='\x7e').contains(&c) {
+                        if c == 'C' {
+                            let n = params.parse::<usize>().unwrap_or(1).clamp(1, 8);
+                            out.extend(std::iter::repeat_n(' ', n));
+                        }
                         break;
                     }
+                    params.push(c);
                 }
             }
             // OSC (a link, a title): up to BEL or ESC \.
@@ -145,6 +174,11 @@ pub fn find_url(text: &str) -> Option<String> {
     (url.len() > "https://".len()).then(|| url.to_string())
 }
 
+/// `text` without whitespace.
+fn squash(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
 /// Why the command failed, in its own last words.
 fn failure_message(text: &str, prompt: Option<&str>, code: Option<&str>, status: &str) -> String {
     // What came after the last prompt, without the code the terminal echoed.
@@ -159,10 +193,12 @@ fn failure_message(text: &str, prompt: Option<&str>, code: Option<&str>, status:
     if let Some(code) = code.filter(|c| !c.is_empty()) {
         tail = tail.replace(code, "");
     }
+    // Drawn prompts frame their lines ("│", "■  …", "└  Failed"): the frame
+    // and its closing word are not the reason.
     let line = tail
         .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "│┃└┌├◆◇■▪●○◒◐◓◑".contains(c)))
+        .filter(|l| !l.is_empty() && !matches!(*l, "Failed" | "Cancelled" | "Done"))
         .next_back()
         .unwrap_or("");
     let line = line.strip_prefix("Login failed:").map(str::trim).unwrap_or(line);
@@ -355,6 +391,7 @@ impl Logins {
                 state: AgentLoginState::Starting,
                 url: None,
                 wants_code: false,
+                answer: recipe.answer,
                 message: None,
                 started_at: now_ms(),
             }),
@@ -367,7 +404,7 @@ impl Logins {
 
         // Output: look for the page's address, then the prompt for its code.
         let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let (l, buf, prompt) = (login.clone(), output.clone(), recipe.code_prompt);
+        let (l, buf, prompt, fixed_page) = (login.clone(), output.clone(), recipe.code_prompt, recipe.page);
         std::thread::Builder::new()
             .name("login-read".into())
             .spawn(move || {
@@ -387,8 +424,9 @@ impl Logins {
                         }
                         plain_text(&b)
                     };
-                    let prompted = prompt.map(|p| text.contains(p));
-                    if let (Some(url), Some(true) | None) = (find_url(&text), prompted) {
+                    let prompted = prompt.map(|p| squash(&text).contains(&squash(p)));
+                    let url = fixed_page.map(str::to_string).or_else(|| find_url(&text));
+                    if let (Some(url), Some(true) | None) = (url, prompted) {
                         l.set(|s| {
                             if s.state == AgentLoginState::Starting {
                                 s.state = AgentLoginState::Waiting;
@@ -455,7 +493,10 @@ impl Logins {
         let login = self.find(&p.login_id)?;
         let code = p.code.trim();
         if code.is_empty() || code.len() > MAX_LOGIN_CODE || code.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err(RpcError::invalid_params("that is not a sign-in code: copy the whole code from the page"));
+            return Err(RpcError::invalid_params(match login.get().answer {
+                AgentLoginAnswer::ApiKey => "that is not an API key: copy the whole key from the dashboard",
+                AgentLoginAnswer::Code => "that is not a sign-in code: copy the whole code from the page",
+            }));
         }
         {
             let s = login.get();
@@ -562,5 +603,15 @@ mod tests {
         assert_eq!(failure_message("", None, None, "signal 9"), "the sign-in command ended (signal 9)");
         // The code never ends up in the message, even as the last thing printed.
         assert_eq!(failure_message("Paste code here > s3cret\r\n", Some("Paste code here"), Some("s3cret"), "code 1"), "the sign-in command ended (code 1)");
+    }
+
+    #[test]
+    fn reads_opencode_s_drawn_prompt_and_failures() {
+        // OpenCode moves the cursor where a space goes, and frames its lines.
+        let raw = b"\xe2\x97\x86  API\x1b[1Ckey\x1b[1C(service\x1b[1Caccount)\r\n";
+        assert!(plain_text(raw).contains("API key (service account)"));
+        assert!(squash(&plain_text(raw)).contains(&squash("API key")));
+        let text = "\u{25c6}  API key (service account)\r\n\u{25aa}\u{25aa}\u{25aa}\r\n\u{25a0}  Unauthorized\r\n\u{2502}\r\n\u{2514}  Failed\r\n";
+        assert_eq!(failure_message(text, Some("API key"), Some("sk-x"), "code 1"), "Unauthorized");
     }
 }

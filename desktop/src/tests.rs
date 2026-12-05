@@ -6005,8 +6005,52 @@ fn agent_login(state: AgentLoginState, message: Option<&str>) -> AgentLogin {
         state,
         url: Some("https://claude.com/cai/oauth/authorize?code=true".into()),
         wants_code: true,
+        answer: AgentLoginAnswer::Code,
         message: message.map(String::from),
         started_at: 1,
+    }
+}
+
+/// OpenCode signs in with an API key from its dashboard: the field is a
+/// secret, and a turn that failed for want of a login offers Sign In.
+#[test]
+fn opencode_signs_in_with_a_hidden_api_key_and_a_failed_turn_offers_it() {
+    use crate::look::Look;
+    let mut app = demo("settings-agents");
+    let key = AgentLogin { agent: AgentKind::Opencode, profile_id: "opencode".into(), url: Some("https://opencode.ai/auth".into()), answer: AgentLoginAnswer::ApiKey, ..agent_login(AgentLoginState::Waiting, None) };
+    app.apply(bridge::FromHost::Reply { tag: bridge::Tag::AgentLogin, result: Ok(serde_json::to_value(&key).unwrap()) });
+    assert!(app.login_code.is_secure(), "an API key is typed as dots");
+    app.cancel_agent_login();
+    app.apply(bridge::FromHost::Reply { tag: bridge::Tag::AgentLogin, result: Ok(serde_json::to_value(agent_login(AgentLoginState::Waiting, None)).unwrap()) });
+    assert!(!app.login_code.is_secure(), "a page's code is shown");
+
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 1000.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            let sid = s.transcripts.keys().find(|k| s.sessions.iter().any(|x| &x.session_id == *k)).unwrap().clone();
+            s.approvals.clear();
+            s.screen = Screen::Session(sid.clone());
+            let t = s.transcripts.get_mut(&sid).unwrap();
+            let seq = t.events.last().map(|e| e.seq + 1).unwrap_or(1);
+            t.events.push(Event { session_id: sid, seq, kind: EventType::TurnEnd, payload: serde_json::json!({"stop_reason": "error", "error": "Authentication required: provider authentication required", "sign_in": true}), ts: 1 });
+        });
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        let (x, y) = ui.find("turn-sign-in").unwrap_or_else(|| panic!("{look:?}: no Sign In under the failed turn"));
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        let tab = std::rc::Rc::new(std::cell::Cell::new(None));
+        let t2 = tab.clone();
+        ui.update(move |s, _| t2.set(s.settings));
+        assert_eq!(tab.get(), Some(model::Tab::Agents), "{look:?}: Sign In opens the Agents page, where the sign-in shows");
     }
 }
 

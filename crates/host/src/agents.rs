@@ -644,8 +644,8 @@ pub fn spec_for(kind: AgentKind, profile: Option<&AgentProfile>, cfg: &HostConfi
     if kind == AgentKind::Opencode {
         // OpenCode talks to whichever providers you signed it in to, so the
         // hosts follow its login file rather than a fixed list.
-        if let Some(auth) = s.credential_paths.first() {
-            for h in opencode_provider_hosts(auth) {
+        if let Some(dir) = s.credential_paths.first().and_then(|p| p.parent()) {
+            for h in opencode_provider_hosts(dir) {
                 if !s.hosts.contains(&h) {
                     s.hosts.push(h);
                 }
@@ -672,15 +672,42 @@ const OPENCODE_PROVIDER_HOSTS: &[(&str, &[&str])] = &[
     ("vercel", &["ai-gateway.vercel.sh"]),
 ];
 
-/// The hosts for the providers signed in in an OpenCode `auth.json`.
-pub fn opencode_provider_hosts(auth: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(auth) else { return vec![] };
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return vec![];
-    };
+/// The providers an OpenCode data folder (`…/share/opencode`) is signed in
+/// to, by id. OpenCode 2 keeps its logins in `opencode.db` (its `credential`
+/// table, and `account` for an OpenCode account); older ones in `auth.json`.
+pub fn opencode_logins(dir: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = vec![];
+    let db = dir.join("opencode.db");
+    if db.is_file() {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        if let Ok(c) = rusqlite::Connection::open_with_flags(&db, flags) {
+            let _ = c.busy_timeout(std::time::Duration::from_millis(500));
+            if let Ok(mut q) = c.prepare("SELECT DISTINCT integration_id FROM credential WHERE integration_id IS NOT NULL AND (active IS NULL OR active != 0)") {
+                if let Ok(rows) = q.query_map([], |r| r.get::<_, String>(0)) {
+                    ids.extend(rows.flatten());
+                }
+            }
+            if c.query_row("SELECT count(*) FROM account", [], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0 {
+                ids.push("opencode".into());
+            }
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join("auth.json")) {
+        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&text) {
+            ids.extend(map.keys().cloned());
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// The hosts for the providers an OpenCode data folder is signed in to.
+pub fn opencode_provider_hosts(dir: &Path) -> Vec<String> {
+    let ids = opencode_logins(dir);
     OPENCODE_PROVIDER_HOSTS
         .iter()
-        .filter(|(id, _)| map.contains_key(*id))
+        .filter(|(id, _)| ids.iter().any(|i| i == id))
         .flat_map(|(_, hosts)| hosts.iter().map(|h| h.to_string()))
         .collect()
 }
@@ -793,7 +820,15 @@ pub fn status_for(kind: AgentKind, profile: Option<&AgentProfile>, cfg: &HostCon
             problem = Some(format!("the config folder {} is missing", p.config_dir));
         }
     }
-    let logged_in = s.credential_paths.iter().all(|p| p.exists());
+    let logged_in = match kind {
+        // Its data folder exists before any login: what counts is a login in it.
+        AgentKind::Opencode => s
+            .credential_paths
+            .first()
+            .and_then(|p| p.parent())
+            .is_some_and(|d| !opencode_logins(d).is_empty()),
+        _ => s.credential_paths.iter().all(|p| p.exists()),
+    };
     if problem.is_none() && !logged_in {
         problem = Some(NOT_LOGGED_IN.into());
         fix = Some(s.login_fix.clone());
@@ -830,13 +865,28 @@ mod tests {
     #[test]
     fn opencode_reaches_the_providers_it_is_signed_in_to() {
         let d = tempfile::tempdir().unwrap();
-        let auth = d.path().join("auth.json");
-        assert!(opencode_provider_hosts(&auth).is_empty());
-        std::fs::write(&auth, r#"{"openai":{"type":"oauth"},"someone-else":{"type":"api"}}"#).unwrap();
-        let hosts = opencode_provider_hosts(&auth);
+        assert!(opencode_provider_hosts(d.path()).is_empty());
+        // OpenCode 1: auth.json.
+        std::fs::write(d.path().join("auth.json"), r#"{"openai":{"type":"oauth"},"someone-else":{"type":"api"}}"#).unwrap();
+        let hosts = opencode_provider_hosts(d.path());
         assert!(hosts.contains(&"auth.openai.com".to_string()));
         assert!(hosts.contains(&"chatgpt.com".to_string()));
         assert!(!hosts.contains(&"api.anthropic.com".to_string()));
+        // OpenCode 2: its database, as `opencode auth login` 2.4 leaves it.
+        let d = tempfile::tempdir().unwrap();
+        let c = rusqlite::Connection::open(d.path().join("opencode.db")).unwrap();
+        c.execute_batch(
+            "CREATE TABLE credential (id text PRIMARY KEY, integration_id text, label text NOT NULL, value text NOT NULL, connector_id text, method_id text, active integer, time_created integer NOT NULL, time_updated integer NOT NULL);
+             CREATE TABLE account (id text PRIMARY KEY, email text NOT NULL);",
+        )
+        .unwrap();
+        assert!(opencode_logins(d.path()).is_empty());
+        c.execute_batch(
+            "INSERT INTO credential VALUES ('c1','opencode','OpenCode','{}',NULL,'key',1,0,0);
+             INSERT INTO credential VALUES ('c2','anthropic','Anthropic','{}',NULL,'key',0,0,0);",
+        )
+        .unwrap();
+        assert_eq!(opencode_logins(d.path()), vec!["opencode"], "an inactive login is not one");
     }
 
     #[test]

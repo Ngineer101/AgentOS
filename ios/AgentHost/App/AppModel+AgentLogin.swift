@@ -26,9 +26,12 @@ extension AppModel {
     func startAgentLogin(_ target: AgentLoginTarget) async throws -> AgentLoginModel {
         #if DEBUG
         if isDemo {
+            let key = target.agent == "opencode"
             let l = AgentLoginModel(loginId: "login-demo", agent: target.agent, profileId: target.profileId,
-                                    state: AgentLoginStateName.waiting, url: "https://claude.ai/login",
-                                    wantsCode: true, startedAt: Int64(Date().timeIntervalSince1970 * 1000))
+                                    state: AgentLoginStateName.waiting,
+                                    url: key ? "https://opencode.ai/auth" : "https://claude.ai/login",
+                                    wantsCode: true, answer: key ? "api_key" : nil,
+                                    startedAt: Int64(Date().timeIntervalSince1970 * 1000))
             agentLogin = l
             return l
         }

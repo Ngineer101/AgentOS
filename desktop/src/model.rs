@@ -2058,6 +2058,13 @@ impl App {
 
     /// Sign one login of an agent in: the host runs its login command and
     /// answers with the page to sign in on (opened here, at the computer).
+    /// Sign a session's login in again, from where its turn failed: the
+    /// sign-in panel is on the Agents page.
+    pub fn sign_in_for(&mut self, agent: AgentKind, profile_id: Option<String>) {
+        self.open_settings(Tab::Agents);
+        self.start_agent_login(agent, profile_id.unwrap_or_else(|| agent.as_str().to_string()));
+    }
+
     pub fn start_agent_login(&mut self, agent: AgentKind, profile_id: String) {
         self.login_code.clear();
         self.call(Tag::AgentLogin, m::AGENT_LOGIN_START, json!({"agent": agent, "profile_id": profile_id}));
@@ -2068,7 +2075,10 @@ impl App {
         let code = self.login_code.text.trim().to_string();
         let Some(l) = self.agent_login.as_ref().filter(|l| l.state == AgentLoginState::Waiting) else { return };
         if code.is_empty() {
-            self.error = Some("Paste the code the sign-in page showed.".into());
+            self.error = Some(match l.answer {
+                AgentLoginAnswer::ApiKey => "Paste the API key from the dashboard.".into(),
+                AgentLoginAnswer::Code => "Paste the code the sign-in page showed.".into(),
+            });
             return;
         }
         self.call(Tag::AgentLoginCode, m::AGENT_LOGIN_CODE, json!({"login_id": l.login_id, "code": code}));
@@ -3397,6 +3407,11 @@ impl App {
                 (Tag::Quiet, _) => {}
                 (Tag::AgentLogin, Ok(v)) => {
                     if let Some(l) = parse::<AgentLogin>(v) {
+                        // An API key is typed as dots; a page's code is not a secret worth hiding.
+                        let secret = l.answer == AgentLoginAnswer::ApiKey;
+                        if secret != self.login_code.is_secure() {
+                            self.login_code = if secret { TextEdit::new("").secure() } else { TextEdit::new("") };
+                        }
                         self.agent_login = Some(l.clone());
                         self.on_agent_login(l);
                     }

@@ -39,6 +39,24 @@ impl AgentLoginState {
     }
 }
 
+/// What a sign-in wants pasted back (protocol 25).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentLoginAnswer {
+    /// The code the sign-in page ends with.
+    #[default]
+    Code,
+    /// An API key: `url` is the dashboard where you make one. Show it as a
+    /// secret (OpenCode).
+    ApiKey,
+}
+
+impl AgentLoginAnswer {
+    pub fn is_code(&self) -> bool {
+        *self == Self::Code
+    }
+}
+
 /// One sign-in of one login of an agent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentLogin {
@@ -53,6 +71,9 @@ pub struct AgentLogin {
     /// The page ends with a code to send with `agent.login_code`.
     #[serde(default)]
     pub wants_code: bool,
+    /// What to send with `agent.login_code`: a code, or an API key (protocol 25).
+    #[serde(default, skip_serializing_if = "AgentLoginAnswer::is_code")]
+    pub answer: AgentLoginAnswer,
     /// Why it failed, in the agent's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,

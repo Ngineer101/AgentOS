@@ -25,6 +25,8 @@ struct AgentSignInView: View {
     private var isDone: Bool { state == AgentLoginStateName.done }
     private var isChecking: Bool { sending || state == AgentLoginStateName.checking }
     private var cleanCode: String { code.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// An API key from a dashboard (OpenCode) rather than a page's code.
+    private var wantsKey: Bool { login?.wantsKey ?? false }
 
     var body: some View {
         NavigationStack {
@@ -87,7 +89,7 @@ struct AgentSignInView: View {
                     Button {
                         openURL(url)
                     } label: {
-                        Label("Open Sign-In Page", systemImage: "safari")
+                        Label(wantsKey ? "Open \(target.label) Dashboard" : "Open Sign-In Page", systemImage: "safari")
                     }
                     .disabled(isChecking)
                 } else if starting || (login == nil && problem == nil) {
@@ -99,10 +101,12 @@ struct AgentSignInView: View {
                     Button("Start Again") { Task { await start() } }
                 }
             } header: {
-                GroupHeader("1. Sign in")
+                GroupHeader(wantsKey ? "1. Create an API key" : "1. Sign in")
             } footer: {
                 if login == nil, let problem {
                     Text(problem).foregroundStyle(.red)
+                } else if wantsKey {
+                    Text("Opens in Safari. Sign in to \(target.label), create an API key and copy it.")
                 } else {
                     Text("Opens in Safari. Sign in with the account \(model.hostName) should use. The page ends with a code: copy it and come back here.")
                 }
@@ -113,17 +117,26 @@ struct AgentSignInView: View {
                     if isChecking {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Checking the code…").foregroundStyle(.secondary)
+                            Text(wantsKey ? "Saving the key…" : "Checking the code…").foregroundStyle(.secondary)
                         }
                     } else {
-                        TextField("Code from the page", text: $code, axis: .vertical)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.footnote.monospaced())
-                            .lineLimit(1...4)
-                            .focused($codeFocused)
-                            .submitLabel(.go)
-                            .onSubmit { Task { await sendCode() } }
+                        if wantsKey {
+                            SecureField("API key", text: $code)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .focused($codeFocused)
+                                .submitLabel(.go)
+                                .onSubmit { Task { await sendCode() } }
+                        } else {
+                            TextField("Code from the page", text: $code, axis: .vertical)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.footnote.monospaced())
+                                .lineLimit(1...4)
+                                .focused($codeFocused)
+                                .submitLabel(.go)
+                                .onSubmit { Task { await sendCode() } }
+                        }
                         // The system paste control: no clipboard permission prompt.
                         PasteButton(payloadType: String.self) { strings in
                             Task { @MainActor in code = strings.first ?? "" }
@@ -132,10 +145,12 @@ struct AgentSignInView: View {
                         .labelStyle(.titleAndIcon)
                     }
                 } header: {
-                    GroupHeader("2. Paste the code")
+                    GroupHeader(wantsKey ? "2. Paste the key" : "2. Paste the code")
                 } footer: {
                     if login != nil, let problem {
                         Text(problem).foregroundStyle(.red)
+                    } else if wantsKey {
+                        Text("\(model.hostName) hands the key to \(target.label), which keeps it as its login. It is never logged.")
                     } else {
                         Text("\(model.hostName) hands the code to \(target.label) and does not keep it.")
                     }
@@ -166,7 +181,7 @@ struct AgentSignInView: View {
     private func sendCode() async {
         guard let l = login, !cleanCode.isEmpty, !isChecking else { return }
         guard cleanCode.utf8.count <= RPC.maxLoginCode, !cleanCode.contains(where: \.isWhitespace) else {
-            problem = "That is not a sign-in code. Copy the whole code from the page."
+            problem = wantsKey ? "That is not an API key. Copy the whole key from the dashboard." : "That is not a sign-in code. Copy the whole code from the page."
             return
         }
         codeFocused = false
@@ -184,7 +199,7 @@ struct AgentSignInView: View {
             let why = userMessage(for: error)
             await start()
             if login != nil {
-                problem = login?.loginId == l.loginId ? why : "That sign-in ran out. Open the page again for a new code."
+                problem = login?.loginId == l.loginId ? why : (wantsKey ? "That sign-in ran out. Paste the key again." : "That sign-in ran out. Open the page again for a new code.")
             }
         }
     }

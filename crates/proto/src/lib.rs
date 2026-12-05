@@ -77,7 +77,10 @@ pub use types::*;
 /// approval with `tool` `network`, arguments `{host, port}`); answering yes
 /// lets that session reach it (`Session::allowed_hosts`), as does
 /// `session.allow_host` after a refusal.
-pub const PROTOCOL_VERSION: u32 = 24;
+/// 25: OpenCode signs in from any device with an API key
+/// (`AgentLogin::answer`); a turn that failed for want of a login says
+/// whether it can be signed in from the app (`sign_in` on its `turn.end`).
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

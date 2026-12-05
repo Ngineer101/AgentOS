@@ -1162,7 +1162,7 @@ struct TranscriptRowView: View {
                 EmptyView()
             }
 
-        case let .turnEnd(_, stop, detail):
+        case let .turnEnd(_, stop, detail, signIn):
             // A normal end of turn needs no marker. A failure gets a card
             // like a blocked host, so a long reason reads at full width
             // instead of wrapping in a narrow column between two rules.
@@ -1178,6 +1178,14 @@ struct TranscriptRowView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
+                        }
+                        // Its login ran out: sign in again from here.
+                        if signIn, let target = model.signInTarget(for: model.session(sessionId)) {
+                            Button("Sign In to \(target.label)") { onSignIn(target) }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .padding(.top, 6)
                         }
                     }
                 }

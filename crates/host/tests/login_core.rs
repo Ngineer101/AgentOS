@@ -224,8 +224,8 @@ async fn an_agent_whose_sign_in_needs_the_computer_says_so() {
     let mut phone = Client::phone(&host).await;
 
     let info: HostInfo = serde_json::from_value(phone.call(m::HOST_INFO, Value::Null).await.unwrap()).unwrap();
-    for a in info.agents.iter().filter(|a| a.agent != AgentKind::Fake) {
-        // Nothing is installed in a test host, so nothing can be signed in to.
+    for a in info.agents.iter().filter(|a| a.agent != AgentKind::Fake && !a.installed) {
+        // Not installed (in a test host, little is): nothing to sign in with.
         assert!(!a.sign_in, "{:?}", a.agent);
     }
     let e = phone.call(m::AGENT_LOGIN_START, json!({"agent": "codex"})).await.unwrap_err();
@@ -266,4 +266,89 @@ async fn the_real_claude_shows_its_page_and_refuses_a_wrong_code() {
     println!("claude said: {why}");
     assert!(why.starts_with("That code wasn't accepted") && !why.contains("not-a-real-code"), "{why}");
     assert!(!host.ctx.cfg.home_dir.join(".claude/.credentials.json").exists());
+}
+
+/// A stand-in for `opencode` 2.4: `--version`, and `auth login opencode
+/// --standalone --method key`, which draws its prompt with cursor moves for
+/// spaces and takes the key from the terminal. "good-key" is accepted (and
+/// kept as an OpenCode 1 `auth.json` would keep it); anything else is not.
+fn fake_opencode(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("opencode");
+    let script = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.4.5"; exit 0; fi
+echo "$@" > "$HOME/opencode-args.txt"
+data="${XDG_DATA_HOME:-$HOME/.local/share}/opencode"
+printf '\342\224\214  Connect an integration\r\n\342\224\202\r\n\342\227\206  API\033[1Ckey\033[1C(service\033[1Caccount)\r\n'
+read -r key
+if [ "$key" = "good-key" ]; then
+  mkdir -p "$data" && printf '{"opencode":{"type":"api","key":"%s"}}' "$key" > "$data/auth.json"
+  printf '\342\227\207  Connected to OpenCode\r\n\342\224\224  Done\r\n'
+  exit 0
+fi
+printf '\342\226\240  That key was refused\r\n\342\224\224  Failed\r\n'
+exit 1
+"#;
+    std::fs::write(&p, script).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_signs_opencode_in_with_an_api_key() {
+    let dir = tempdir();
+    let bin = fake_opencode(dir.path());
+    std::env::set_var("AGENTHOST_OPENCODE_BIN", &bin);
+    let host = Host::open(common::test_config(dir.path())).unwrap();
+    let mut phone = Client::phone(&host).await;
+    let opencode = |info: &HostInfo| info.agents.iter().find(|a| a.agent == AgentKind::Opencode).unwrap().clone();
+
+    let info: HostInfo = serde_json::from_value(phone.call(m::HOST_INFO, Value::Null).await.unwrap()).unwrap();
+    let before = opencode(&info);
+    assert!(before.sign_in && !before.logged_in, "{before:?}");
+
+    // The dashboard to make a key on, and a key to paste: shown as a secret.
+    let login: AgentLogin = serde_json::from_value(phone.call(m::AGENT_LOGIN_START, json!({"agent": "opencode"})).await.unwrap()).unwrap();
+    assert_eq!(login.state, AgentLoginState::Waiting);
+    assert_eq!(login.url.as_deref(), Some("https://opencode.ai/auth"));
+    assert!(login.wants_code);
+    assert_eq!(login.answer, AgentLoginAnswer::ApiKey);
+    let args = std::fs::read_to_string(host.ctx.cfg.home_dir.join("opencode-args.txt")).unwrap();
+    assert_eq!(args.trim(), "auth login opencode --standalone --method key");
+
+    // A refused key fails in OpenCode's words, without the key.
+    phone.call(m::AGENT_LOGIN_CODE, json!({"login_id": login.login_id, "code": "sk-wrong"})).await.unwrap();
+    let failed = phone.end_of(&login.login_id).await;
+    assert_eq!(failed.message.as_deref(), Some("That key was refused"));
+
+    let again: AgentLogin = serde_json::from_value(phone.call(m::AGENT_LOGIN_START, json!({"agent": "opencode"})).await.unwrap()).unwrap();
+    phone.call(m::AGENT_LOGIN_CODE, json!({"login_id": again.login_id, "code": "good-key"})).await.unwrap();
+    assert_eq!(phone.end_of(&again.login_id).await.state, AgentLoginState::Done);
+    let info: HostInfo = serde_json::from_value(phone.call(m::HOST_INFO, Value::Null).await.unwrap()).unwrap();
+    assert!(opencode(&info).logged_in);
+    let audit = std::fs::read_to_string(host.ctx.cfg.logs_dir().join("audit.jsonl")).unwrap();
+    assert!(!audit.contains("good-key") && !audit.contains("sk-wrong"), "a key was logged");
+    std::env::remove_var("AGENTHOST_OPENCODE_BIN");
+}
+
+/// The real OpenCode (2.4 or newer) on this computer, in a throwaway home:
+/// a key typed into its own sign-in ends up as its login. It doesn't check
+/// keys, so a made-up one does. Run with `AGENTHOST_TEST_OPENCODE=1`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_real_opencode_takes_a_key() {
+    if std::env::var_os("AGENTHOST_TEST_OPENCODE").is_none() {
+        return;
+    }
+    let dir = tempdir();
+    let host = Host::open(common::test_config(dir.path())).unwrap();
+    let mut phone = Client::phone(&host).await;
+    let login: AgentLogin = serde_json::from_value(phone.call(m::AGENT_LOGIN_START, json!({"agent": "opencode"})).await.unwrap()).unwrap();
+    assert_eq!((login.state, login.answer), (AgentLoginState::Waiting, AgentLoginAnswer::ApiKey));
+    phone.call(m::AGENT_LOGIN_CODE, json!({"login_id": login.login_id, "code": "sk-made-up-for-a-test"})).await.unwrap();
+    let end = phone.end_of(&login.login_id).await;
+    assert_eq!(end.state, AgentLoginState::Done, "{end:?}");
+    let data = host.ctx.cfg.home_dir.join(".local/share/opencode");
+    assert_eq!(agenthost_host::agents::opencode_logins(&data), vec!["opencode"]);
+    let info: HostInfo = serde_json::from_value(phone.call(m::HOST_INFO, Value::Null).await.unwrap()).unwrap();
+    assert!(info.agents.iter().any(|a| a.agent == AgentKind::Opencode && a.logged_in));
 }

@@ -43,11 +43,16 @@ struct AgentLoginModel: Codable, Hashable, Identifiable {
     var url: String?
     /// The page ends with a code to send back.
     var wantsCode: Bool?
+    /// What to paste back: `code` (absent) or `api_key` (protocol 25), and
+    /// then `url` is the dashboard where you make one.
+    var answer: String?
     /// Why it failed, in the agent's words.
     var message: String?
     var startedAt: Int64
 
     var id: String { loginId }
+    /// The sign-in takes an API key (OpenCode), shown as a secret.
+    var wantsKey: Bool { answer == "api_key" }
 
     enum CodingKeys: String, CodingKey {
         case loginId = "login_id"
@@ -55,7 +60,7 @@ struct AgentLoginModel: Codable, Hashable, Identifiable {
         case profileId = "profile_id"
         case state, url
         case wantsCode = "wants_code"
-        case message
+        case answer, message
         case startedAt = "started_at"
     }
 }

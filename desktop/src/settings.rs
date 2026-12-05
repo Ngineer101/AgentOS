@@ -955,39 +955,47 @@ fn sign_in_panel(s: &App, info: &HostInfo, t: &Theme) -> Option<El> {
     let checking = l.state == AgentLoginState::Checking;
     // At the computer the host's login command opened the page itself; over
     // a paired connection it could not, so the link is the way in.
-    let how = if s.admin {
+    let key = l.answer == AgentLoginAnswer::ApiKey;
+    let how = if key {
+        "Open the dashboard, create an API key, and paste it here."
+    } else if s.admin {
         "The sign-in page opened in this computer's browser. Sign in there. If the page ends with a code instead of finishing by itself, paste the code here."
     } else {
         "Open the sign-in page, sign in, then paste the code the page ends with."
+    };
+    let (page_label, open_help, copy_help) = if key {
+        ("Dashboard", "Open the dashboard", "Copy the dashboard link")
+    } else {
+        ("Sign-in page", "Open the sign-in page", "Copy the sign-in link")
     };
     let mut links = row().gap(8.0).center_y();
     if let Some(url) = l.url.clone() {
         let u = url.clone();
         links = links
-            .child(t.icon_action(&ic::EXTERNAL, "Open the sign-in page", move |s, tx| {
+            .child(t.icon_action(&ic::EXTERNAL, open_help, move |s, tx| {
                 if tx.open_url(&u).is_err() {
                     s.error = Some("Could not open the browser. Copy the link instead.".into());
                 }
             }))
-            .child(t.icon_action(&ic::LINK, "Copy the sign-in link", move |s, tx| {
+            .child(t.icon_action(&ic::LINK, copy_help, move |s, tx| {
                 tx.copy(url.clone());
-                s.notice = Some("Copied the sign-in link.".into());
+                s.notice = Some("Copied the link.".into());
             }));
     }
-    let mut rows = vec![form_row(t, "Sign-in page", Some(how.into()), links)];
+    let mut rows = vec![form_row(t, page_label, Some(how.into()), links)];
     if l.wants_code {
         let field_w = if t.mac() { 300.0 } else { 340.0 };
         let trailing = if checking {
-            row().child(t.small("Checking the code…"))
+            row().child(t.small(if key { "Saving the key…" } else { "Checking the code…" }))
         } else {
             row()
                 .w(field_w)
                 .gap(6.0)
                 .center_y()
-                .child(row().grow(1.0).min_w(0.0).child(t.field_submit(&s.login_code, "Code from the page", |s| &mut s.login_code, |s: &mut App, _: &mut Tx| s.send_login_code()).key("login-code")))
+                .child(row().grow(1.0).min_w(0.0).child(t.field_submit(&s.login_code, if key { "API key" } else { "Code from the page" }, |s| &mut s.login_code, |s: &mut App, _: &mut Tx| s.send_login_code()).key("login-code")))
                 .child(t.small_button("Submit", |s| s.send_login_code()).key("login-code-submit"))
         };
-        rows.push(form_row(t, "Code", None, trailing));
+        rows.push(form_row(t, if key { "API key" } else { "Code" }, None, trailing));
     }
     Some(
         col()
@@ -1001,7 +1009,7 @@ fn sign_in_panel(s: &App, info: &HostInfo, t: &Theme) -> Option<El> {
                     .w_full()
                     .gap(8.0)
                     .pt(6.0)
-                    .child(footnote(t, "The host runs the agent's own login command and waits up to ten minutes. The code is handed to it and not kept.").shrink())
+                    .child(footnote(t, if key { "The host runs the agent's own login command and waits up to ten minutes. The key is handed to it, kept where the agent keeps its login, and never logged." } else { "The host runs the agent's own login command and waits up to ten minutes. The code is handed to it and not kept." }).shrink())
                     .child(el().grow(1.0))
                     .child(t.button("Cancel", Btn::Default, None, |s| s.cancel_agent_login()).key("sign-in-cancel")),
             ),
