@@ -173,25 +173,26 @@ impl App {
     }
 
     /// What needs you, most pressing first: requests (longest waiting first), replies you
-    /// haven't read (newest first), then open pull requests (newest first).
+    /// haven't read (newest first), then open pull requests (newest first). A session has
+    /// one row, for its most pressing reason: an open pull request does not list it again.
     pub fn needs(&self) -> Vec<Need<'_>> {
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut approvals: Vec<&PendingApproval> = self.approvals.iter().collect();
         approvals.sort_by_key(|a| a.requested_at);
-        let mut out: Vec<Need> = approvals.into_iter().map(Need::Approval).collect();
+        let mut out: Vec<Need> = approvals.into_iter().filter(|a| seen.insert(a.session_id.as_str())).map(Need::Approval).collect();
         let mut unread: Vec<&Session> = self.sessions.iter().filter(|x| self.unread(x)).collect();
         unread.sort_by_key(|x| std::cmp::Reverse(x.updated_at));
-        out.extend(unread.into_iter().map(Need::Unread));
-        let mut prs: Vec<(&Session, &SessionPullRequest)> =
-            self.sessions.iter().filter_map(|x| x.pull_request.as_ref().filter(|p| p.state == Some(PullRequestState::Open)).map(|p| (x, p))).collect();
+        out.extend(unread.into_iter().filter(|x| seen.insert(x.session_id.as_str())).map(Need::Unread));
+        let mut prs: Vec<(&Session, &SessionPullRequest)> = self.sessions.iter().filter_map(|x| open_pr(x).map(|p| (x, p))).collect();
         prs.sort_by_key(|(x, _)| std::cmp::Reverse(x.updated_at));
-        out.extend(prs.into_iter().map(|(x, p)| Need::OpenPr(x, p)));
+        out.extend(prs.into_iter().filter(|(x, _)| seen.insert(x.session_id.as_str())).map(|(x, p)| Need::OpenPr(x, p)));
         out
     }
 
-    /// How many things wait for an answer or a look: the Home row's badge. Open pull
+    /// How many sessions wait for an answer or a look: the Home row's badge. Open pull
     /// requests are listed but not counted, or the badge would rarely go away.
     pub fn needs_count(&self) -> usize {
-        self.approvals.len() + self.sessions.iter().filter(|x| self.unread(x)).count()
+        self.needs().iter().filter(|n| !matches!(n, Need::OpenPr(..))).count()
     }
 
     /// Home's subtitle in the toolbar.
@@ -242,12 +243,22 @@ pub fn screen(s: &App, t: &Theme) -> El {
         .child(row().w_full().px(24.0).pt(22.0).pb(28.0).justify_center().child(page))
 }
 
-/// Quick Task and New Session, for the toolbar while Home shows.
-pub fn toolbar_buttons(s: &App, t: &Theme) -> [El; 2] {
-    [
-        t.button_tx("Quick Task", Btn::Default, Some(&keys(s.look, Cmd::QuickTask)), |s, tx| run(s, Cmd::QuickTask, tx)).key("home-quick"),
-        t.button_tx("New Session", Btn::Primary, Some(&keys(s.look, Cmd::NewSession)), |s, tx| run(s, Cmd::NewSession, tx)).key("home-new"),
-    ]
+/// New Session, for the toolbar while Home shows.
+pub fn toolbar_buttons(s: &App, t: &Theme) -> [El; 1] {
+    [t.button_tx("New Session", Btn::Primary, Some(&keys(s.look, Cmd::NewSession)), |s, tx| run(s, Cmd::NewSession, tx)).key("home-new")]
+}
+
+/// The session's pull request, while it is open.
+fn open_pr(x: &Session) -> Option<&SessionPullRequest> {
+    x.pull_request.as_ref().filter(|p| p.state == Some(PullRequestState::Open))
+}
+
+/// Where a row's session lives, and its open pull request when the row is about something else.
+fn place_and_pr(s: &App, x: &Session) -> String {
+    match open_pr(x) {
+        Some(p) => format!("{} · PR #{} open", place(s, x), p.number),
+        None => place(s, x),
+    }
 }
 
 fn heading(t: &Theme, title: &str) -> El {
@@ -289,7 +300,7 @@ fn need_row(s: &App, t: &Theme, n: Need, now: i64) -> El {
             let sess = s.session(&a.session_id);
             let what = a.summary.clone().unwrap_or_else(|| format!("Wants to use {} · {}", a.connector_name, a.tool));
             let sub = match sess {
-                Some(x) => format!("{what} · {}", place(s, x)),
+                Some(x) => format!("{what} · {}", place_and_pr(s, x)),
                 None => what,
             };
             let waited = when_label(a.requested_at, now, s.look);
@@ -308,7 +319,7 @@ fn need_row(s: &App, t: &Theme, n: Need, now: i64) -> El {
             x.session_id.clone(),
             unread_glyph(t),
             s.session_title(x),
-            format!("Your turn: the agent replied · {}", place(s, x)),
+            format!("Your turn: the agent replied · {}", place_and_pr(s, x)),
             when_label(x.updated_at, now, s.look),
         ),
         Need::OpenPr(x, pr) => (

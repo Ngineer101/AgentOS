@@ -7016,7 +7016,7 @@ fn home_shows_what_needs_you_and_the_numbers() {
         ui.frame(0.016);
     };
     let shown = [
-        "nav-home", "nav-home-count", "home-quick", "home-new", "home-needs", "need-approval-apr_1", "need-deny-apr_1", "need-approve-apr_1", "need-unread-ses_q",
+        "nav-home", "nav-home-count", "home-new", "home-needs", "need-approval-apr_1", "need-deny-apr_1", "need-approve-apr_1", "need-unread-ses_q",
         "home-range", "home-range-today", "home-range-7-days", "home-range-30-days", "home-range-all",
         "home-tile-sessions", "home-tile-prs", "home-tile-turn", "home-tile-waited", "home-tile-worked",
         "home-chart", "home-bars", "home-bar-0", "home-bar-13", "home-agents", "home-agent-claude", "home-agent-opencode", "home-approvals", "home-asked-0", "home-asked-2",
@@ -7026,11 +7026,24 @@ fn home_shows_what_needs_you_and_the_numbers() {
         for k in shown {
             assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
         }
-        assert!(ui.find("home-old-host").is_none(), "{look:?}");
+        assert!(ui.find("home-old-host").is_none() && ui.find("home-quick").is_none(), "{look:?}");
+        // A session is listed once, for its most pressing reason, whether or not its pull
+        // request is open.
+        assert!(ui.find("need-pr-ses_3").is_some(), "{look:?}");
+        ui.update(|s, _| {
+            for id in ["ses_q", "ses_1"] {
+                let x = s.sessions.iter_mut().find(|x| x.session_id == id).unwrap();
+                x.pull_request = Some(agenthost_proto::SessionPullRequest { number: 7, url: "https://example.com/7".into(), state: Some(agenthost_proto::PullRequestState::Open) });
+            }
+        });
+        ui.frame(0.016);
+        assert!(ui.find("need-unread-ses_q").is_some() && ui.find("need-approval-apr_1").is_some(), "{look:?}");
+        assert!(ui.find("need-pr-ses_q").is_none() && ui.find("need-pr-ses_1").is_none() && ui.find("need-pr-ses_3").is_some(), "{look:?}");
+        assert!(state(&mut ui, &|s| s.needs().len() == 3), "{look:?}");
         assert!(state(&mut ui, &|s| s.needs_count() == 2 && s.home_summary().ends_with("2 need you")), "{look:?}");
         // An older host: what needs you still shows; the numbers ask for an update.
         let ui = open("home", look);
-        for k in ["nav-home", "home-quick", "home-new", "home-old-host"] {
+        for k in ["nav-home", "home-new", "home-old-host"] {
             assert!(ui.find(k).is_some(), "{look:?} old host: {k} is not on screen");
         }
         assert!(ui.find("home-tile-sessions").is_none() && ui.find("home-chart").is_none(), "{look:?}");
