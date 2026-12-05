@@ -8,6 +8,7 @@ mod browser;
 mod commands;
 mod demo;
 mod files;
+mod hosts;
 mod icons;
 mod look;
 mod mdcopy;

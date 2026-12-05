@@ -1483,6 +1483,16 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
                 .collect();
         }
     }),
+    // A workspace that has allowed a great many hosts, one site at a time.
+    ("settings-workspaces-many-hosts", |s| {
+        base(s);
+        s.settings = Some(Tab::Workspaces);
+        s.sel_ws = Some("ws_relay".into());
+        s.expanded.insert("hosts-ws_relay-sentry.io".into());
+        if let Some(w) = s.workspaces.iter_mut().find(|w| w.workspace_id == "ws_relay") {
+            w.network.custom_hosts = MANY_HOSTS.split_whitespace().map(String::from).collect();
+        }
+    }),
     ("settings-connectors", |s| {
         base(s);
         s.settings = Some(Tab::Connectors);
@@ -1531,6 +1541,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         base(s);
         s.settings = Some(Tab::Connectors);
         s.sel_conn = Some("con_gh".into());
+        s.conn_builtins = true;
     }),
     ("settings-skills", |s| {
         skills(s);
@@ -2098,3 +2109,18 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         s.remote_host = Some("workstation".into());
     }),
 ];
+
+/// The hosts one real project had allowed, for `settings-workspaces-many-hosts`.
+const MANY_HOSTS: &str = "cafe.github.com tryhackme.site staging.tryhackme.site vercel.com *.tryhackme.site accounts.google.com py8fhxnkzwtsqdo9.public.blob.vercel-storage.com o205439.ingest.sentry.io \
+    images.ctfassets.net www.google.com o205439.ingest.us.sentry.io assets.vercel.com lishhsx6kmthaacj.public.blob.vercel-storage.com cdn.jsdelivr.net ejiidnob33g9ap1r.public.blob.vercel-storage.com \
+    unpkg.com cdp.vercel.com vercel.fides-cdn.ethyca.com fly.customer.io cdp-prod-us-base-hydra-assets-us.customer.io cdp-prod-us-cio-hydra-assets-us.customer.io us.fly.customer.io \
+    www.googletagmanager.com fonts.googleapis.com cdp.customer.io o38230.ingest.sentry.io fonts.gstatic.com region1.analytics.google.com px.ads.linkedin.com px4.ads.linkedin.com \
+    connect.facebook.net www.google-analytics.com bat.bing.com bat.bing.net www.clarity.ms www.facebook.com scripts.clarity.ms snap.licdn.com www.redditstatic.com b.clarity.ms alb.reddit.com \
+    pixel-config.reddit.com github.githubassets.com collector.github.com passwordsleakcheck-pa.googleapis.com content-autofill.googleapis.com clients2.google.com update.googleapis.com \
+    redirector.gvt1.com api.knock.app js.stripe.com www.vercel-status.com assets.customer.io tryhackme.chilipiper.com kit.fontawesome.com o4507096022450176.ingest.de.sentry.io www.gstatic.com \
+    widget.intercom.io js.hsforms.net cdn.growthbook.io assets.tryhackme.com cdn-images.tryhackme.com vercel.live googletagmanager.com js.intercomcdn.com js.hs-scripts.com analytics.ahrefs.com \
+    api-iam.intercom.io js.hs-banner.com js.hsadspixel.net js.hs-analytics.net js.hubspot.com yf-b498ef1790e74b69af7f2475cece9e0e.ecs.us-west-2.on.aws snofje0za8n8.cloud.run api.hubapi.com \
+    cta-service-cms2.hubspot.com region1.google-analytics.com pagead2.googlesyndication.com perf-na1.hsforms.com track.hubspot.com nexus-websocket-a.intercom.io downloads.intercomcdn.com \
+    ka-p.fontawesome.com code.gist.build track-eu.customer.io rr9---sn-bvvbaxivnuxqabp-5hne.gvt1.com googleads.g.doubleclick.net www.googleadservices.com stats.g.doubleclick.net \
+    ad.doubleclick.net www.google.nl utt.impactcdn.com static.hotjar.com script.hotjar.com shop.pe ws.hotjar.com content.hotjar.io d2mjzob2nc713b.cloudfront.net app.shop.pe \
+    consumer.cloud.gist.build addshoppers.s3.amazonaws.com shopper.shop.pe manage.safeopt.com";

@@ -21,8 +21,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(tab) = s.settings {
         // Settings take the window: their sidebar and page in place of the sessions', and no
         // right panel. What was open stays as it was underneath.
-        let stacked = cx.layout_with("settings", |r| r[2] < crate::settings::STACK_BELOW).unwrap_or(false);
-        body = body.child(crate::settings::sidebar(s, tab, &t)).child(crate::settings::pane(s, tab, &t, stacked));
+        let pane_w = cx.layout_with("settings", |r| r[2]);
+        body = body.child(crate::settings::sidebar(s, tab, &t)).child(crate::settings::pane(s, tab, &t, pane_w));
     } else {
         if s.sidebar_open {
             body = body.child(sidebar(s, &t));

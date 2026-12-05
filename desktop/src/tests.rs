@@ -1416,6 +1416,7 @@ fn dont_ask_again_toasts_and_its_button_opens_settings() {
     let id = app.toasts[0].id;
     app.toast_action(id, &mut rune::Tx::default());
     assert_eq!(app.settings, Some(model::Tab::Connectors));
+    assert!(app.conn_builtins, "on the built-in tools, where it can be undone");
     assert!(app.toasts.is_empty());
     // A refusal: an error, no toast saying it worked.
     let mut app = demo("pr-approval");
@@ -4690,8 +4691,8 @@ fn a_push_approval_shows_where_the_remote_really_points() {
 }
 
 /// Settings fill the window: their sidebar in the sessions' place and the page in the rest,
-/// a list beside its detail where there's room and over it where there isn't. Back, Escape
-/// and the Settings key give the window back as it was.
+/// a list page's list in a second sidebar beside the chosen one, narrower in a small window.
+/// Back, Escape and the Settings key give the window back as it was.
 #[test]
 fn settings_take_the_window_and_give_it_back() {
     use crate::look::Look;
@@ -4737,8 +4738,8 @@ fn settings_take_the_window_and_give_it_back() {
     let shown = ["settings-sidebar", "settings-back", "settings-pages", "tab-general", "tab-agents", "tab-workspaces", "tab-connectors", "tab-devices", "tab-archived", "host-line", "settings", "settings-toolbar", "settings-title", "settings-body"];
     let gone = ["sidebar", "session-list", "main", "toolbar", "panel", "settings-layer"];
     for look in [Look::Mac, Look::Gnome] {
-        let side_w = crate::look::Theme::new(look).sidebar_w;
-        let list_w = if look.mac() { 240.0 } else { 250.0 };
+        let side_w = crate::settings::SIDEBAR_W;
+        let list_w = if look.mac() { 264.0 } else { 280.0 };
         let mut ui = open("settings-connectors", look, (1280.0, 800.0));
         for k in shown {
             assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
@@ -4746,13 +4747,13 @@ fn settings_take_the_window_and_give_it_back() {
         for k in gone {
             assert!(ui.find(k).is_none(), "{look:?}: {k} should not be on screen");
         }
-        // The sidebar keeps the session sidebar's place and width; the page has the rest.
+        // The sidebar keeps the session sidebar's place; the page has the rest.
         let (side, pane) = (rect(&ui, "settings-sidebar"), rect(&ui, "settings"));
         assert_eq!(side, [0.0, 0.0, side_w, 800.0], "{look:?}");
         assert_eq!((pane[0], pane[0] + pane[2], pane[3]), (side_w, 1280.0, 800.0), "{look:?}: {pane:?}");
-        // With room, the connectors are listed beside the chosen one's detail.
+        // The connectors are a second sidebar, as tall as the window, beside the chosen one.
         let (list, name) = (rect(&ui, "source-list"), rect(&ui, "conn-name"));
-        assert_eq!(list[2], list_w, "{look:?}: {list:?}");
+        assert_eq!(list, [side_w, 0.0, list_w, 800.0], "{look:?}");
         assert!(name[0] >= list[0] + list[2] && name[1] < list[1] + list[3], "{look:?}: the detail is beside the list: {name:?} {list:?}");
         // The rows are the pages.
         click(&mut ui, "tab-devices");
@@ -4791,18 +4792,14 @@ fn settings_take_the_window_and_give_it_back() {
         escape(&mut ui);
         assert!(read(&mut ui, &|s| s.settings.is_none()), "{look:?}");
 
-        // The smallest window: the sidebar gives way so the page keeps its width, and the
-        // list sits over the detail.
+        // The smallest window: the list narrows, and stays beside the chosen one.
         for (scene, row, detail) in [("settings-connectors", "conn-con_gh", "conn-name"), ("settings-workspaces", "ws-ws_relay", "workspaces")] {
             let ui = open(scene, look, (760.0, 520.0));
             let (side, pane) = (rect(&ui, "settings-sidebar"), rect(&ui, "settings"));
             assert_eq!((side[2], pane[0], pane[2]), (220.0, 220.0, 540.0), "{look:?} {scene}");
-            let (list, item) = (rect(&ui, "source-list"), rect(&ui, row));
-            assert!(list[2] > 400.0 && item[3] > 20.0 && item[1] >= list[1] && item[1] + item[3] <= list[1] + list[3], "{look:?} {scene}: the list is as wide as the page and holds its rows: {list:?} {item:?}");
-            if detail == "conn-name" {
-                let name = rect(&ui, detail);
-                assert!(name[1] >= list[1] + list[3], "{look:?} {scene}: the detail is under the list: {name:?} {list:?}");
-            }
+            let (list, item, detail) = (rect(&ui, "source-list"), rect(&ui, row), rect(&ui, detail));
+            assert!(list[2] == 200.0 && item[3] > 20.0 && item[0] >= list[0] && item[0] + item[2] <= list[0] + list[2], "{look:?} {scene}: the list is narrow and holds its rows: {list:?} {item:?}");
+            assert!(detail[0] >= list[0] + list[2] && detail[0] + detail[2] <= 760.5, "{look:?} {scene}: the detail is beside the list, inside the window: {detail:?} {list:?}");
         }
     }
 }
@@ -4854,48 +4851,295 @@ fn a_word_too_long_for_its_line_breaks_inside_the_column() {
     std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
 }
 
-/// However many extra hosts a workspace has, Add Host… stays in its row: the hosts wrap onto
-/// lines of their own under it, and a long name ends in an ellipsis.
+/// A workspace's extra hosts are a box of sites with a filter over it, no taller than a
+/// screenful however many there are: a site with several hosts is one line until opened,
+/// and "Allow *.site Instead" replaces its hosts where that allows no one else's.
 #[test]
-fn extra_hosts_wrap_and_keep_add_host_in_reach() {
+fn extra_hosts_are_grouped_by_site_in_a_box_of_fixed_height() {
+    use crate::bridge::{self, ToHost};
     use crate::look::Look;
+    use agenthost_proto::methods as m;
     let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let open = |scene: &'static str, look: Look, width: f32| {
+        let mut ui = crate::app().headless_runtime((width, 860.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        let (fake, _from_host, to_host) = bridge::Bridge::fake();
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            s.admin = true;
+            s.bridge = Some(fake);
+        });
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        (ui, to_host)
+    };
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+    };
     for look in [Look::Mac, Look::Gnome] {
-        // A wide window, and one narrow enough that the list and the detail stack.
-        for width in [1280.0, 640.0] {
-            let mut ui = crate::app().headless_runtime((width, 1600.0), rune::Env::default());
-            let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "settings-workspaces-hosts").unwrap().1;
-            ui.update(move |s, _| {
-                f(s);
-                s.look = look;
-                s.admin = true;
-            });
-            ui.frame(0.016);
-            ui.frame(0.016);
+        // A wide window, and the narrowest one.
+        for width in [1440.0, 760.0] {
+            let (mut ui, _host) = open("settings-workspaces-hosts", look, width);
             let inside = |ui: &rune::Runtime<model::App>, what: &str| {
                 let els = ui.elements();
                 let of = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{look:?} {width}: {key} is not on screen ({what})"));
                 let b = of("ws_relay-extra-hosts");
-                // The row is as wide as the rows above it, and everything in it is inside it.
-                let above = of("ws_relay-Github");
-                let up = els.iter().find(|e| above.path.strip_prefix(&e.path).is_some_and(|rest| rest.starts_with('/') && !rest[1..].contains('/'))).unwrap();
-                assert!((b.rect[0] - up.rect[0]).abs() < 0.5 && (b.rect[2] - up.rect[2]).abs() < 0.5, "{look:?} {width} ({what}): the row spans {:?}, the one above {:?}", b.rect, up.rect);
+                // Everything in the box is inside it: a long name ends in an ellipsis.
                 let (left, right) = (b.rect[0] - 0.5, b.rect[0] + b.rect[2] + 0.5);
+                assert!(right <= width + 0.5, "{look:?} {width} ({what}): the box ends at {right}, past the window");
                 for e in els.iter().filter(|e| e.path.starts_with(&format!("{}/", b.path))) {
                     assert!(e.rect[0] >= left && e.rect[0] + e.rect[2] <= right, "{look:?} {width} ({what}): {} ({:?}) spans {}..{}, outside {left}..{right}", e.path, e.text, e.rect[0], e.rect[0] + e.rect[2]);
                 }
-                assert_eq!(els.iter().filter(|e| e.path.starts_with(&format!("{}/", of("ws_relay-hosts").path)) && e.role == "button").count(), 9, "{look:?} {width} ({what}): every host can be removed");
+                // Seven sites with one host, and one with two (its line, and its Remove).
+                assert_eq!(els.iter().filter(|e| e.path.starts_with(&format!("{}/", of("ws_relay-hosts").path)) && e.role == "button").count(), 9, "{look:?} {width} ({what})");
+                assert!(of("hosts-ws_relay-tryhackme.site").rect[3] > 20.0, "{look:?} {width} ({what})");
             };
             inside(&ui, "at rest");
+            // The site has its wildcard already: nothing to merge.
+            assert!(ui.find("merge-ws_relay-tryhackme.site").is_none(), "{look:?} {width}");
             // Add Host… is there to press, and its field opens in the same place.
-            let (x, y) = ui.find("ws_relay-add-host").unwrap_or_else(|| panic!("{look:?} {width}: Add Host… is not on screen"));
-            ui.pointer_down(x, y);
-            ui.pointer_up(x, y);
-            ui.frame(0.016);
-            ui.frame(0.016);
+            click(&mut ui, "ws_relay-add-host");
             assert!(ui.find("ws_relay-host-field").is_some(), "{look:?} {width}: the field did not open");
             inside(&ui, "adding");
+        }
+
+        // A great many hosts: the box is as tall as twelve lines and scrolls by itself.
+        let (mut ui, mut host) = open("settings-workspaces-many-hosts", look, 1440.0);
+        let rect = |ui: &rune::Runtime<model::App>, key: &str| ui.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{look:?}: {key} is not on screen")).rect;
+        let line = if look.mac() { 30.0 } else { 38.0 };
+        let list = ui.elements().into_iter().find(|e| e.key.as_deref() == Some("ws_relay-hosts")).unwrap();
+        assert_eq!(list.rect[3], line * 12.0, "{look:?}: {:?}", list.rect);
+        assert!(list.scroll_axes[1], "{look:?}: the hosts scroll in their box");
+        assert!(rect(&ui, "ws_relay-extra-hosts")[3] < line * 12.0 + 90.0, "{look:?}: the box does not grow with its hosts");
+        // The side column is beside it, not pushed under it.
+        let (hosts, conn) = (rect(&ui, "ws_relay-extra-hosts"), rect(&ui, "ws_relay-con_gh"));
+        assert!(conn[0] >= hosts[0] + hosts[2] && conn[1] < hosts[1], "{look:?}: {conn:?} {hosts:?}");
+        // A site is one line until opened; the scene opens sentry.io.
+        let count = |ui: &rune::Runtime<model::App>, word: &str| ui.elements().iter().filter(|e| e.path.starts_with(&format!("{}/", list.path)) && e.text.as_deref().is_some_and(|t| t.ends_with(word))).count();
+        assert_eq!(count(&ui, ".customer.io"), 0, "{look:?}: customer.io is closed");
+        assert_eq!(count(&ui, ".sentry.io"), 4, "{look:?}: sentry.io is open");
+        click(&mut ui, "hosts-ws_relay-customer.io");
+        assert_eq!(count(&ui, ".customer.io"), 7, "{look:?}: customer.io opened");
+        click(&mut ui, "hosts-ws_relay-customer.io");
+        // (Rows that leave take a moment to go.)
+        for _ in 0..40 {
+            ui.frame(0.016);
+        }
+        let open_now = std::rc::Rc::new(std::cell::Cell::new(true));
+        let o2 = open_now.clone();
+        ui.update_if(move |s, _| {
+            o2.set(s.expanded.contains("hosts-ws_relay-customer.io"));
+            false
+        });
+        assert!(!open_now.get(), "{look:?}: the second press closes it");
+        assert_eq!(count(&ui, ".customer.io"), 0, "{look:?}: and closed");
+        // Other people's hosts live under these: no wildcard is offered for them.
+        for site in ["vercel-storage.com", "on.aws", "cloud.run", "amazonaws.com"] {
+            assert!(ui.find(&format!("merge-ws_relay-{site}")).is_none(), "{look:?}: {site}");
+        }
+        // The filter narrows the box to what is typed, with its sites open.
+        ui.update(|s, _| s.host_filter.replace_text("hotjar"));
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        assert_eq!(count(&ui, ".hotjar.com") + count(&ui, ".hotjar.io"), 4, "{look:?}");
+        assert_eq!(count(&ui, ".sentry.io"), 0, "{look:?}");
+        ui.update(|s, _| s.host_filter.replace_text(""));
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        // Allow *.customer.io Instead: one entry where the first of the seven was.
+        while host.try_recv().is_ok() {}
+        click(&mut ui, "merge-ws_relay-customer.io");
+        let mut sent = vec![];
+        while let Ok(cmd) = host.try_recv() {
+            if let ToHost::Call { method, params, .. } = cmd {
+                sent.push((method, params));
+            }
+        }
+        let (_, params) = sent.iter().find(|(method, _)| *method == m::WORKSPACE_UPDATE).unwrap_or_else(|| panic!("{look:?}: nothing was sent: {sent:?}"));
+        let hosts: Vec<&str> = params["network"]["custom_hosts"].as_array().unwrap().iter().map(|h| h.as_str().unwrap()).collect();
+        assert_eq!(hosts.iter().filter(|h| h.ends_with("customer.io")).copied().collect::<Vec<_>>(), ["*.customer.io"], "{look:?}");
+        let had = std::rc::Rc::new(std::cell::Cell::new(0));
+        let h2 = had.clone();
+        ui.update_if(move |s, _| {
+            h2.set(s.workspace("ws_relay").map_or(0, |w| w.network.custom_hosts.len()));
+            false
+        });
+        assert_eq!(hosts.len(), had.get() - 7 + 1, "{look:?}: the rest are as they were");
+        assert_eq!(hosts[18], "*.customer.io", "{look:?}: {hosts:?}");
+    }
+    std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}
+
+/// Workspaces, Connectors and Skills: the list is a second sidebar that scrolls by itself,
+/// the chosen one has a toolbar of its own, and its settings sit in a column beside the
+/// long part where there is room and under it where there isn't.
+#[test]
+fn list_pages_have_a_second_sidebar_and_a_side_column() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let open = |scene: &'static str, look: Look, width: f32| {
+        let mut ui = crate::app().headless_runtime((width, 860.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            s.admin = true;
+        });
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        ui
+    };
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        let rect = |ui: &rune::Runtime<model::App>, key: &str| ui.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{look:?}: {key} is not on screen")).rect;
+        let list_w = if look.mac() { 264.0 } else { 280.0 };
+        // (scene, the long part, something in the side column, a row of the list)
+        let pages = [
+            ("settings-connectors", "tools-con_gh", "pol-con_gh-read", "conn-con_gh"),
+            ("settings-workspaces", "ws_relay-extra-hosts", "ws_relay-con_gh", "ws-ws_relay"),
+            ("settings-skills", "skill-filter", "skill-filter", "skill-row-agents:pdf"),
+        ];
+        for (scene, main, side, item) in pages {
+            let ui = open(scene, look, 1440.0);
+            let els = ui.elements();
+            let of = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{look:?} {scene}: {key} is not on screen"));
+            // The list: beside the settings sidebar, as tall as the window, scrolling alone.
+            assert_eq!(of("source-list").rect, [220.0, 0.0, list_w, 860.0], "{look:?} {scene}");
+            assert!(of("list-scroll").scroll_axes[1] && of("settings-body").scroll_axes[1], "{look:?} {scene}: the list and the detail each scroll");
+            let (row, bar, body) = (of(item).rect, of("settings-toolbar").rect, of("settings-body").rect);
+            assert!(row[0] >= 220.0 && row[0] + row[2] <= 220.0 + list_w && row[3] <= 40.0, "{look:?} {scene}: a row is one line in the list: {row:?}");
+            // The chosen one: a toolbar of its own over its page, in the rest of the window.
+            assert_eq!((bar[0], bar[0] + bar[2], body[0], body[0] + body[2]), (220.0 + list_w, 1440.0, 220.0 + list_w, 1440.0), "{look:?} {scene}");
+            assert!(of("settings-title").rect[1] < bar[3], "{look:?} {scene}: the toolbar names what is chosen");
+            if main != side {
+                let (m, sd) = (of(main).rect, of(side).rect);
+                assert!(sd[0] >= m[0] + m[2] && sd[1] < m[1] + m[3], "{look:?} {scene}: the side column is beside the long part: {sd:?} {m:?}");
+                // Not enough room: it goes under.
+                let ui = open(scene, look, 1100.0);
+                let (m, sd) = (rect(&ui, main), rect(&ui, side));
+                assert!(sd[1] >= m[1] + m[3] && sd[0] + sd[2] <= 1100.5, "{look:?} {scene}: the side column is under the long part at 1100: {sd:?} {m:?}");
+            }
+        }
+
+        // Skills: grouped by what they need, Approve in the toolbar, where it is on beside SKILL.md.
+        let mut ui = open("settings-skills", look, 1440.0);
+        let bar = rect(&ui, "settings-toolbar");
+        let approve = rect(&ui, "skill-approve");
+        assert!(approve[1] >= bar[1] && approve[1] + approve[3] <= bar[1] + bar[3], "{look:?}: Approve is in the toolbar: {approve:?}");
+        let texts: Vec<String> = ui.elements().into_iter().filter_map(|e| e.text).collect();
+        for part in ["Not approved · ", "Approved · "] {
+            assert!(texts.iter().any(|t| t.starts_with(part)), "{look:?}: no “{part}” part in {texts:?}");
+        }
+        // The filter narrows the list.
+        let before = ui.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("skill-row-"))).count();
+        ui.update(|s, _| s.skill_filter.replace_text("pdf"));
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        let after = ui.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("skill-row-"))).count();
+        assert!(before > 1 && after == 1, "{look:?}: {before} rows, then {after}");
+
+        // Connectors: Built-in tools is a row at the foot of the list, with a page of its own;
+        // a connector's tools are there without opening anything, and its workspaces can be ticked.
+        let mut ui = open("settings-connectors", look, 1440.0);
+        for k in ["tool-search_issues", "con_gh-in-ws_relay", "conn-rename", "conn-remove", "con_gh-enabled", "tool-filter"] {
+            assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
+        }
+        assert!(ui.find("builtin-tools").is_none(), "{look:?}");
+        let (pin, list) = (rect(&ui, "conn-builtins"), rect(&ui, "source-list"));
+        assert!(pin[1] + pin[3] > list[3] - 20.0, "{look:?}: Built-in tools is at the foot of the list: {pin:?}");
+        click(&mut ui, "conn-builtins");
+        assert!(ui.find("builtin-tools").is_some() && ui.find("conn-name").is_none(), "{look:?}: its page replaced the connector's");
+        click(&mut ui, "conn-con_gh");
+        assert!(ui.find("builtin-tools").is_none() && ui.find("conn-name").is_some(), "{look:?}");
+        click(&mut ui, "conn-add");
+        assert!(ui.find("add-connector").is_some() && ui.find("conn-name").is_none(), "{look:?}: Add opens the catalog search");
+
+        // Workspaces: Project folders likewise.
+        let mut ui = open("settings-workspaces", look, 1440.0);
+        assert!(ui.find("project-roots").is_none() && ui.find("ws-add").is_some() && ui.find("ws-remove").is_some(), "{look:?}");
+        click(&mut ui, "ws-roots");
+        assert!(ui.find("project-roots").is_some() && ui.find("ws_relay-extra-hosts").is_none() && ui.find("root-add").is_some(), "{look:?}");
+        click(&mut ui, "ws-ws_relay");
+        assert!(ui.find("project-roots").is_none() && ui.find("ws_relay-extra-hosts").is_some(), "{look:?}");
+    }
+    std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");
+}
+
+/// Nothing on a list page is cut off: at a wide, a middling and the smallest window, every
+/// element of the page is inside the window and inside the column it belongs to, and no
+/// text is wider than its box unless it ends in an ellipsis on purpose.
+#[test]
+fn nothing_on_a_list_page_spills_out_of_its_column() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    let scenes = [
+        "settings-workspaces",
+        "settings-workspaces-hosts",
+        "settings-workspaces-many-hosts",
+        "settings-workspace-skills",
+        "settings-workspace-memory",
+        "settings-connectors",
+        "settings-connectors-add",
+        "settings-builtins",
+        "settings-skills",
+        "settings-skills-approved",
+        "settings-skills-changed",
+    ];
+    for look in [Look::Mac, Look::Gnome] {
+        for scene in scenes {
+            for width in [1440.0_f32, 1100.0, 760.0] {
+                let mut ui = crate::app().headless_runtime((width, 860.0), rune::Env::default());
+                let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+                ui.update(move |s, _| {
+                    f(s);
+                    s.look = look;
+                    s.admin = true;
+                });
+                for _ in 0..4 {
+                    ui.frame(0.016);
+                }
+                let els = ui.elements();
+                let of = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{look:?} {scene} {width}: {key} is not on screen"));
+                let mut wrong = vec![];
+                for column in ["source-list", "settings-toolbar", "settings-body"] {
+                    let b = of(column);
+                    let (left, right) = (b.rect[0] - 0.5, (b.rect[0] + b.rect[2]).min(width) + 0.5);
+                    for e in els.iter().filter(|e| e.path.starts_with(&format!("{}/", b.path))) {
+                        let at = format!("{:?} at {} in {column}", e.text.as_deref().map(|t| t.chars().take(40).collect::<String>()), e.path);
+                        if e.rect[0] < left || e.rect[0] + e.rect[2] > right {
+                            wrong.push(format!("{at} spans {}..{}, outside {left}..{right}", e.rect[0], e.rect[0] + e.rect[2]));
+                        }
+                        if let (Some(size), false) = (e.text_size, e.truncate) {
+                            let room = e.rect[2] - e.inset[0] - e.inset[2];
+                            if size[0] > room + 0.5 {
+                                wrong.push(format!("{at}: its text is {} wide in a box with room for {room}", size[0]));
+                            }
+                        }
+                    }
+                }
+                assert!(wrong.is_empty(), "{look:?} {scene} at {width}:\n{}", wrong.join("\n"));
+            }
         }
     }
     std::env::remove_var("AGENTHOST_DESKTOP_OFFLINE");

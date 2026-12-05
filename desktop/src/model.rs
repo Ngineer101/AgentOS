@@ -711,6 +711,16 @@ pub struct App {
     pub adding_profile: bool,
     pub adding_connector: bool,
     pub adding_workspace: bool,
+    /// Settings › Workspaces shows Project folders, and Connectors the built-in tools, in
+    /// place of a chosen workspace or connector.
+    pub ws_roots: bool,
+    pub conn_builtins: bool,
+    /// What is typed in the filters of Settings' lists, a workspace's hosts and a connector's tools.
+    pub ws_filter: TextEdit,
+    pub conn_filter: TextEdit,
+    pub skill_filter: TextEdit,
+    pub host_filter: TextEdit,
+    pub tool_filter: TextEdit,
     /// A folder just added from the New session sheet: select it once it's listed.
     pub pick_added: Option<String>,
     pub info: Option<HostInfo>,
@@ -1029,6 +1039,13 @@ pub fn init() -> App {
         adding_profile: false,
         adding_connector: false,
         adding_workspace: false,
+        ws_roots: false,
+        conn_builtins: false,
+        ws_filter: TextEdit::new(""),
+        conn_filter: TextEdit::new(""),
+        skill_filter: TextEdit::new(""),
+        host_filter: TextEdit::new(""),
+        tool_filter: TextEdit::new(""),
         pick_added: None,
         info: None,
         workspaces: vec![],
@@ -2008,6 +2025,8 @@ impl App {
         self.adding_profile = false;
         self.adding_connector = false;
         self.adding_workspace = false;
+        self.ws_roots = false;
+        self.conn_builtins = false;
         self.edit_gateway_key(None);
     }
 
@@ -3553,6 +3572,7 @@ impl App {
     /// Open the add-connector form on its search.
     pub fn open_add_connector(&mut self) {
         self.adding_connector = true;
+        self.conn_builtins = false;
         self.add_manual = false;
         self.conn_search.focused = true;
     }
@@ -3987,7 +4007,11 @@ impl App {
                 self.open_session(&session_id);
                 tx.scroll_into_view("approval-card");
             }
-            Some(ToastAction::OpenSettings(tab)) => self.open_settings(tab),
+            Some(ToastAction::OpenSettings(tab)) => {
+                self.open_settings(tab);
+                // The toasts that lead to Connectors are about the host's own tools.
+                self.conn_builtins = tab == Tab::Connectors;
+            }
             Some(ToastAction::ShowBrowser) => {
                 self.close_overlays();
                 self.close_agent();
