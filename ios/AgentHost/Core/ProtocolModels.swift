@@ -48,6 +48,11 @@ enum RPC {
     /// `confirmed`.
     static let sessionSetApprovalMode = "session.set_approval_mode"
     static let approvalModeProtocolVersion: UInt32 = 22
+    /// Let one session reach a host it was refused (protocol 24):
+    /// `{session_id, host, port}`, returns the session. Hosts on protocol 24
+    /// also ask before refusing (an approval with `tool` `network`).
+    static let sessionAllowHost = "session.allow_host"
+    static let networkApprovalProtocolVersion: UInt32 = 24
     /// `codes::CONFIRMATION_REQUIRED` in `crates/proto`: show the warning,
     /// then ask again with `confirmed`.
     static let errorConfirmationRequired: Int64 = -32007
@@ -217,8 +222,16 @@ struct SessionInfo: Codable, Identifiable, Hashable {
     /// `ask_less`, `run_everything`; absent is `ask`, protocol 22). Kept
     /// as text so a mode this app doesn't know yet can't break decoding.
     var approvalModeRaw: String? = nil
+    /// Hosts this session may reach besides its agent's and workspace's
+    /// (`name:port`), allowed when it asked or after a refusal (protocol 24).
+    var allowedHosts: [String]? = nil
 
     var id: String { sessionId }
+    /// Whether you already let this session reach `host` on `port`.
+    func mayReach(_ host: String, port: Int64) -> Bool {
+        let h = host.lowercased()
+        return (allowedHosts ?? []).contains { $0 == "\(h):\(port)" || $0 == h }
+    }
     var approvalMode: ApprovalMode { approvalModeRaw.flatMap(ApprovalMode.init(rawValue:)) ?? .ask }
     var runsEverything: Bool { approvalMode == .runEverything }
     var isQueueHeld: Bool { queuePaused ?? false }
@@ -257,6 +270,7 @@ struct SessionInfo: Codable, Identifiable, Hashable {
         case automationId = "automation_id"
         case queuePaused = "queue_paused"
         case approvalModeRaw = "approval_mode"
+        case allowedHosts = "allowed_hosts"
     }
 }
 
@@ -586,6 +600,15 @@ struct PendingApprovalModel: Codable, Identifiable, Hashable {
     /// An agent asking to install a tool on the computer (the host's own
     /// tool, not a connector): runs as the user, outside the sandbox.
     var isInstall: Bool { connectorId == "agenthost" }
+    /// The sandbox asking to reach a host it may not (protocol 24): its
+    /// connection waits for the answer. Allow is for this session only.
+    var isNetwork: Bool { connectorId == "agenthost" && tool == "network" }
+    var networkHost: String { arguments["host"].string ?? "" }
+    var networkPort: Int64 { arguments["port"].int ?? 443 }
+    /// "auth.openai.com", or "example.com:8443" off the usual port.
+    var networkTarget: String { networkPort == 443 ? networkHost : "\(networkHost):\(networkPort)" }
+    /// The card's symbol.
+    var symbolName: String { isNetwork ? "globe" : "terminal" }
 
     private func argument(_ key: String) -> String? {
         guard case let .object(o) = arguments else { return nil }
@@ -598,17 +621,20 @@ struct PendingApprovalModel: Codable, Identifiable, Hashable {
     var reason: String? { argument("reason").flatMap { $0.isEmpty ? nil : $0 } }
     /// What the approve button does ("Install", "Push"); older hosts only
     /// ever asked to install.
-    var approveLabel: String { argument("approve_label") ?? "Install" }
+    var approveLabel: String { argument("approve_label") ?? (isNetwork ? "Allow" : "Install") }
     /// What to watch for before approving.
     var note: String {
-        argument("note") ?? "The package manager may run the package's install scripts with your permissions. Install only what you expected."
+        if isNetwork {
+            return "Anything this session sends there leaves your computer. Allow it only for a service you expected the agent to use. To allow it in every session, add it to the workspace on the desktop."
+        }
+        return argument("note") ?? "The package manager may run the package's install scripts with your permissions. Install only what you expected."
     }
     /// What will be posted, e.g. a pull request's description.
     var details: String? { argument("details").flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } }
     /// What the details are ("Description" of a pull request, "Input" a command reads).
     var detailsLabel: String { argument("details_label") ?? "Description" }
     /// The sheet's title ("Install a Tool?", "Push to GitHub?").
-    var askTitle: String { argument("ask_title") ?? "Install a Tool?" }
+    var askTitle: String { argument("ask_title") ?? (isNetwork ? "Reach \(networkTarget)?" : "Install a Tool?") }
 
     /// One line for lists and banners.
     var listLine: String { summary ?? "\(connectorName) · \(tool)" }

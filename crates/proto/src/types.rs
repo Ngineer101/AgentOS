@@ -478,6 +478,11 @@ pub struct Session {
     /// automations always ask as their automation says, whatever this is.
     #[serde(default, skip_serializing_if = "ApprovalMode::is_ask")]
     pub approval_mode: ApprovalMode,
+    /// Hosts this session may reach besides its agent's and its workspace's
+    /// (`name:port`): ones you allowed when it asked, or after it was refused
+    /// (protocol 24).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
 }
 
 /// How much a session asks first (protocol 22).
@@ -1171,6 +1176,16 @@ pub struct EventsSubscribeResult {
 pub enum ApprovalDecision {
     Approve,
     Deny,
+}
+
+/// `session.allow_host` (protocol 24).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionAllowHostParams {
+    pub session_id: String,
+    pub host: String,
+    /// 443 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

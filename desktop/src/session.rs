@@ -1865,8 +1865,19 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             let ws_name = s.workspace(&sess.workspace_id).map(|w| w.name.clone()).unwrap_or_else(|| "this workspace".into());
             // As the host's proxy would decide now: an extra host may be a wildcard (`*.example.com`).
             let port = p["port"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(443);
-            let allowed = s.workspace(&sess.workspace_id).is_some_and(|w| w.network.names(&host, port) || w.network.presets.contains(&NetworkPreset::Web));
+            let allowed = s.workspace(&sess.workspace_id).is_some_and(|w| w.network.names(&host, port) || w.network.presets.contains(&NetworkPreset::Web))
+                || sess.allowed_hosts.iter().any(|e| agenthost_proto::host_entry_matches(e, &host, port));
             let h2 = host.clone();
+            let (h3, sid) = (host.clone(), sess.session_id.clone());
+            // Why, when it is more than the list: you said no, or nobody answered.
+            let reason = str_of(&p["reason"]);
+            let why = match reason.as_str() {
+                "" | "host is not on the allow list" => if mac { "This workspace's network rules don't include it.".to_string() } else { "Not in this workspace's network rules".to_string() },
+                r => {
+                    let mut cs = r.chars();
+                    cs.next().map(|c| c.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default()
+                }
+            };
             let mut r = row()
                 .w_full()
                 .gap(if mac { 10.0 } else { 12.0 })
@@ -1882,7 +1893,7 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
                         .min_w(0.0)
                         .gap(1.0)
                         .child(text(format!("Blocked {host}")).font(TextStyle::new(t.fs, if mac { 500.0 } else { 400.0 })).color(t.text).wrap_anywhere())
-                        .child(t.small(if mac { "This workspace's network rules don't include it." } else { "Not in this workspace's network rules" }).wrap_anywhere()),
+                        .child(t.small(why).wrap_anywhere()),
                 );
             if mac {
                 r = r.border(0.5, t.warn_border);
@@ -1890,7 +1901,14 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             if allowed {
                 r.child(t.small("Allowed"))
             } else {
-                r.child(t.small_button(&format!("Allow for {}", clip(&ws_name, 24)), move |s: &mut App| {
+                let this_session = t
+                    .small_button("This Session", move |s: &mut App| {
+                        s.act("Allow host", m::SESSION_ALLOW_HOST, json!({"session_id": sid, "host": h3, "port": port}), Refresh::None);
+                        s.notice = Some(format!("This session can now reach {h3}."));
+                    })
+                    .key("allow-session")
+                    .help("Let only this session reach it");
+                r.child(this_session).child(t.small_button(&format!("Allow for {}", clip(&ws_name, 24)), move |s: &mut App| {
                     s.act("Allow host", m::WORKSPACE_UPDATE, json!({"workspace_id": ws, "add_custom_host": h2}), Refresh::Workspaces);
                     s.notice = Some(format!("{h2} is now allowed in {ws_name}."));
                 }))
@@ -2136,6 +2154,83 @@ fn tool_call(s: &App, e: &Event, results: &HashMap<&str, &Event>, t: &Theme) -> 
 
 /// An agent asking to install a tool on this computer (the host's own
 /// `install_tool`): the summary, why, the exact command, and where it runs.
+/// The sandbox wants a host it may not reach; its connection waits for the
+/// answer. Allow is for this session; Always Allow also adds the host to the
+/// workspace's network rules.
+fn network_card(s: &App, sess: &Session, agent: &str, pending: &PendingApproval, t: &Theme) -> El {
+    let mac = t.mac();
+    let host = pending.arguments["host"].as_str().unwrap_or_default().to_string();
+    let port = pending.arguments["port"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(443);
+    let shown = if port == 443 { host.clone() } else { format!("{host}:{port}") };
+    let ws_name = s.workspace(&sess.workspace_id).map(|w| w.name.clone()).unwrap_or_else(|| "this workspace".into());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let mins = ((pending.expires_at - now) / 60_000).max(0);
+    let expires = if mins >= 1 { format!("expires in {mins} min") } else { "expires soon".into() };
+    let sub = format!("{agent} is waiting to connect · not in {}'s network rules · {expires}", clip(&ws_name, 24));
+    let aid = pending.approval_id.clone();
+    let (a1, a2, a3) = (aid.clone(), aid.clone(), aid);
+    let deny = t.button("Deny", Btn::Default, Some(&keys(s.look, Cmd::Deny)), move |s| s.respond(&a2, false)).key("deny");
+    let approve = t.button("Allow", Btn::Primary, Some(&keys(s.look, Cmd::Approve)), move |s| s.respond(&a1, true)).key("approve").help("Let this session reach it");
+    let (deny, approve) = if mac { (deny, approve) } else { (deny.px(18.0), approve.px(18.0)) };
+    let mut head = row().w_full().gap(10.0).center_y();
+    if mac {
+        head = head.child(row().size(28.0, 28.0).radius(7.0).center().fill(t.warn.alpha(0.18)).child(icon(&ic::GLOBE, 15.0).color(t.warn)));
+    }
+    head = head.child(
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(if mac { 1.0 } else { 2.0 })
+            .child(text(format!("Reach {shown}?")).font(TextStyle::new(t.fs, MEDIUM)).color(t.text).wrap_anywhere())
+            .child(text(sub).font(TextStyle::new(if mac { 11.5 } else { 13.0 }, 400.0)).color(t.text2).wrap_anywhere()),
+    );
+    let mut card = col()
+        .key("approval-card")
+        .w_full()
+        .gap(if mac { 10.0 } else { 12.0 })
+        .radius(t.card_radius)
+        .padding(if mac { 14.0 } else { 16.0 })
+        .label(format!("{agent} asks to reach {shown}"))
+        .child(head);
+    card = if mac {
+        card.px(16.0).fill(Color::WHITE.alpha(0.05)).border(0.5, t.warn.alpha(0.45)).box_shadow(rune::Shadow { spread: 3.0, color: t.warn.alpha(0.08), ..Default::default() })
+    } else {
+        card.fill(t.card).box_shadow(rune::Shadow { spread: 1.0, inset: true, color: t.warn.alpha(0.6), ..Default::default() })
+    };
+    card = card.child(
+        text("Anything this session sends there leaves your computer. Allow it if it's a service you expected the agent to use.")
+            .font(TextStyle::new(if mac { 11.5 } else { 13.0 }, 400.0))
+            .color(t.text2)
+            .wrap_anywhere(),
+    );
+    let mut buttons = row().w_full().gap(if mac { 8.0 } else { 10.0 }).center_y();
+    // Only a desktop may change a workspace's rules.
+    let ws = sess.workspace_id.clone();
+    let label = format!("Always Allow in {}", clip(&ws_name, 24));
+    let always = move |s: &mut App| {
+        s.act("Allow host", m::WORKSPACE_UPDATE, json!({"workspace_id": ws, "add_custom_host": if port == 443 { host.clone() } else { format!("{host}:{port}") }}), Refresh::Workspaces);
+        s.respond(&a3, true);
+    };
+    let b = if mac {
+        t.button(&label, Btn::Default, None, always)
+    } else {
+        row()
+            .h(34.0)
+            .px(14.0)
+            .center_y()
+            .radius(t.btn_radius)
+            .role("button")
+            .label(label.clone())
+            .focusable(true)
+            .hover(Color::WHITE.alpha(0.07))
+            .press(Color::WHITE.alpha(0.12))
+            .on_press(always)
+            .child(text(label).font(TextStyle::new(14.0, MEDIUM)).color(t.text))
+    };
+    buttons = buttons.child(b.key("approve-always").help("Allow it, and add it to this workspace's network rules for every session"));
+    card.child(buttons.child(el().grow(1.0)).child(deny).child(approve))
+}
+
 fn install_card(s: &App, agent: &str, pending: &PendingApproval, t: &Theme) -> El {
     let mac = t.mac();
     let a = &pending.arguments;
@@ -2262,6 +2357,9 @@ fn approval_card(s: &App, sess: &Session, e: &Event, t: &Theme) -> Option<El> {
     };
     let agent = s.login_label(sess);
     let agent_short = sess.agent.display_name();
+    if pending.connector_id == BUILTIN_CONNECTOR_ID && tool == "network" {
+        return Some(network_card(s, sess, &agent, pending, t));
+    }
     if pending.connector_id == BUILTIN_CONNECTOR_ID {
         return Some(install_card(s, &agent, pending, t));
     }

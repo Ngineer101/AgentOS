@@ -257,6 +257,7 @@ impl SessionManager {
             pull_request: None,
             pinned_at: None,
             queue_paused: false,
+            allowed_hosts: vec![],
             approval_mode: Default::default(),
             automation_id: None,
             state: SessionState::Created,
@@ -904,6 +905,16 @@ pub fn parse_config_options(v: &Value) -> Option<Vec<SessionConfigOption>> {
 // Network hooks for this session's egress proxy
 // ---------------------------------------------------------------------------
 
+/// Let a session reach `host:port` from now on, and tell the clients.
+pub fn allow_host(ctx: &Ctx, session_id: &str, host: &str, port: u16) -> anyhow::Result<()> {
+    if ctx.store.session_allow_host(session_id, &format!("{host}:{port}"))? {
+        if let Some(s) = ctx.store.session_get(session_id)? {
+            ctx.bus.publish(BusMsg::SessionChanged(s));
+        }
+    }
+    Ok(())
+}
+
 struct SessionNet {
     ctx: Arc<Ctx>,
     session_id: String,
@@ -917,7 +928,25 @@ impl ProxyHooks for SessionNet {
         if let Ok(Some(ws)) = self.ctx.store.workspace_get(&self.workspace_id) {
             hosts.extend(sandbox::profile_hosts(&ws.network));
         }
+        if let Ok(Some(s)) = self.ctx.store.session_get(&self.session_id) {
+            hosts.extend(s.allowed_hosts);
+        }
         hosts
+    }
+    fn ask(&self, host: &str, port: u16) -> Option<futures::future::BoxFuture<'static, crate::proxy::Asked>> {
+        let gw = self.ctx.gateway.get()?.clone();
+        let ctx = self.ctx.clone();
+        let sid = self.session_id.clone();
+        let host = host.to_string();
+        Some(Box::pin(async move {
+            let a = gw.ask_network(&sid, &host, port).await;
+            if a == crate::proxy::Asked::Allowed {
+                if let Err(e) = allow_host(&ctx, &sid, &host, port) {
+                    tracing::warn!(session = %sid, host, "could not keep the allowed host: {e}");
+                }
+            }
+            a
+        }))
     }
     fn on_denied(&self, host: &str, port: u16, reason: &str) {
         let _ = self.ctx.append(

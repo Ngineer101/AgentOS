@@ -54,6 +54,9 @@ pub const PR_TOOL: &str = "agenthost__create_pull_request";
 /// Run any command-line program as the user, outside the sandbox, after
 /// they approve (or a prefix they let run without asking).
 pub const RUN_COMMAND_TOOL: &str = "agenthost__run_command";
+/// The `tool` of an approval to reach a host the session may not (its
+/// arguments are `{host, port}`), asked by the session's egress proxy.
+pub const NETWORK_APPROVAL: &str = "network";
 /// The browser tools (`agenthost__browser_navigate`, …): the workspace's
 /// browser, signed in as the user. A session asks once, then uses them freely.
 pub const BROWSER_TOOL_PREFIX: &str = "agenthost__browser_";
@@ -912,7 +915,7 @@ impl Gateway {
     }
 
     async fn await_approval(
-        self: &Arc<Self>,
+        &self,
         session_id: &str,
         connector_id: &str,
         connector_name: &str,
@@ -920,6 +923,22 @@ impl Gateway {
         args: &Value,
         summary: Option<String>,
     ) -> ApprovalDecision {
+        self.await_approval_by(session_id, connector_id, connector_name, tool, args, summary)
+            .await
+            .0
+    }
+
+    /// [`Self::await_approval`], and whether it was denied because nobody
+    /// answered in time.
+    async fn await_approval_by(
+        &self,
+        session_id: &str,
+        connector_id: &str,
+        connector_name: &str,
+        tool: &str,
+        args: &Value,
+        summary: Option<String>,
+    ) -> (ApprovalDecision, bool) {
         let approval_id = new_id("apr");
         let now = now_ms();
         let info = PendingApproval {
@@ -964,8 +983,9 @@ impl Gateway {
             Ok(Ok(d)) => d,
             _ => (ApprovalDecision::Deny, "timeout".to_string()),
         };
+        let timed_out = device == "timeout";
         wait.outcome = Some((decision, device));
-        decision
+        (decision, timed_out)
     }
 
     /// The automation a session is a run of.
@@ -2180,6 +2200,30 @@ impl std::fmt::Display for NeedsSignIn {
 impl std::error::Error for NeedsSignIn {}
 
 impl GatewayApi for Gateway {
+    fn ask_network<'a>(
+        &'a self,
+        session_id: &'a str,
+        host: &'a str,
+        port: u16,
+    ) -> futures::future::BoxFuture<'a, crate::proxy::Asked> {
+        Box::pin(async move {
+            let shown = json!({"host": host, "port": port});
+            let summary = if port == 443 {
+                format!("Reach {host} from the sandbox")
+            } else {
+                format!("Reach {host} on port {port} from the sandbox")
+            };
+            let (decision, timed_out) = self
+                .await_approval_by(session_id, BUILTIN_CONNECTOR_ID, "AgentOS", NETWORK_APPROVAL, &shown, Some(summary))
+                .await;
+            match decision {
+                ApprovalDecision::Approve => crate::proxy::Asked::Allowed,
+                ApprovalDecision::Deny if timed_out => crate::proxy::Asked::Unanswered,
+                ApprovalDecision::Deny => crate::proxy::Asked::Denied,
+            }
+        })
+    }
+
     fn register_session(&self, session_id: &str, workspace_id: &str) -> Option<String> {
         let token = random_hex(24);
         let mut regs = self.regs.lock().unwrap();

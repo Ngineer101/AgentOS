@@ -553,6 +553,21 @@ impl Conn {
                 let r: agenthost_proto::SessionApprovalModeParams = params(p)?;
                 to_value(h.sessions.set_approval_mode(&r)?)
             }
+            m::SESSION_ALLOW_HOST => {
+                let r: agenthost_proto::SessionAllowHostParams = params(p)?;
+                let host = session_host(&r.host)?;
+                let port = r.port.unwrap_or(443);
+                if port == 0 {
+                    return Err(RpcError::invalid_params("port must be 1 to 65535"));
+                }
+                if h.ctx.store.session_get(&r.session_id).map_err(|e| RpcError::internal(e.to_string()))?.is_none() {
+                    return Err(RpcError::not_found(format!("no session {}", r.session_id)));
+                }
+                crate::session::allow_host(&h.ctx, &r.session_id, &host, port)
+                    .map_err(|e| RpcError::internal(e.to_string()))?;
+                let s = h.ctx.store.session_get(&r.session_id).map_err(|e| RpcError::internal(e.to_string()))?;
+                to_value(s)
+            }
             m::APPROVAL_RESPOND => {
                 let ap: ApprovalRespondParams = params(p)?;
                 h.approval_respond(&ap, &self.principal)?;
@@ -986,6 +1001,20 @@ fn custom_host(raw: &str) -> Result<String, RpcError> {
         Some(p) => format!("{name}:{p}"),
         None => name.to_string(),
     })
+}
+
+/// One host a session may reach (`session.allow_host`): a name, as the proxy
+/// would have asked about it. No wildcards and no addresses: answering a
+/// question is not writing a policy.
+fn session_host(raw: &str) -> Result<String, RpcError> {
+    let h = custom_host(raw)?;
+    if h.contains('*') || h.contains(':') || h.parse::<std::net::IpAddr>().is_ok() {
+        return Err(RpcError::invalid_params(format!(
+            "invalid host {:?}: give one name, like api.example.com, and the port apart",
+            raw.trim()
+        )));
+    }
+    Ok(h)
 }
 
 /// A workspace's extra hosts as they are kept (see [`custom_host`]), each once.

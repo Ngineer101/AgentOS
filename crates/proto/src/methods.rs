@@ -67,6 +67,11 @@ pub const SESSION_SET_APPROVAL_MODE: &str = "session.set_approval_mode";
 /// What still asks in Run everything, and whether its warning was confirmed:
 /// returns `ApprovalSettings`.
 pub const APPROVAL_SETTINGS: &str = "approval.settings";
+/// Let one session reach a host it was refused (protocol 24):
+/// `SessionAllowHostParams`, returns the session. The same as answering yes
+/// when it asked, so any device that answers approvals may; adding the host
+/// to the workspace is `workspace.update`, an admin's.
+pub const SESSION_ALLOW_HOST: &str = "session.allow_host";
 /// Change what still asks in Run everything: a `StillAsk`, returns `ApprovalSettings`.
 pub const APPROVAL_SET_STILL_ASK: &str = "approval.set_still_ask";
 
@@ -385,7 +390,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         // you sign in to in your own browser.
         | AGENT_LOGIN_START | AGENT_LOGIN_CODE | AGENT_LOGIN_CANCEL => Sessions,
         // Not being asked is answering every approval yes ahead of time.
-        APPROVAL_RESPOND | SESSION_SET_APPROVAL_MODE => Approvals,
+        APPROVAL_RESPOND | SESSION_SET_APPROVAL_MODE | SESSION_ALLOW_HOST => Approvals,
         HOST_CHECK | WORKSPACE_ADD | WORKSPACE_UPDATE | WORKSPACE_REMOVE | CONNECTOR_ADD
         | CONNECTOR_UPDATE | CONNECTOR_REMOVE | CONNECTOR_SIGN_IN | CONNECTOR_REFRESH
         | CONNECTOR_SEARCH | BUILTIN_SET_POLICY | APPROVAL_SET_STILL_ASK
@@ -492,6 +497,7 @@ mod tests {
             SESSION_RENAME,
             SESSION_PIN,
             SESSION_SET_APPROVAL_MODE,
+            SESSION_ALLOW_HOST,
             APPROVAL_SETTINGS,
             SCREEN_STATUS,
             SCREEN_START,

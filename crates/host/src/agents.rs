@@ -640,6 +640,52 @@ fn shell_quote(p: &Path) -> String {
 /// The spec for one login of an agent: its default login, or a profile whose
 /// config folder replaces the agent's own (see [`AgentKind::profile_env`]).
 pub fn spec_for(kind: AgentKind, profile: Option<&AgentProfile>, cfg: &HostConfig) -> AgentSpec {
+    let mut s = spec_for_login(kind, profile, cfg);
+    if kind == AgentKind::Opencode {
+        // OpenCode talks to whichever providers you signed it in to, so the
+        // hosts follow its login file rather than a fixed list.
+        if let Some(auth) = s.credential_paths.first() {
+            for h in opencode_provider_hosts(auth) {
+                if !s.hosts.contains(&h) {
+                    s.hosts.push(h);
+                }
+            }
+        }
+    }
+    s
+}
+
+/// Hosts each OpenCode provider needs, by its id in OpenCode's `auth.json`.
+/// A provider not listed here needs its hosts added to the workspace.
+const OPENCODE_PROVIDER_HOSTS: &[(&str, &[&str])] = &[
+    // ChatGPT sign-in refreshes at auth.openai.com and runs on chatgpt.com;
+    // an API key uses api.openai.com.
+    ("openai", &["api.openai.com", "auth.openai.com", "chatgpt.com"]),
+    ("anthropic", &["api.anthropic.com", "console.anthropic.com"]),
+    ("github-copilot", &["api.githubcopilot.com", "*.githubcopilot.com", "api.github.com"]),
+    ("openrouter", &["openrouter.ai"]),
+    ("google", &["generativelanguage.googleapis.com"]),
+    ("groq", &["api.groq.com"]),
+    ("xai", &["api.x.ai"]),
+    ("mistral", &["api.mistral.ai"]),
+    ("deepseek", &["api.deepseek.com"]),
+    ("vercel", &["ai-gateway.vercel.sh"]),
+];
+
+/// The hosts for the providers signed in in an OpenCode `auth.json`.
+pub fn opencode_provider_hosts(auth: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(auth) else { return vec![] };
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return vec![];
+    };
+    OPENCODE_PROVIDER_HOSTS
+        .iter()
+        .filter(|(id, _)| map.contains_key(*id))
+        .flat_map(|(_, hosts)| hosts.iter().map(|h| h.to_string()))
+        .collect()
+}
+
+fn spec_for_login(kind: AgentKind, profile: Option<&AgentProfile>, cfg: &HostConfig) -> AgentSpec {
     let mut s = spec(kind, cfg);
     let Some(p) = profile else { return s };
     s.profile = Some(p.clone());
@@ -780,6 +826,18 @@ pub fn status_for(kind: AgentKind, profile: Option<&AgentProfile>, cfg: &HostCon
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_reaches_the_providers_it_is_signed_in_to() {
+        let d = tempfile::tempdir().unwrap();
+        let auth = d.path().join("auth.json");
+        assert!(opencode_provider_hosts(&auth).is_empty());
+        std::fs::write(&auth, r#"{"openai":{"type":"oauth"},"someone-else":{"type":"api"}}"#).unwrap();
+        let hosts = opencode_provider_hosts(&auth);
+        assert!(hosts.contains(&"auth.openai.com".to_string()));
+        assert!(hosts.contains(&"chatgpt.com".to_string()));
+        assert!(!hosts.contains(&"api.anthropic.com".to_string()));
+    }
 
     #[test]
     fn parses_major() {

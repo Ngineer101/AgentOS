@@ -73,7 +73,11 @@ pub use types::*;
 /// without asking because of the mode says so (`ran_without_asking` on its
 /// `tool.result`).
 /// 23: usage numbers for a Home screen (`stats.get`).
-pub const PROTOCOL_VERSION: u32 = 23;
+/// 24: a session asks before reaching a host that is not allowed (an
+/// approval with `tool` `network`, arguments `{host, port}`); answering yes
+/// lets that session reach it (`Session::allowed_hosts`), as does
+/// `session.allow_host` after a refusal.
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

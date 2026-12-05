@@ -11,22 +11,35 @@
 //! - routes the reserved internal name of the MCP gateway to the gateway's
 //!   Unix socket, which nothing else can reach;
 //! - on Linux, refuses connections from sockets owned by another user;
+//! - asks, when its hooks can, before reaching a host that is not allowed,
+//!   holding the connection until you answer or the client gives up;
 //! - reports every refusal so it becomes a `net.denied` event.
 
 use anyhow::{anyhow, Result};
-use std::collections::HashMap;
+use futures::future::BoxFuture;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixStream};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 /// The reserved name agents use to reach the MCP gateway.
 pub const GATEWAY_HOST: &str = "mcp.agenthost.internal";
 
 mod files;
+
+/// How a question about a host ended ([`ProxyHooks::ask`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    Allowed,
+    Denied,
+    /// Nobody answered in time.
+    Unanswered,
+}
 
 pub trait ProxyHooks: Send + Sync + 'static {
     /// The hosts allowed right now.
@@ -41,6 +54,12 @@ pub trait ProxyHooks: Send + Sync + 'static {
     /// own proxy serves no files.
     fn file_roots(&self) -> Vec<PathBuf> {
         vec![]
+    }
+    /// Ask you whether the sandbox may reach a host that is not allowed;
+    /// `None` refuses it at once, without asking (the default). An answer
+    /// of yes must also allow the host from then on ([`Self::allowed_hosts`]).
+    fn ask(&self, _host: &str, _port: u16) -> Option<BoxFuture<'static, Asked>> {
+        None
     }
 }
 
@@ -73,6 +92,11 @@ struct Shared {
     hooks: Arc<dyn ProxyHooks>,
     recent: Mutex<HashMap<(String, u16), Instant>>,
     listen: [SocketAddr; 2],
+    /// Questions waiting for an answer: every connection to the same host
+    /// waits on the one question.
+    asking: Mutex<HashMap<(String, u16), Arc<watch::Sender<Option<Asked>>>>>,
+    /// Hosts you said no to: refused from then on without asking again.
+    refused: Mutex<HashSet<(String, u16)>>,
 }
 
 impl Shared {
@@ -101,6 +125,8 @@ impl EgressProxy {
             hooks,
             recent: Mutex::new(HashMap::new()),
             listen: [http.local_addr()?, socks.local_addr()?],
+            asking: Mutex::new(HashMap::new()),
+            refused: Mutex::new(HashSet::new()),
         });
         let http_port = shared.listen[0].port();
         let socks_port = shared.listen[1].port();
@@ -202,8 +228,65 @@ enum Target {
     Gateway(UnixStream),
 }
 
-/// Decide and connect, reporting denials.
-async fn connect(shared: &Shared, host: &str, port: u16) -> Result<Target, String> {
+/// Ask whether the sandbox may reach `host:port`, sharing the question with
+/// every other connection waiting for the same host. Whoever asked first
+/// leaving does not end the question while others still wait for it.
+async fn ask(shared: &Arc<Shared>, host: &str, port: u16, client: &TcpStream) -> Outcome {
+    let key = (host.to_string(), port);
+    let mut rx = {
+        let mut asking = shared.asking.lock().unwrap();
+        match asking.get(&key) {
+            Some(tx) => tx.subscribe(),
+            None => {
+                let Some(question) = shared.hooks.ask(host, port) else { return Outcome::NoOneToAsk };
+                let (tx, rx) = watch::channel(None);
+                let tx = Arc::new(tx);
+                asking.insert(key.clone(), tx.clone());
+                let s = shared.clone();
+                tokio::spawn(async move {
+                    // Dropping the question withdraws it: nobody waits any more.
+                    tokio::select! {
+                        a = question => { let _ = tx.send(Some(a)); }
+                        _ = tx.closed() => {}
+                    }
+                    s.asking.lock().unwrap().remove(&key);
+                });
+                rx
+            }
+        }
+    };
+    let answer = async move {
+        match rx.wait_for(Option::is_some).await.ok().and_then(|a| *a) {
+            Some(a) => Outcome::Answered(a),
+            None => Outcome::Gone,
+        }
+    };
+    tokio::select! {
+        a = answer => a,
+        _ = hung_up(client) => Outcome::Gone,
+    }
+}
+
+enum Outcome {
+    NoOneToAsk,
+    Answered(Asked),
+    /// The client gave up waiting.
+    Gone,
+}
+
+/// Resolves when the client closes its side. A client waiting for a proxy's
+/// reply sends nothing, so anything it does send only means it is still there.
+async fn hung_up(c: &TcpStream) {
+    let mut b = [0u8; 1];
+    match c.peek(&mut b).await {
+        Ok(0) | Err(_) => {}
+        Ok(_) => std::future::pending::<()>().await,
+    }
+}
+
+/// Decide and connect, reporting denials. `client` is watched while you are
+/// asked, so a client that gives up withdraws the question.
+async fn connect(shared: &Arc<Shared>, host: &str, port: u16, client: &TcpStream) -> Result<Target, String> {
     let host_l = host.trim_end_matches('.').to_ascii_lowercase();
     if host_l == GATEWAY_HOST {
         let Some(sock) = shared.hooks.gateway_socket() else {
@@ -222,13 +305,31 @@ async fn connect(shared: &Shared, host: &str, port: u16) -> Result<Target, Strin
         .ok();
     let allowed = shared.hooks.allowed_hosts();
     if !host_allowed(&allowed, &host_l, port) {
-        let reason = if literal.is_some() {
-            "IP addresses are not on the allow list"
+        // An address says nothing you could judge: never asked about.
+        if literal.is_some() {
+            let reason = "IP addresses are not on the allow list";
+            shared.deny(host, port, reason);
+            return Err(reason.into());
+        }
+        let key = (host_l.clone(), port);
+        let reason = if shared.refused.lock().unwrap().contains(&key) {
+            "you denied it earlier in this session"
         } else {
-            "host is not on the allow list"
+            match ask(shared, &host_l, port, client).await {
+                Outcome::Answered(Asked::Allowed) => "",
+                Outcome::Answered(Asked::Denied) => {
+                    shared.refused.lock().unwrap().insert(key);
+                    "you denied it"
+                }
+                Outcome::Answered(Asked::Unanswered) => "nobody answered in time",
+                Outcome::Gone => "the agent stopped waiting for your answer",
+                Outcome::NoOneToAsk => "host is not on the allow list",
+            }
         };
-        shared.deny(host, port, reason);
-        return Err(reason.into());
+        if !reason.is_empty() {
+            shared.deny(host, port, reason);
+            return Err(reason.into());
+        }
     }
     let addrs: Vec<SocketAddr> = match literal {
         Some(ip) => vec![SocketAddr::new(ip, port)],
@@ -327,7 +428,7 @@ async fn respond(stream: &mut TcpStream, status: &str, reason: &str) {
     let _ = stream.write_all(msg.as_bytes()).await;
 }
 
-async fn handle_http(mut stream: TcpStream, shared: &Shared) -> Result<()> {
+async fn handle_http(mut stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     let (head, rest) = read_head(&mut stream).await?;
     let text = String::from_utf8_lossy(&head).to_string();
     let mut lines = text.split("\r\n");
@@ -339,7 +440,7 @@ async fn handle_http(mut stream: TcpStream, shared: &Shared) -> Result<()> {
 
     if method.eq_ignore_ascii_case("CONNECT") {
         let (host, port) = split_host_port(&target, 443);
-        match connect(shared, &host, port).await {
+        match connect(shared, &host, port, &stream).await {
             Ok(t) => {
                 stream
                     .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -381,7 +482,7 @@ async fn handle_http(mut stream: TcpStream, shared: &Shared) -> Result<()> {
             return files::serve(&mut stream, &method, path, &text, &roots).await;
         }
     }
-    let t = match connect(shared, &host, port).await {
+    let t = match connect(shared, &host, port, &stream).await {
         Ok(t) => t,
         Err(reason) => {
             respond(&mut stream, "403 Forbidden", &reason).await;
@@ -415,7 +516,7 @@ async fn handle_http(mut stream: TcpStream, shared: &Shared) -> Result<()> {
 // SOCKS5 (no auth, CONNECT only)
 // ---------------------------------------------------------------------------
 
-async fn handle_socks(mut s: TcpStream, shared: &Shared) -> Result<()> {
+async fn handle_socks(mut s: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     let mut hdr = [0u8; 2];
     s.read_exact(&mut hdr).await?;
     if hdr[0] != 5 {
@@ -458,7 +559,7 @@ async fn handle_socks(mut s: TcpStream, shared: &Shared) -> Result<()> {
         s.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
         return Ok(());
     }
-    match connect(shared, &host, port).await {
+    match connect(shared, &host, port, &s).await {
         Ok(t) => {
             s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
             splice(s, t, &[]).await
@@ -577,5 +678,130 @@ mod tests {
         assert_eq!(split_host_port("a.com:8080", 80), ("a.com".into(), 8080));
         assert_eq!(split_host_port("a.com", 443), ("a.com".into(), 443));
         assert_eq!(split_host_port("[::1]:22", 443), ("::1".into(), 22));
+    }
+
+    /// Hooks that allow nothing and answer every question as told, after
+    /// `release` is notified, counting the questions and the ones withdrawn.
+    struct Asking {
+        answer: Asked,
+        release: Arc<tokio::sync::Notify>,
+        asked: Arc<std::sync::atomic::AtomicUsize>,
+        withdrawn: Arc<std::sync::atomic::AtomicUsize>,
+        denied: Mutex<Vec<String>>,
+    }
+
+    struct Withdrawn(Arc<std::sync::atomic::AtomicUsize>, bool);
+    impl Drop for Withdrawn {
+        fn drop(&mut self) {
+            if !self.1 {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+
+    impl ProxyHooks for Asking {
+        fn allowed_hosts(&self) -> Vec<String> {
+            vec![]
+        }
+        fn on_denied(&self, _host: &str, _port: u16, reason: &str) {
+            self.denied.lock().unwrap().push(reason.to_string());
+        }
+        fn gateway_socket(&self) -> Option<PathBuf> {
+            None
+        }
+        fn ask(&self, _host: &str, _port: u16) -> Option<BoxFuture<'static, Asked>> {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (answer, release) = (self.answer, self.release.clone());
+            let guard = Withdrawn(self.withdrawn.clone(), false);
+            Some(Box::pin(async move {
+                let mut guard = guard;
+                release.notified().await;
+                guard.1 = true;
+                answer
+            }))
+        }
+    }
+
+    fn asking(answer: Asked) -> Arc<Asking> {
+        Arc::new(Asking {
+            answer,
+            release: Arc::new(tokio::sync::Notify::new()),
+            asked: Default::default(),
+            withdrawn: Default::default(),
+            denied: Mutex::new(vec![]),
+        })
+    }
+
+    async fn connect_through(port: u16, host: &str) -> TcpStream {
+        let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        c.write_all(format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        c
+    }
+
+    async fn reply(mut c: TcpStream) -> String {
+        let mut out = String::new();
+        let _ = tokio::time::timeout(Duration::from_secs(10), c.read_to_string(&mut out)).await;
+        out
+    }
+
+    async fn settle() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    #[tokio::test]
+    async fn connections_to_one_host_share_one_question_and_go_on_when_allowed() {
+        let h = asking(Asked::Allowed);
+        let p = EgressProxy::start(h.clone()).await.unwrap();
+        // localhost: allowed by you, then refused for where it resolves, which
+        // shows the question was passed.
+        let a = connect_through(p.http_port, "localhost").await;
+        let b = connect_through(p.http_port, "localhost").await;
+        settle().await;
+        assert_eq!(h.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        h.release.notify_waiters();
+        for c in [a, b] {
+            let r = reply(c).await;
+            assert!(r.contains("private address"), "{r}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_you_deny_is_not_asked_about_again() {
+        let h = asking(Asked::Denied);
+        let p = EgressProxy::start(h.clone()).await.unwrap();
+        let a = connect_through(p.http_port, "example.invalid").await;
+        settle().await;
+        h.release.notify_waiters();
+        assert!(reply(a).await.contains("you denied it"));
+        let b = connect_through(p.http_port, "example.invalid").await;
+        assert!(reply(b).await.contains("denied it earlier"));
+        assert_eq!(h.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_client_that_hangs_up_withdraws_the_question() {
+        let h = asking(Asked::Allowed);
+        let p = EgressProxy::start(h.clone()).await.unwrap();
+        let a = connect_through(p.http_port, "example.invalid").await;
+        settle().await;
+        drop(a);
+        settle().await;
+        assert_eq!(h.withdrawn.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(h.denied.lock().unwrap().iter().any(|r| r.contains("stopped waiting")));
+        // A later connection asks again.
+        let _b = connect_through(p.http_port, "example.invalid").await;
+        settle().await;
+        assert_eq!(h.asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn addresses_are_refused_without_asking() {
+        let h = asking(Asked::Allowed);
+        let p = EgressProxy::start(h.clone()).await.unwrap();
+        let a = connect_through(p.http_port, "93.184.215.14").await;
+        assert!(reply(a).await.contains("IP addresses"));
+        assert_eq!(h.asked.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }

@@ -151,6 +151,7 @@ fn base(s: &mut App) {
         pull_request: None,
         pinned_at: None,
         queue_paused: false,
+        allowed_hosts: vec![],
         approval_mode: Default::default(),
         automation_id: None,
     };
@@ -549,6 +550,7 @@ fn automations_screen(s: &mut App, id: &str) {
         pull_request: None,
         pinned_at: None,
         queue_paused: false,
+        allowed_hosts: vec![],
         approval_mode: Default::default(),
     };
     s.sessions.push(run_session("ses_r3", "auto_deps", "Upgrade dependencies", 21 * H));
@@ -1221,6 +1223,7 @@ fn subagents(s: &mut App) {
             pull_request: None,
             pinned_at: None,
             queue_paused: false,
+            allowed_hosts: vec![],
             approval_mode: Default::default(),
             automation_id: None,
         },
@@ -1515,6 +1518,28 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
                     e.payload["connector_id"] = json!(BUILTIN_CONNECTOR_ID);
                     e.payload["connector_name"] = json!("AgentOS");
                     e.payload["tool"] = json!("install_tool");
+                }
+            }
+        }
+    }),
+    ("network-approval", |s| {
+        session(s);
+        // The sandbox asks to reach a host the workspace's rules leave out.
+        let sid = s.approvals.first().map(|a| a.session_id.clone()).unwrap_or_default();
+        let a = &mut s.approvals[0];
+        a.connector_id = BUILTIN_CONNECTOR_ID.into();
+        a.connector_name = "AgentOS".into();
+        a.tool = "network".into();
+        a.summary = Some("Reach auth.openai.com from the sandbox".into());
+        a.arguments = json!({"host": "auth.openai.com", "port": 443});
+        let aid = a.approval_id.clone();
+        if let Some(t) = s.transcripts.get_mut(&sid) {
+            for e in t.events.iter_mut() {
+                if e.kind == EventType::ApprovalRequested && e.payload["approval_id"] == aid {
+                    e.payload["connector_id"] = json!(BUILTIN_CONNECTOR_ID);
+                    e.payload["connector_name"] = json!("AgentOS");
+                    e.payload["tool"] = json!("network");
+                    e.payload["arguments"] = json!({"host": "auth.openai.com", "port": 443});
                 }
             }
         }

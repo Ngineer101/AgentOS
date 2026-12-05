@@ -1252,6 +1252,26 @@ final class AppModel: ObservableObject {
         scheduleSave()
     }
 
+    /// Hosts that ask before refusing a host, and let a phone allow one for
+    /// a session afterwards (protocol 24).
+    var hostSupportsNetworkApprovals: Bool {
+        (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.networkApprovalProtocolVersion
+    }
+
+    /// Let one session reach a host it was refused. Adding it for every
+    /// session is the workspace's rules, which only the desktop changes.
+    func allowHost(_ sessionId: String, host: String, port: Int64) async throws {
+        #if DEBUG
+        if isDemo, var s = session(sessionId) {
+            s.allowedHosts = (s.allowedHosts ?? []) + ["\(host.lowercased()):\(port)"]
+            upsert(s)
+            return
+        }
+        #endif
+        let s: SessionInfo = try await call(RPC.sessionAllowHost, ["session_id": sessionId, "host": host, "port": port])
+        upsert(s)
+    }
+
     func respond(_ approvalId: String, approve: Bool) async throws {
         #if DEBUG
         if isDemo {

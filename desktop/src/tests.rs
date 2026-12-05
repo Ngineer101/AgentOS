@@ -4690,6 +4690,53 @@ fn a_push_approval_shows_where_the_remote_really_points() {
     }
 }
 
+/// The sandbox asking to reach a host: Allow (this session), Deny, and
+/// Always Allow, which also adds the host to the workspace. A host refused
+/// earlier offers the same choice after the fact, until it is allowed.
+#[test]
+fn a_network_question_offers_this_session_or_the_workspace() {
+    use crate::look::Look;
+    let _turn = HOST_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTHOST_DESKTOP_OFFLINE", "1");
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app().headless_runtime((1280.0, 1000.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "network-approval").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        for k in ["approve", "deny", "approve-always"] {
+            assert!(ui.find(k).is_some(), "{look:?}: no {k}");
+        }
+        // The earlier refusal of index.crates.io in the same transcript.
+        assert!(ui.find("allow-session").is_some(), "{look:?}: the blocked card offers this session");
+
+        let (x, y) = ui.find("approve-always").unwrap();
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+        let left = std::rc::Rc::new(std::cell::Cell::new(usize::MAX));
+        let l2 = left.clone();
+        ui.update(move |s, _| l2.set(s.approvals.len()));
+        assert_eq!(left.get(), 0, "{look:?}: answered");
+        assert!(ui.find("approve").is_none(), "{look:?}: the card is gone");
+
+        // Once the session may reach a host, its refusal says so.
+        ui.update(|s, _| {
+            for sess in s.sessions.iter_mut() {
+                sess.allowed_hosts = vec!["index.crates.io:443".into()];
+            }
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("allow-session").is_none(), "{look:?}: already allowed");
+    }
+}
+
 /// Settings fill the window: their sidebar in the sessions' place and the page in the rest,
 /// a list page's list in a second sidebar beside the chosen one, narrower in a small window.
 /// Back, Escape and the Settings key give the window back as it was.

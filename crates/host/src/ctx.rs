@@ -17,6 +17,14 @@ pub trait GatewayApi: Send + Sync {
     fn unregister_session(&self, session_id: &str);
     /// Unix socket the egress proxy forwards the internal gateway name to.
     fn socket_path(&self) -> PathBuf;
+    /// Ask you, like any other approval, whether a session may reach a host
+    /// it is not allowed to. Dropping the future withdraws the question.
+    fn ask_network<'a>(
+        &'a self,
+        session_id: &'a str,
+        host: &'a str,
+        port: u16,
+    ) -> futures::future::BoxFuture<'a, crate::proxy::Asked>;
 }
 
 pub struct Ctx {

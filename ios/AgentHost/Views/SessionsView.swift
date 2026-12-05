@@ -755,7 +755,7 @@ struct ApprovalListView: View {
                     } label: {
                         HStack(spacing: 12) {
                             if a.isInstall {
-                                Image(systemName: "terminal")
+                                Image(systemName: a.symbolName)
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(Palette.orange)
                                     .frame(width: 30, height: 30)

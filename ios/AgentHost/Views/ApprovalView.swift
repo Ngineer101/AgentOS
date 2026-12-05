@@ -18,7 +18,17 @@ struct ApprovalView: View {
     var body: some View {
         NavigationStack {
             List {
-                if initial.isInstall {
+                if initial.isNetwork {
+                    Section {
+                        Text(initial.networkTarget)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                    } header: {
+                        Text("HOST")
+                    } footer: {
+                        Text(initial.note)
+                    }
+                } else if initial.isInstall {
                     Section(caps: initial.approveLabel) {
                         Text(initial.summary ?? "A command on this computer")
                     }

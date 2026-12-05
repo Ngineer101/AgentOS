@@ -395,11 +395,15 @@ fn row_session(r: &Row) -> rusqlite::Result<Session> {
             None => vec![],
         },
         approval_mode: r.get::<_, Option<String>>(23)?.as_deref().map(enum_parse).transpose()?.unwrap_or_default(),
+        allowed_hosts: match r.get::<_, Option<String>>(24)? {
+            Some(j) => json_parse(&j)?,
+            None => vec![],
+        },
     })
 }
 const SESSION_COLS: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, title, created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state";
 /// [`SESSION_COLS`] to read: the title shown is the user's, else the host's.
-const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused, commands, approval_mode";
+const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused, commands, approval_mode, allowed_hosts";
 
 fn row_profile(r: &Row) -> rusqlite::Result<AgentProfile> {
     Ok(AgentProfile {
@@ -464,6 +468,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("workspaces", "memory", "TEXT"),
     // How much the session asks first (`ApprovalMode`); null is `ask`.
     ("sessions", "approval_mode", "TEXT"),
+    // Hosts you let this session reach (`Session::allowed_hosts`), JSON.
+    ("sessions", "allowed_hosts", "TEXT"),
 ];
 
 /// An approved skill: the hash of the copy the host keeps of it.
@@ -1027,6 +1033,31 @@ impl Store {
             params![id, serde_json::to_string(commands)?],
         )?;
         Ok(())
+    }
+
+    /// Let a session reach `entry` (`name:port`); false when it already could.
+    pub fn session_allow_host(&self, id: &str, entry: &str) -> Result<bool> {
+        let db = self.db();
+        let tx = db.unchecked_transaction()?;
+        let cur: Option<String> = tx.query_row(
+            "SELECT allowed_hosts FROM sessions WHERE session_id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        let mut hosts: Vec<String> = match cur {
+            Some(j) => serde_json::from_str(&j)?,
+            None => vec![],
+        };
+        if hosts.iter().any(|h| h == entry) {
+            return Ok(false);
+        }
+        hosts.push(entry.to_string());
+        tx.execute(
+            "UPDATE sessions SET allowed_hosts = ?2 WHERE session_id = ?1",
+            params![id, serde_json::to_string(&hosts)?],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn session_set_side_questions(&self, id: &str, on: bool) -> Result<()> {
@@ -2289,6 +2320,7 @@ mod tests {
             pull_request: None,
             pinned_at: None,
             queue_paused: false,
+            allowed_hosts: vec![],
             approval_mode: Default::default(),
             automation_id: None,
             state: SessionState::Created,

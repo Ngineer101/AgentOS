@@ -190,6 +190,7 @@ mod tests {
             automation_id: None,
             pinned_at: None,
             queue_paused: false,
+            allowed_hosts: vec![],
             approval_mode: Default::default(),
         }
     }

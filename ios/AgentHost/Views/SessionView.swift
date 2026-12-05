@@ -1133,21 +1133,7 @@ struct TranscriptRowView: View {
             .foregroundStyle(decision == "approve" ? Color.green : Color.red)
 
         case let .netDenied(_, host, port, reason):
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "network.slash")
-                    .foregroundStyle(.red)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Blocked: \(host)\(port.map { ":\($0)" } ?? "")")
-                        .font(.caption.bold().monospaced())
-                    if !reason.isEmpty {
-                        Text(reason).font(.caption2).foregroundStyle(.secondary)
-                    }
-                    Text("Add the host to the workspace's profile on the desktop to allow it.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .transcriptCard()
+            BlockedHostRow(sessionId: sessionId, host: host, port: port ?? 443, reason: reason)
 
         case let .state(_, state, reason, fix, signIn):
             if state == SessionStateName.failed {
@@ -1177,13 +1163,33 @@ struct TranscriptRowView: View {
             }
 
         case let .turnEnd(_, stop, detail):
-            // A normal end of turn needs no marker.
-            if stop != "end_turn" {
-                HStack {
+            // A normal end of turn needs no marker. A failure gets a card
+            // like a blocked host, so a long reason reads at full width
+            // instead of wrapping in a narrow column between two rules.
+            if stop == "error" {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Turn failed")
+                            .font(.caption.bold())
+                        if let detail, !detail.isEmpty {
+                            Text(detail)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .transcriptCard()
+            } else if stop != "end_turn" {
+                HStack(spacing: 10) {
                     VStack { Divider() }
                     Text(turnEndLabel(stop, detail))
                         .font(.caption2)
-                        .foregroundStyle(stop == "error" ? Color.red : Color.secondary)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .layoutPriority(1)
                     VStack { Divider() }
                 }
             }
@@ -1202,6 +1208,86 @@ struct TranscriptRowView: View {
         }
         if let d = detail, !d.isEmpty { return "\(base): \(d)" }
         return base
+    }
+}
+
+/// The sandbox was refused a host: why, and (on hosts that can) a button
+/// that lets this session reach it. Every session is the workspace's rules,
+/// which only the desktop changes.
+struct BlockedHostRow: View {
+    @EnvironmentObject private var model: AppModel
+    let sessionId: String
+    let host: String
+    let port: Int64
+    let reason: String
+
+    @State private var sending = false
+    @State private var error: String?
+
+    private var target: String { port == 443 ? host : "\(host):\(port)" }
+    private var allowed: Bool { model.session(sessionId)?.mayReach(host, port: port) ?? false }
+    /// Refusals a button can't help with: the host was allowed, but where
+    /// it led was not.
+    private var allowable: Bool {
+        !["name does not resolve", "resolves to a private or local address", "IP addresses are not on the allow list"].contains(reason)
+    }
+    private var why: String {
+        switch reason {
+        case "", "host is not on the allow list": return "Not in this workspace's network rules."
+        default: return reason.prefix(1).uppercased() + reason.dropFirst() + "."
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "network.slash")
+                .foregroundStyle(Palette.red)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Blocked \(target)")
+                    .font(.subheadline.weight(.semibold))
+                    .textSelection(.enabled)
+                Text(why)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if allowed {
+                    Label("Allowed in this session", systemImage: "checkmark")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                } else if allowable && model.hostSupportsNetworkApprovals {
+                    Button("Allow in This Session") { allow() }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .disabled(sending || !model.link.isOnline)
+                        .padding(.top, 4)
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(Palette.red)
+                    }
+                } else if allowable {
+                    Text("Add it to the workspace's network rules on the desktop to allow it.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .transcriptCard()
+        .accessibilityElement(children: .contain)
+    }
+
+    private func allow() {
+        sending = true
+        error = nil
+        Task {
+            do {
+                try await model.allowHost(sessionId, host: host, port: port)
+            } catch {
+                self.error = userMessage(for: error)
+            }
+            sending = false
+        }
     }
 }
 
@@ -1666,16 +1752,16 @@ struct ApprovalRequestRow: View {
     private func installCard(_ a: PendingApprovalModel, pending: PendingApprovalModel?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "terminal")
+                Image(systemName: a.symbolName)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Palette.orange)
                     .frame(width: 30, height: 30)
                     .background(Palette.orange.opacity(0.18), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(a.summary ?? "Run a command on this computer?")
+                    Text(a.isNetwork ? a.askTitle : a.summary ?? "Run a command on this computer?")
                         .font(.headline)
-                    Text(pending == nil ? "Answered" : "Runs as you, outside the sandbox · \(expiresText(a))")
+                    Text(pending == nil ? "Answered" : a.isNetwork ? "Waiting to connect from the sandbox · \(expiresText(a))" : "Runs as you, outside the sandbox · \(expiresText(a))")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
