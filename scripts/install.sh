@@ -326,6 +326,12 @@ Description=AgentOS host daemon
 [Service]
 ExecStart=$exec_line
 Environment="PATH=$host_path"
+# The host keeps each session's processes in a memory group of their own under
+# this unit's, so one that eats the memory is stopped alone (not the host and
+# every session with it). A process killed for want of memory does not stop the unit.
+Environment="AGENTHOST_CGROUPS=1"
+Delegate=yes
+OOMPolicy=continue
 Restart=on-failure
 RestartSec=2
 # Stop signals the host alone: it stops its agents so their sessions resume after.

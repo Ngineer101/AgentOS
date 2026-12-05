@@ -470,6 +470,14 @@ impl Voice {
         let a = self.engine.lock().unwrap().take();
         let b = self.final_engine.lock().unwrap().take();
         if a.is_some() || b.is_some() {
+            drop((a, b));
+            // The models were a gigabyte or two: hand what the allocator
+            // kept of it back to the computer.
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            // SAFETY: malloc_trim only releases free memory; it is safe to call at any time.
+            unsafe {
+                libc::malloc_trim(0);
+            }
             tracing::info!("voice models unloaded: not used for a while");
         }
         true

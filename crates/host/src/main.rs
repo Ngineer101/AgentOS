@@ -106,6 +106,8 @@ async fn main() -> Result<()> {
 }
 
 async fn run(cfg: HostConfig) -> Result<()> {
+    // Before anything else is started: what is started lands in a group.
+    agenthost_host::cgroups::init();
     let host = agenthost_host::Host::open(cfg)?;
     let info = host.info();
     if !info.sandbox.ok {

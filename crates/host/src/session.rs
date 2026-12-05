@@ -34,6 +34,8 @@ pub const REPEAT_FAILURE_LIMIT: usize = 3;
 /// How long an agent gets to honour `session/cancel` before it is restarted.
 pub const CANCEL_GRACE: Duration = Duration::from_secs(3);
 const INIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Why a session failed when its agent was stopped for want of memory.
+pub const OUT_OF_MEMORY: &str = "the session ran out of memory and was stopped";
 /// How long text the agent streams outside a prompt's turn (a reply to a
 /// background task finishing, say) waits for more before it is written out.
 /// No turn end comes to flush it, so without this it sat unwritten until the
@@ -1020,6 +1022,8 @@ struct Running {
     conn: Arc<AcpConn>,
     incoming: mpsc::Receiver<Incoming>,
     _proxy: EgressProxy,
+    /// Its memory group, where the host keeps them.
+    group: Option<crate::cgroups::Group>,
 }
 
 struct Queued {
@@ -1105,6 +1109,9 @@ struct Actor {
     workspace: Workspace,
     spec: AgentSpec,
     rx: mpsc::UnboundedReceiver<Cmd>,
+    /// What woke a session that was waiting without an agent (see
+    /// [`Actor::wait_to_be_needed`]): the main loop's first command.
+    woken_by: Option<Cmd>,
     state: SessionState,
     temp_dir: PathBuf,
     agent: Option<Running>,
@@ -1278,6 +1285,7 @@ impl Actor {
             queue: VecDeque::new(),
             paused: false,
             run_next: false,
+            woken_by: None,
             prompt_caps: Value::Null,
             turn: None,
             turn_prompt_seq: 0,
@@ -1392,7 +1400,44 @@ impl Actor {
         if resume {
             self.load_queue();
         }
-        let exit = match self.start(resume).await {
+        let exit = if resume && !self.wait_to_be_needed().await {
+            Exit::Shutdown
+        } else {
+            self.run_agent(resume).await
+        };
+        self.finish(exit).await;
+    }
+
+    /// After a host restart, a session with nothing to do does not start its
+    /// agent (some 400 MB each, for sessions that may never be used again):
+    /// it waits here, idle as far as anyone can tell, until something is
+    /// asked of it. `false` if the host stopped first.
+    async fn wait_to_be_needed(&mut self) -> bool {
+        if self.session.state != SessionState::Idle || !self.queue.is_empty() {
+            return true;
+        }
+        // One that cannot start says so now, as it always has; and one whose
+        // worktree is gone gets it back now (you may open its files first).
+        let worktree_gone = self.session.worktree.as_ref().is_some_and(|wt| !Path::new(&wt.path).is_dir());
+        if worktree_gone || self.can_start().is_err() {
+            return true;
+        }
+        match self.rx.recv().await {
+            None | Some(Cmd::Shutdown) => false,
+            Some(cmd) => {
+                // What it is and may use can have changed while it waited.
+                if let Ok(Some(s)) = self.ctx.store.session_get(&self.session.session_id) {
+                    self.session = s;
+                }
+                self.spec = session_spec(&self.ctx, &self.session);
+                self.woken_by = Some(cmd);
+                true
+            }
+        }
+    }
+
+    async fn run_agent(&mut self, resume: bool) -> Exit {
+        match self.start(resume).await {
             Ok(()) => self.main_loop().await,
             // The agent was stopped along with the host: resume next start.
             Err(_) if self.ctx.is_stopping() => Exit::Shutdown,
@@ -1409,7 +1454,10 @@ impl Actor {
                     Exit::Failed(reason, detail)
                 }
             },
-        };
+        }
+    }
+
+    async fn finish(&mut self, exit: Exit) {
         self.end_sides(match exit {
             Exit::Shutdown => "the host restarted; ask again",
             _ => "the session ended",
@@ -1450,14 +1498,9 @@ impl Actor {
         }
     }
 
-    /// `starting`: sandbox, agent launch and the ACP handshake.
-    async fn start(&mut self, resume: bool) -> Result<()> {
-        self.set_state(
-            SessionState::Starting,
-            Some(if resume { "resuming" } else { "starting" }),
-            None,
-        );
-
+    /// What must hold before the agent is started: its profile is there, it
+    /// is installed and it is logged in.
+    fn can_start(&self) -> Result<()> {
         if let Some(id) = &self.session.profile_id {
             if self.spec.profile.is_none() {
                 return Err(StartFailure::new(
@@ -1490,6 +1533,18 @@ impl Actor {
                 json!({"fix": status.fix, "sign_in": status.sign_in}),
             ));
         }
+        Ok(())
+    }
+
+    /// `starting`: sandbox, agent launch and the ACP handshake.
+    async fn start(&mut self, resume: bool) -> Result<()> {
+        self.set_state(
+            SessionState::Starting,
+            Some(if resume { "resuming" } else { "starting" }),
+            None,
+        );
+
+        self.can_start()?;
 
         crate::config::create_private_dir(&self.temp_dir)?;
         self.gateway_url = self.ctx.gateway.get().and_then(|g| {
@@ -1662,8 +1717,11 @@ impl Actor {
         }))
         .await?;
 
+        // Its own memory group, where the host keeps them: if it eats the
+        // memory it is stopped alone.
+        let group = crate::cgroups::session(&self.session.session_id);
         let launch = if !sandboxed {
-            sandbox::launch_unsandboxed_fake(&self.ctx.cfg, &self.spec, &policy, proxy.http_port)
+            sandbox::launch_unsandboxed_fake(&self.ctx.cfg, &self.spec, &policy, proxy.http_port, group)
         } else {
             sandbox::launch_sandboxed(
                 &self.ctx.cfg,
@@ -1671,6 +1729,7 @@ impl Actor {
                 &policy,
                 proxy.http_port,
                 proxy.socks_port,
+                group,
             )
         }
         .map_err(|e| StartFailure::new(format!("sandbox failed to start: {e:#}"), Value::Null))?;
@@ -1687,6 +1746,7 @@ impl Actor {
             conn: conn.clone(),
             incoming,
             _proxy: proxy,
+            group: launch.group,
         });
 
         // initialize
@@ -2007,7 +2067,9 @@ impl Actor {
                 .streamed_at
                 .filter(|_| self.turn.is_none() && (self.buf.is_some() || !self.sub_bufs.is_empty()))
                 .map(|t| t + OUT_OF_TURN_SETTLE);
-            let step = {
+            let step = if let Some(cmd) = self.woken_by.take() {
+                Step::Cmd(Some(cmd))
+            } else {
                 let agent = self.agent.as_mut().expect("agent running in main loop");
                 let turn = &mut self.turn;
                 let has_turn = turn.is_some();
@@ -2143,6 +2205,8 @@ impl Actor {
                         Ok(Ok(s)) => s.to_string(),
                         _ => "still running".into(),
                     };
+                    // Stopped for want of memory: say that, not "signal: 9".
+                    let out_of_memory = agent.group.as_ref().is_some_and(|g| g.ran_out_of_memory());
                     if self.ctx.is_stopping() {
                         // Stopped with the host (a service manager signals the
                         // whole group at once). Leave the state as is: the
@@ -2151,13 +2215,16 @@ impl Actor {
                     }
                     if self.turn.is_some() {
                         self.flush_all();
-                        self.append(EventType::TurnEnd, json!({"stop_reason": "error", "host_reason": "the agent exited", "prompt_seq": self.turn_prompt_seq}));
+                        let why = if out_of_memory { OUT_OF_MEMORY } else { "the agent exited" };
+                        self.append(EventType::TurnEnd, json!({"stop_reason": "error", "host_reason": why, "prompt_seq": self.turn_prompt_seq}));
                         self.turn = None;
                     }
-                    return Exit::Failed(
-                        format!("agent exited unexpectedly ({status})"),
-                        json!({"stderr": last_lines(&tail, 20)}),
-                    );
+                    let reason = if out_of_memory {
+                        OUT_OF_MEMORY.to_string()
+                    } else {
+                        format!("agent exited unexpectedly ({status})")
+                    };
+                    return Exit::Failed(reason, json!({"stderr": last_lines(&tail, 20)}));
                 }
                 Step::Msg(Some(m)) => self.on_incoming(m).await,
                 Step::Turn(r) => {
@@ -3237,6 +3304,11 @@ impl Actor {
             let _ = tokio::time::timeout(Duration::from_secs(2), a.child.wait()).await;
         } else if let Some(pgid) = pgid {
             sandbox::kill_group_pid(pgid);
+        }
+        // Whatever left the process group (a daemon it started) is still in
+        // the memory group.
+        if let Some(g) = &a.group {
+            g.close();
         }
         if let Some(dir) = self.shared_folder.take() {
             // The last session out removes the placeholders.

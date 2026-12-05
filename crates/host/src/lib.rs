@@ -8,6 +8,7 @@ pub mod agents;
 pub mod api;
 pub mod audit;
 pub mod bus;
+pub mod cgroups;
 pub mod config;
 pub mod automations;
 pub mod browser;

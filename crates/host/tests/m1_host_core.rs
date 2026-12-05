@@ -266,18 +266,21 @@ async fn resume_after_host_restart_keeps_history() {
             .count(),
         1
     );
-    let resumed = after
-        .iter()
-        .any(|e| e.kind == EventType::SessionState && e.payload["reason"] == "resuming");
-    assert!(resumed);
+    // With nothing to do, its agent is not started again until it is needed.
+    let resumed = |ev: &[Event]| ev.iter().any(|e| e.kind == EventType::SessionState && e.payload["reason"] == "resuming");
+    assert!(!resumed(&after));
 
     let s = c.get_session(&sid).await.unwrap();
     c.subscribe(&sid, s.last_seq).await.unwrap();
     c.prompt(&sid, "second").await.unwrap();
     let (events, _) = collect_until(&mut n, T, turn_end).await;
+    assert!(resumed(&events));
     assert!(events
         .iter()
         .any(|e| e.kind == EventType::AgentMessage && e.payload["text"] == "echo: second"));
+    // The load replay was not recorded again.
+    let all = th.host.ctx.store.events_after(&sid, 0, 1000).unwrap();
+    assert_eq!(all.iter().filter(|e| e.kind == EventType::AgentMessage).count(), 2);
 }
 
 #[tokio::test]

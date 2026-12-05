@@ -364,10 +364,15 @@ impl Terminals {
         }
         // SAFETY: only async-signal-safe calls between fork and exec. Standard
         // input is already the terminal here: make it this new session's.
+        // Your shells and what you run in them: not in the host's own memory group.
+        let group = crate::cgroups::shared("terminals");
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
                 if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                     return Err(std::io::Error::last_os_error());
+                }
+                if let Some(g) = &group {
+                    g.join();
                 }
                 Ok(())
             });

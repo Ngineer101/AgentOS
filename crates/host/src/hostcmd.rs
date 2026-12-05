@@ -362,6 +362,16 @@ pub async fn run(plan: &Plan) -> Outcome {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    // What an agent asked to run (a build, say) is not in the host's own memory group.
+    if let Some(group) = crate::cgroups::shared("commands") {
+        // SAFETY: only async-signal-safe calls (open, write, close) between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                group.join();
+                Ok(())
+            });
+        }
+    }
     let name = &plan.argv[0];
     let mut child = match cmd.spawn() {
         Ok(c) => c,

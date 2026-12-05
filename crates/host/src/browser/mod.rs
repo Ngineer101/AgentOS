@@ -809,10 +809,15 @@ impl Browsers {
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DISPLAY");
         let (ci, co) = (pipes.child_in.as_raw_fd(), pipes.child_out.as_raw_fd());
-        // SAFETY: only async-signal-safe calls (dup2, prctl) between fork and exec.
+        // A memory group of its own: a browser that eats the memory goes alone.
+        let group = crate::cgroups::shared(&format!("browser_{workspace_id}"));
+        // SAFETY: only async-signal-safe calls (dup2, prctl, open, write) between fork and exec.
         unsafe {
             cmd.pre_exec(move || {
                 Pipes::install_in_child(ci, co)?;
+                if let Some(g) = &group {
+                    g.join();
+                }
                 // It goes when the host does, even if the host is killed.
                 #[cfg(target_os = "linux")]
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
@@ -917,15 +922,21 @@ impl Browsers {
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
-            // SAFETY: only an async-signal-safe call (prctl) between fork and exec.
+            let group = crate::cgroups::shared(&format!("browser_{ws}"));
+            // SAFETY: only async-signal-safe calls (prctl, open, write) between fork and exec.
             #[cfg(target_os = "linux")]
             unsafe {
-                cmd.pre_exec(|| {
+                cmd.pre_exec(move || {
                     // Its proxy is this host's: it closes, as you would close it, when the host goes.
                     libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    if let Some(g) = &group {
+                        g.join();
+                    }
                     Ok(())
                 });
             }
+            #[cfg(not(target_os = "linux"))]
+            let _ = group;
             let child = cmd.spawn().with_context(|| format!("could not run {}", bin.display()))?;
             let pid = child.id().ok_or_else(|| anyhow!("the browser quit at once"))?;
             anyhow::Ok((child, Arc::new(Window { pid, blocked: Mutex::default(), _proxy: proxy })))

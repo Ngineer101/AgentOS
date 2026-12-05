@@ -335,3 +335,47 @@ async fn only_so_many_messages_wait() {
     send(&host, &sid, "room", "fits");
     host.sessions.end(&sid).await.unwrap();
 }
+
+/// After a restart a session with nothing to do keeps no agent running: it
+/// is idle as before, and its agent starts (picking the conversation up)
+/// with the first thing asked of it.
+#[tokio::test]
+async fn an_idle_session_starts_its_agent_again_only_when_needed() {
+    let resumings = |ev: &[Event]| ev.iter().filter(|e| e.kind == EventType::SessionState && e.payload["reason"] == "resuming").count();
+    let dir = tempdir();
+    let host = open(dir.path());
+    let sid = session(&host).await;
+    send(&host, &sid, "p0", "hello");
+    until(&host, &sid, "the first turn", |s, ev| idle(s) && turn_ends(ev) == 1).await;
+    host.ctx.set_stopping();
+    host.sessions.shutdown_and_wait(Duration::from_secs(10)).await;
+    drop(host);
+
+    let host = open(dir.path());
+    assert_eq!(host.sessions.resume_all().unwrap(), 1);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let before = events(&host, &sid);
+    assert!(idle(&get(&host, &sid)), "idle, as it was left");
+    assert_eq!(resumings(&before), 0, "its agent was started with nothing to do");
+    assert!(host.sessions.handle(&sid).is_some(), "it takes messages");
+
+    send(&host, &sid, "p1", "again");
+    let ev = until(&host, &sid, "the next turn", |s, ev| idle(s) && turn_ends(ev) == 2).await;
+    assert_eq!(resumings(&ev), 1);
+    assert_eq!(replies(&ev).last().map(String::as_str), Some("echo: again"));
+    // Its first turn is not in the log a second time.
+    assert_eq!(replies(&ev).iter().filter(|r| *r == "echo: hello").count(), 1);
+
+    // Waiting again after another restart, it stops with the host without ever starting.
+    host.ctx.set_stopping();
+    host.sessions.shutdown_and_wait(Duration::from_secs(10)).await;
+    drop(host);
+    let host = open(dir.path());
+    assert_eq!(host.sessions.resume_all().unwrap(), 1);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    host.ctx.set_stopping();
+    host.sessions.shutdown_and_wait(Duration::from_secs(10)).await;
+    assert_eq!(host.sessions.live_count(), 0, "a waiting session did not stop with the host");
+    assert!(idle(&get(&host, &sid)));
+    assert_eq!(resumings(&events(&host, &sid)), 1);
+}

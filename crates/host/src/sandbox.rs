@@ -528,6 +528,9 @@ pub fn agent_env(cfg: &HostConfig, agent: &AgentSpec, temp_dir: &Path) -> Vec<(S
 pub struct Launch {
     pub child: Child,
     pub settings_path: Option<PathBuf>,
+    /// The memory group the agent and everything it runs are in, when the
+    /// host keeps them (see [`crate::cgroups`]).
+    pub group: Option<crate::cgroups::Group>,
 }
 
 /// Start the agent inside the sandbox.
@@ -537,6 +540,7 @@ pub fn launch_sandboxed(
     policy: &SandboxPolicy,
     http_port: u16,
     socks_port: u16,
+    group: Option<crate::cgroups::Group>,
 ) -> Result<Launch> {
     let h = health(cfg);
     if !h.ok {
@@ -584,10 +588,14 @@ pub fn launch_sandboxed(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    let in_group = group.clone();
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             // Own process group, so ending a session kills the whole tree.
             libc::setpgid(0, 0);
+            if let Some(g) = &in_group {
+                g.join();
+            }
             Ok(())
         });
     }
@@ -595,6 +603,7 @@ pub fn launch_sandboxed(
     Ok(Launch {
         child,
         settings_path: Some(settings_path),
+        group,
     })
 }
 
@@ -605,6 +614,7 @@ pub fn launch_unsandboxed_fake(
     agent: &AgentSpec,
     policy: &SandboxPolicy,
     http_port: u16,
+    group: Option<crate::cgroups::Group>,
 ) -> Result<Launch> {
     assert_eq!(
         agent.kind,
@@ -626,15 +636,20 @@ pub fn launch_unsandboxed_fake(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    let in_group = group.clone();
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             libc::setpgid(0, 0);
+            if let Some(g) = &in_group {
+                g.join();
+            }
             Ok(())
         });
     }
     Ok(Launch {
         child: cmd.spawn().context("start fake agent")?,
         settings_path: None,
+        group,
     })
 }
 
