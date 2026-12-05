@@ -1,0 +1,47 @@
+crates/host/src/agents.rs
+  s_6b8bb5953c6ed8::t_d3bf496ac5d6d9 647-648,675-707,710,823-831,868-871,875-889
+crates/host/src/login.rs
+  s_6b8bb5953c6ed8::t_fd4c8a7445e80b 46-47,49-52,55-57,97-108,115-116,134-135,137,140-143,146,177-181,196-197,200-201,394,407,427-429,496-499,607-616
+crates/host/src/session.rs
+  s_6b8bb5953c6ed8::t_77de34a2010a17 2797-2803
+crates/host/tests/login_core.rs
+  s_6b8bb5953c6ed8::t_b22152c3ef1310 227-228,270-354
+crates/proto/src/lib.rs
+  s_6b8bb5953c6ed8::t_5b25f432fe7670 80-83
+crates/proto/src/login.rs
+  s_6b8bb5953c6ed8::t_0e45362e792aff 42-59,74-76
+desktop/src/model.rs
+  s_6b8bb5953c6ed8::t_defa313c76262c 2061-2067,2078-2081,3410-3414
+desktop/src/session.rs
+  s_6b8bb5953c6ed8::t_e43cf1a6e44604 1950-1962
+desktop/src/settings.rs
+  s_6b8bb5953c6ed8::t_fdaf7a46c50fa2 958-961,966-970,975,980,982,985,989,995,998,1012
+desktop/src/tests.rs
+  s_6b8bb5953c6ed8::t_0e227c75dc2bb6 6008,6014-6056
+ios/AgentHost/App/AppModel+AgentLogin.swift
+  s_6b8bb5953c6ed8::t_26a66db6fee70c 29,31-34
+ios/AgentHost/Core/AgentLoginModels.swift
+  s_6b8bb5953c6ed8::t_0a7e76bf98c5e7 46-48,54-55,63
+ios/AgentHost/Core/Transcript.swift
+  s_6b8bb5953c6ed8::t_e5e2429c1ae0b1 85-86,101,461
+ios/AgentHost/Views/AgentSignInView.swift
+  s_6b8bb5953c6ed8::t_a5a7138ccad477 28-29,92,104,108-109,120,123-139,148,152-153,184,202
+ios/AgentHost/Views/SessionView.swift
+  s_6b8bb5953c6ed8::t_c5bb23eecbbece 1165,1182-1189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5028e47edad469e11e2af6dff5e4c58436f3d7d6",
+  "prompts": {},
+  "sessions": {
+    "s_6b8bb5953c6ed8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_6b8bb5953c6ed8",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
