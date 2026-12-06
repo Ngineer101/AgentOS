@@ -1,6 +1,6 @@
 import Foundation
 
-// Workspace memory (`memory.*`, protocol 26): a living Markdown notebook of
+// Workspace memory (`memory.*`, protocol 27): a living Markdown notebook of
 // timeless project knowledge (one short Brief plus Topic Pages) shared across
 // all agents in a workspace, with auto-consolidation and a reversible changelog.
 // Mirrors `crates/proto/src/memory.rs`.
@@ -15,7 +15,7 @@ extension RPC {
     static let nMemoryChanged = "memory.changed"
 
     /// Hosts on this protocol version or newer support the memory notebook.
-    static let memoryProtocolVersion: UInt32 = 26
+    static let memoryProtocolVersion: UInt32 = 27
     static let briefSlug = "brief"
     static let maxBriefText = 3_500
     static let maxTopicText = 6_000

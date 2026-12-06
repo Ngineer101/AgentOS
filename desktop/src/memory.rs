@@ -1,4 +1,4 @@
-//! Workspace memory (protocol 26): a living Markdown notebook of timeless
+//! Workspace memory (protocol 27): a living Markdown notebook of timeless
 //! project knowledge (one short `brief` page plus Topic Pages) shared by every
 //! agent in a workspace, maintained via immediate in-session updates and
 //! automatic background consolidation, with a reversible changelog.
@@ -198,9 +198,9 @@ pub fn is_write_call(e: &Event) -> bool {
 }
 
 impl App {
-    /// The host supports the workspace memory notebook (protocol 26).
+    /// The host supports the workspace memory notebook (protocol 27).
     pub fn host_has_memory(&self) -> bool {
-        self.info.as_ref().is_some_and(|i| i.protocol_version >= 26)
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 27)
     }
 
     fn mem_call(&mut self, tag: MemTag, method: &'static str, params: Value) {

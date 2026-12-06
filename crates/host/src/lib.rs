@@ -9,6 +9,7 @@ pub mod api;
 pub mod audit;
 pub mod bus;
 pub mod cgroups;
+pub mod check;
 pub mod config;
 pub mod automations;
 pub mod browser;
@@ -60,6 +61,7 @@ pub async fn start(host: Arc<Host>) -> anyhow::Result<tokio::task::JoinHandle<()
     let socket = host.ctx.cfg.socket_path.clone();
     api::ensure_no_other_host(&socket).await?;
     let gw = mcp::Gateway::start(host.ctx.clone(), host.secrets.clone(), &host.sessions, host.browsers.clone()).await?;
+    gw.set_automations(host.automations.clone());
     let _ = host.ctx.gateway.set(gw.clone());
     let _ = host.connectors.set(Arc::new(gw));
     let remote = remote::Remote::new(&host)?;

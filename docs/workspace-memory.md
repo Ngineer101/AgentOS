@@ -286,7 +286,7 @@ right away.
      `memory_state.last_consolidated_at` is updated, and `memory.changed` is
      published.
 
-## Protocol (26)
+## Protocol (27)
 
 | Method | Params -> Result | Notes |
 |---|---|---|

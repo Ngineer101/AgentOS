@@ -221,7 +221,7 @@ pub const NOTE_CREATE: &str = "note.create";
 pub const NOTE_UPDATE: &str = "note.update";
 pub const NOTE_DELETE: &str = "note.delete";
 
-/// Workspace memory (protocol 26; see [`crate::memory`]). Phones may manage
+/// Workspace memory (protocol 27; see [`crate::memory`]). Phones may manage
 /// it, like notes: memory only reaches an agent as text in a session the user
 /// could prompt anyway.
 pub const MEMORY_PAGES: &str = "memory.pages";

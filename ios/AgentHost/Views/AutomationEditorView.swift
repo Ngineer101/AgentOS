@@ -174,7 +174,7 @@ struct AutomationEditorView: View {
                     GroupHeader("Runs as")
                 } footer: {
                     Text(isNew
-                         ? "A run still going after this long is stopped. Webhook automations, and tools runs may use without asking, are set up on the desktop."
+                         ? "A run still going after this long is stopped. Webhook automations, checks, and tools runs may use without asking, are set up on the desktop. Or ask an agent in a session to set one up."
                          : "A run still going after this long is stopped.")
                 }
 

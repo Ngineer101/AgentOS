@@ -1,4 +1,4 @@
-//! Workspace memory (protocol 26): a living Markdown notebook of timeless
+//! Workspace memory (protocol 27): a living Markdown notebook of timeless
 //! project knowledge shared by every session and agent in a workspace.
 //!
 //! Each workspace holds one short `brief` page (always injected at session

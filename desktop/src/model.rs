@@ -621,6 +621,17 @@ pub enum FileState {
     Failed(String),
 }
 
+/// The text a dictation writes into: the message box, or New Automation's "Describe it".
+macro_rules! dictated {
+    ($s:expr) => {
+        if $s.mic_describe {
+            &mut $s.draft.describe
+        } else {
+            &mut $s.prompt
+        }
+    };
+}
+
 /// The composer's microphone.
 pub enum Mic {
     Idle,
@@ -851,6 +862,8 @@ pub struct App {
     pub next_dictation: u64,
     /// Return was pressed while dictating: send once the last words are in.
     pub send_after_dictation: bool,
+    /// The dictation goes to New Automation's "Describe it", not the message box.
+    pub mic_describe: bool,
     /// Subscription id per subscribed session (to replace it on a resync).
     pub sub_ids: HashMap<String, String>,
     /// Sessions the host says are ahead of us: (its last seq, when we heard).
@@ -1115,6 +1128,7 @@ pub fn init() -> App {
         live: None,
         next_dictation: 0,
         send_after_dictation: false,
+        mic_describe: false,
         sub_ids: HashMap::new(),
         behind: HashMap::new(),
         toasts: vec![],
@@ -2715,11 +2729,13 @@ impl App {
                 match crate::audio::Recorder::start() {
                     Ok(r) => {
                         self.send_after_dictation = false;
+                        // With New Automation open, what is said describes the automation.
+                        self.mic_describe = self.describing();
                         if v.streaming {
                             self.begin_live(r.rate());
                         }
                         self.mic = Mic::Recording(r);
-                        self.prompt.focused = true;
+                        dictated!(self).focused = true;
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -2739,11 +2755,25 @@ impl App {
                             b.send(crate::bridge::ToHost::Transcribe { wav });
                         }
                     }
-                    None if std::mem::take(&mut self.send_after_dictation) => self.send_prompt(),
+                    None if std::mem::take(&mut self.send_after_dictation) => self.send_dictated(),
                     None => self.notice = Some("That was too short to hear anything. Click the microphone, talk, then click it again.".into()),
                 }
             }
             Mic::Transcribing => self.mic = Mic::Transcribing,
+        }
+    }
+
+    /// New Automation is open on a new automation that can be described.
+    pub fn describing(&self) -> bool {
+        self.auto_open && self.draft.id.is_none() && self.host_has_checks()
+    }
+
+    /// What was dictated is complete, and Return (or Set Up) was pressed meanwhile.
+    fn send_dictated(&mut self) {
+        if self.mic_describe {
+            self.describe_automation();
+        } else {
+            self.send_prompt();
         }
     }
 
@@ -2757,11 +2787,11 @@ impl App {
     fn begin_live(&mut self, sample_rate: u32) {
         self.next_dictation += 1;
         let gen = self.next_dictation;
-        let (a, b) = self.prompt.range();
+        let (a, b) = dictated!(self).range();
         if a != b {
-            self.prompt.insert("");
+            dictated!(self).insert("");
         }
-        self.live = Some(LiveDictation { gen, start: self.prompt.range().0, shown: String::new() });
+        self.live = Some(LiveDictation { gen, start: dictated!(self).range().0, shown: String::new() });
         self.live_send(crate::bridge::Live::Begin { gen, sample_rate });
     }
 
@@ -2777,7 +2807,7 @@ impl App {
     /// Put the words heard so far in the composer, in place of the last ones shown.
     pub fn show_live(&mut self, text: &str) {
         let Some(l) = self.live.as_mut() else { return };
-        let t = &self.prompt.text;
+        let t = &(if self.mic_describe { &self.draft.describe } else { &self.prompt }).text;
         // Where the words are: where they were put, unless an edit moved them.
         let start = if t.get(l.start..l.start + l.shown.len()) == Some(l.shown.as_str()) {
             l.start
@@ -2809,17 +2839,17 @@ impl App {
         if s == l.shown && start == l.start {
             return;
         }
-        let (ca, cb) = self.prompt.range();
-        self.prompt.set_selection(start, end);
-        self.prompt.insert(&s);
+        let (ca, cb) = dictated!(self).range();
+        dictated!(self).set_selection(start, end);
+        dictated!(self).insert(&s);
         let new_end = start + s.len();
         // The caret follows the words unless it was put somewhere else.
         if cb < start {
-            self.prompt.set_selection(ca, cb);
+            dictated!(self).set_selection(ca, cb);
         } else if ca > end {
-            self.prompt.set_selection(ca + new_end - end, cb + new_end - end);
+            dictated!(self).set_selection(ca + new_end - end, cb + new_end - end);
         } else {
-            self.prompt.set_caret(start + s.trim_end().len());
+            dictated!(self).set_caret(start + s.trim_end().len());
         }
         l.start = start;
         l.shown = s;
@@ -2836,11 +2866,12 @@ impl App {
             return;
         }
         if send {
-            self.send_prompt();
+            self.send_dictated();
+            return;
         } else if !heard {
             self.notice = Some("No speech was recognised. Try again a little closer to the microphone.".into());
         }
-        self.prompt.focused = true;
+        dictated!(self).focused = true;
     }
 
     /// Stop recording without using it: a live dictation's words come back out.
@@ -2852,10 +2883,10 @@ impl App {
         self.send_after_dictation = false;
         if let Some(l) = self.live.take() {
             self.live_send(crate::bridge::Live::Finish { gen: l.gen, pcm: vec![], cancel: true });
-            let t = &self.prompt.text;
+            let t = &(if self.mic_describe { &self.draft.describe } else { &self.prompt }).text;
             if !l.shown.is_empty() && t.get(l.start..l.start + l.shown.len()) == Some(l.shown.as_str()) {
-                self.prompt.set_selection(l.start, l.start + l.shown.len());
-                self.prompt.insert("");
+                dictated!(self).set_selection(l.start, l.start + l.shown.len());
+                dictated!(self).insert("");
             }
         }
     }
@@ -2872,9 +2903,9 @@ impl App {
             self.notice = Some("No speech was recognised. Try again a little closer to the microphone.".into());
             return;
         }
-        let (start, end) = self.prompt.range();
-        let before = self.prompt.text[..start].chars().last();
-        let after = self.prompt.text[end..].chars().next();
+        let (start, end) = dictated!(self).range();
+        let before = (if self.mic_describe { &self.draft.describe } else { &self.prompt }).text[..start].chars().last();
+        let after = (if self.mic_describe { &self.draft.describe } else { &self.prompt }).text[end..].chars().next();
         let mut s = String::new();
         if before.is_some_and(|c| !c.is_whitespace()) {
             s.push(' ');
@@ -2883,8 +2914,8 @@ impl App {
         if after.is_some_and(|c| !c.is_whitespace()) {
             s.push(' ');
         }
-        self.prompt.insert(&s);
-        self.prompt.focused = true;
+        dictated!(self).insert(&s);
+        dictated!(self).focused = true;
     }
 
     /// Apply everything the bridge has delivered. True if anything changed.
@@ -3203,6 +3234,20 @@ impl App {
                     }
                 }
                 (Tag::SessionFromNote(_), Err(e)) => self.error = Some(format!("Could not start the session: {}", e.message)),
+                // Described in words: the agent is asked at once, and the user watches it work.
+                (Tag::SessionForAutomation(text), Ok(v)) => {
+                    if let Some(s) = parse::<Session>(v) {
+                        let id = s.session_id.clone();
+                        self.upsert_session(s);
+                        self.open_session(&id);
+                        let typed = std::mem::take(&mut self.prompt.text);
+                        self.prompt.replace_text(&text);
+                        self.send_prompt();
+                        self.prompt.replace_text(&typed);
+                        self.refresh(Refresh::Workspaces);
+                    }
+                }
+                (Tag::SessionForAutomation(_), Err(e)) => self.error = Some(format!("Could not start the session: {}", e.message)),
                 (Tag::Memory(mt), r) => self.memory_reply(mt, r),
                 (Tag::Notes, Ok(v)) => {
                     self.notes = parse(v).unwrap_or_default();
@@ -3489,7 +3534,7 @@ impl App {
                     Ok(text) => {
                         self.insert_dictation(&text);
                         if send {
-                            self.send_prompt();
+                            self.send_dictated();
                         }
                     }
                     Err(e) => self.error = Some(format!("Voice input failed: {e}")),
@@ -4504,6 +4549,13 @@ pub struct AutoDraft {
     pub auto_approve: Vec<String>,
     pub max_minutes: TextEdit,
     pub enabled: bool,
+    /// The check's command ([`AutomationCheck`]); blank for none.
+    pub check_cmd: TextEdit,
+    /// Start a run each time the check prints something, even the same thing.
+    pub check_repeat: bool,
+    pub check_seconds: u32,
+    /// New Automation's "Describe it": what the user wants, for an agent to set up.
+    pub describe: TextEdit,
     /// Why the last Save didn't go through.
     pub error: Option<String>,
     pub saving: bool,
@@ -4535,6 +4587,10 @@ impl AutoDraft {
             auto_approve: vec![],
             max_minutes: TextEdit::new("60"),
             enabled: true,
+            check_cmd: TextEdit::new(""),
+            check_repeat: false,
+            check_seconds: DEFAULT_CHECK_SECONDS,
+            describe: TextEdit::new(""),
             error: None,
             saving: false,
         }
@@ -4570,6 +4626,11 @@ impl AutoDraft {
         d.auto_approve = a.auto_approve.clone();
         d.max_minutes = TextEdit::new(a.max_minutes.to_string());
         d.enabled = a.enabled;
+        if let Some(c) = &a.check {
+            d.check_cmd = TextEdit::new(c.command.clone());
+            d.check_repeat = !c.only_when_changed;
+            d.check_seconds = c.timeout_seconds;
+        }
         d
     }
 
@@ -4613,6 +4674,16 @@ pub fn draft_params(d: &AutoDraft, agents: &[AgentStatus]) -> Result<AutomationC
     };
     let max: u32 = d.max_minutes.text.trim().parse().ok().filter(|m| (1..=720).contains(m)).ok_or("The longest a run may take is 1 to 720 minutes.")?;
     let secret = d.secret.text.trim();
+    // A webhook has its filter instead; a check left in the field doesn't go with it.
+    let command = d.check_cmd.text.trim();
+    let check = (!command.is_empty() && !matches!(trigger, AutomationTrigger::Webhook { .. })).then(|| AutomationCheck {
+        command: command.to_string(),
+        timeout_seconds: d.check_seconds,
+        only_when_changed: !d.check_repeat,
+    });
+    if command.len() > MAX_CHECK_COMMAND {
+        return Err(format!("The check is too long: at most {MAX_CHECK_COMMAND} characters."));
+    }
     Ok(AutomationCreateParams {
         name,
         workspace_id,
@@ -4624,7 +4695,19 @@ pub fn draft_params(d: &AutoDraft, agents: &[AgentStatus]) -> Result<AutomationC
         max_minutes: Some(max),
         enabled: d.enabled,
         webhook_secret: (matches!(trigger, AutomationTrigger::Webhook { .. }) && !secret.is_empty()).then(|| secret.to_string()),
+        check,
     })
+}
+
+/// What the agent is asked when an automation is described in words.
+pub fn setup_prompt(want: &str) -> String {
+    format!(
+        "Set up an automation for me with the agenthost__create_automation tool. What I want:\n\n{want}\n\n\
+         Work out the schedule, the prompt and whether it needs a check from that and from this repository \
+         (how its CI, tests and tools are run) rather than asking me. If it only has work some of the time, give it a \
+         check and try the check's command first. Ask me only about what is really open, then propose it: I will see \
+         all of it and approve it."
+    )
 }
 
 /// `automation.update` params with only what changed from `a`. `remove_secret` clears the
@@ -4659,6 +4742,10 @@ pub fn update_diff(a: &Automation, p: &AutomationCreateParams, remove_secret: bo
     }
     if p.max_minutes.is_some_and(|m| m != a.max_minutes) {
         u.max_minutes = p.max_minutes;
+    }
+    if a.check != p.check {
+        // An empty command takes the check away.
+        u.check = Some(p.check.clone().unwrap_or(AutomationCheck { command: String::new(), timeout_seconds: DEFAULT_CHECK_SECONDS, only_when_changed: true }));
     }
     u.webhook_secret = match (&p.webhook_secret, remove_secret) {
         (Some(s), _) => Some(s.clone()),
@@ -4699,6 +4786,51 @@ impl App {
     /// The host has automations (protocol 5).
     pub fn host_has_automations(&self) -> bool {
         self.info.as_ref().is_some_and(|i| i.protocol_version >= 5)
+    }
+
+    /// The host has checks, and agents there can set automations up (protocol 26).
+    pub fn host_has_checks(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 26)
+    }
+
+    /// New Automation's "Describe it": start a session in the chosen workspace whose
+    /// agent works out the schedule, the check and the prompt, and asks before creating it.
+    pub fn describe_automation(&mut self) {
+        // Still dictating it: stop the microphone, and go on once the last words are in.
+        if self.mic_describe {
+            match self.mic {
+                Mic::Recording(_) => {
+                    self.send_after_dictation = true;
+                    self.mic_press();
+                    return;
+                }
+                Mic::Transcribing => {
+                    self.send_after_dictation = true;
+                    return;
+                }
+                Mic::Idle => {}
+            }
+        }
+        let want = self.draft.describe.text.trim().to_string();
+        if want.is_empty() {
+            self.draft.error = Some("Say what should happen, and when.".into());
+            return;
+        }
+        let agents = self.info.as_ref().map(|i| i.agents.clone()).unwrap_or_default();
+        let (Some(ws), Some(login)) = (self.draft.workspace.clone(), self.draft.login.as_deref().and_then(|k| agents.iter().find(|a| login_key(a) == k))) else {
+            self.draft.error = Some("Pick the workspace and the agent first.".into());
+            return;
+        };
+        if !login.available {
+            self.draft.error = Some(format!("{} isn't ready: {}", login.label(), login.problem.clone().unwrap_or_else(|| "unavailable".into())));
+            return;
+        }
+        let mut params = json!({"workspace_id": ws, "agent": login.agent, "title": "Set up an automation"});
+        if let Some(id) = &login.profile_id {
+            params["profile_id"] = json!(id);
+        }
+        self.call(Tag::SessionForAutomation(setup_prompt(&want)), m::SESSION_CREATE, params);
+        self.close_automation_editor();
     }
 
     pub fn automation(&self, id: &str) -> Option<&Automation> {
@@ -4758,6 +4890,11 @@ impl App {
     }
 
     pub fn close_automation_editor(&mut self) {
+        if self.mic_describe {
+            // A description being dictated goes with the editor.
+            self.mic_cancel();
+            self.send_after_dictation = false;
+        }
         self.auto_open = false;
         self.menu = None;
     }

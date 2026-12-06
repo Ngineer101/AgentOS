@@ -1376,6 +1376,7 @@ fn dont_ask_again_is_offered_only_where_settings_could_allow_it() {
     assert!(!offered("force-push-approval"), "a force-push always asks");
     assert!(!offered("install-approval"), "installing always asks");
     assert!(offered("command-approval"), "a command offers its prefix");
+    assert!(!offered("approval-automation"), "an automation is agreed to one at a time");
     assert!(!offered("session"), "a connector's tool has its own policies");
     // Pushes already run unasked in the base demo: nothing to offer.
     let mut app = demo("push-approval");
@@ -1507,6 +1508,53 @@ fn schedule_presets_build_cron_and_read_back() {
     for other in ["*/15 * * * *", "@daily", "0 9 1 6 *", "0 9 * * 1,3", "0 9-17 * * *", "nonsense"] {
         assert_eq!(preset_of(other).0, Preset::Custom, "{other}");
     }
+}
+
+#[test]
+fn a_check_is_part_of_the_editor_and_an_automation_can_be_described() {
+    use model::{draft_params, update_diff, TriggerKind};
+    let mut app = demo("automation-check");
+    let ci = app.automation("auto_ci").unwrap().clone();
+    let check = ci.check.clone().unwrap();
+    // Editing shows the check; saving nothing new sends nothing.
+    app.edit_automation("auto_ci");
+    assert_eq!((app.draft.check_cmd.text.as_str(), app.draft.check_repeat), (check.command.as_str(), false));
+    let p = draft_params(&app.draft, &agents_of(&app)).unwrap();
+    assert_eq!(p.check, Some(check.clone()));
+    assert_eq!(update_diff(&ci, &p, false), AutomationUpdateParams { automation_id: "auto_ci".into(), ..Default::default() });
+    // A changed command or switch goes as the whole check; a cleared one as an empty command.
+    app.draft.check_repeat = true;
+    let p = draft_params(&app.draft, &agents_of(&app)).unwrap();
+    assert_eq!(update_diff(&ci, &p, false).check, Some(AutomationCheck { only_when_changed: false, ..check.clone() }));
+    app.draft.check_cmd.replace_text("  ");
+    let p = draft_params(&app.draft, &agents_of(&app)).unwrap();
+    assert_eq!(p.check, None);
+    assert_eq!(update_diff(&ci, &p, false).check.map(|c| c.command), Some(String::new()));
+    // A webhook has its filter: a check left in the field doesn't go with it.
+    app.draft.check_cmd.replace_text("true");
+    app.draft_set_trigger(TriggerKind::Webhook);
+    app.draft.secret.replace_text("s3cret");
+    assert_eq!(draft_params(&app.draft, &agents_of(&app)).unwrap().check, None);
+
+    // Described in words: nothing to fill in but what is wanted.
+    app.new_automation();
+    app.describe_automation();
+    assert_eq!(app.draft.error.as_deref(), Some("Say what should happen, and when."));
+    assert!(app.auto_open);
+    app.draft.describe.replace_text("Every morning, tidy the changelog.");
+    app.describe_automation();
+    assert!(!app.auto_open, "the session takes over");
+    let prompt = model::setup_prompt("Every morning, tidy the changelog.");
+    assert!(prompt.contains("agenthost__create_automation") && prompt.contains("Every morning, tidy the changelog."));
+    // The new session opens and is asked at once; what was being typed elsewhere stays.
+    let mut s = app.sessions.first().unwrap().clone();
+    s.session_id = "ses_setup".into();
+    app.prompt.replace_text("half a thought");
+    app.apply(bridge::FromHost::Reply { tag: bridge::Tag::SessionForAutomation(prompt.clone()), result: Ok(serde_json::to_value(&s).unwrap()) });
+    assert_eq!(app.screen, Screen::Session("ses_setup".into()));
+    let pending = &app.transcripts["ses_setup"].pending;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].payload["text"], prompt.as_str());
 }
 
 #[test]
@@ -1804,7 +1852,10 @@ fn automation_screens_lay_out_and_click_through() {
         ui.frame(0.016);
         ui
     };
-    let scenes: [(&str, &[&str]); 10] = [
+    let scenes: [(&str, &[&str]); 13] = [
+        ("automation-check", &["auto-auto_ci", "check", "check-command", "last-check", "runs"]),
+        ("automation-edit-check", &["check-editor", "auto-check", "check-repeat", "auto-prompt"]),
+        ("automation-describe", &["describe", "auto-describe", "describe-mic", "describe-go", "auto-name", "check-editor", "auto-check"]),
         ("automations", &["nav-automations", "automation-list", "auto-auto_deps", "auto-enabled-auto_deps", "automation-detail", "run-now", "edit-automation", "runs", "run-run_d3", "run-run_d1", "ses_r3"]),
         ("automations-webhook", &["webhook", "webhook-url", "copy-url", "rotate-url", "last-delivery"]),
         ("automations-empty", &["empty-new-automation"]),
@@ -7104,4 +7155,42 @@ fn home_shows_what_needs_you_and_the_numbers() {
     ui.update(|s, tx| commands::run(s, Cmd::Home, tx));
     ui.frame(0.016);
     assert!(state(&mut ui, &|s| s.screen == Screen::Home));
+}
+
+/// New Automation's "Describe it" takes dictation like the message box: the words go into
+/// it, not the composer behind the sheet, and Set Up waits for the last of them.
+#[test]
+fn an_automation_can_be_described_by_voice() {
+    use model::{LiveDictation, Mic};
+    let live = |gen: u64, done: bool, text: &str| bridge::FromHost::LiveText { gen, done, result: Ok(text.to_string()) };
+    let mut app = demo("automation-check");
+    app.prompt.replace_text("half a thought");
+    app.new_automation();
+    assert!(app.describing());
+    // As the microphone button leaves it once the recorder runs.
+    app.mic_describe = true;
+    app.live = Some(LiveDictation { gen: 1, start: 0, shown: String::new() });
+    app.apply(live(1, false, "every five minutes"));
+    app.apply(live(1, false, "Every five minutes, check CI"));
+    assert_eq!(app.draft.describe.text, "Every five minutes, check CI");
+    assert_eq!(app.prompt.text, "half a thought", "the message box is left alone");
+    // Set Up while the last words are on their way: it waits, then goes with all of them.
+    app.mic = Mic::Transcribing;
+    app.describe_automation();
+    assert!(app.send_after_dictation && app.auto_open);
+    app.apply(live(1, true, "Every five minutes, check CI on main and fix it if it failed."));
+    assert!(!app.auto_open && matches!(app.mic, Mic::Idle) && !app.send_after_dictation);
+    assert_eq!(app.draft.describe.text, "Every five minutes, check CI on main and fix it if it failed.");
+    assert_eq!(app.prompt.text, "half a thought");
+
+    // A recording that is transcribed afterwards (an older host) lands there too.
+    app.new_automation();
+    app.mic_describe = true;
+    app.mic = Mic::Transcribing;
+    app.apply(bridge::FromHost::Transcribed(Ok("Tidy the changelog every Monday.".into())));
+    assert_eq!(app.draft.describe.text, "Tidy the changelog every Monday.");
+    assert!(app.auto_open);
+    // An existing automation's editor has nothing to describe: dictation is the composer's.
+    app.edit_automation("auto_ci");
+    assert!(!app.describing());
 }

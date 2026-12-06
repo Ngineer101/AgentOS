@@ -577,7 +577,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
         }
         Cmd::Dictate => {
-            if session.as_ref().is_some_and(|x| !x.state.is_terminal()) {
+            if s.describing() || session.as_ref().is_some_and(|x| !x.state.is_terminal()) {
                 s.mic_press();
             }
         }

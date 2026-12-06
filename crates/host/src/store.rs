@@ -474,6 +474,11 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("workspaces", "memory", "TEXT"),
     // How much the session asks first (`ApprovalMode`); null is `ask`.
     ("sessions", "approval_mode", "TEXT"),
+    // An automation's check (`AutomationCheck`), what became of the latest
+    // one (`CheckStatus`), and the hash of the output that last started a run.
+    ("automations", "check_cmd", "TEXT"),
+    ("automations", "check_status", "TEXT"),
+    ("automations", "check_hash", "TEXT"),
     // Hosts you let this session reach (`Session::allowed_hosts`), JSON.
     ("sessions", "allowed_hosts", "TEXT"),
 ];
@@ -1800,7 +1805,9 @@ pub struct AutomationRow {
     pub last_delivery: Option<WebhookDelivery>,
 }
 
-const AUTO_COLS: &str = "automation_id, name, enabled, workspace_id, agent, profile_id, prompt, trigger, auto_approve, max_minutes, hook_id, next_run_at, last_delivery, created_at, updated_at";
+const AUTO_COLS: &str = "automation_id, name, enabled, workspace_id, agent, profile_id, prompt, trigger, auto_approve, max_minutes, hook_id, next_run_at, last_delivery, created_at, updated_at, check_cmd";
+/// Read with an automation, written only by [`Store::automation_set_check`].
+const AUTO_SELECT: &str = "automation_id, name, enabled, workspace_id, agent, profile_id, prompt, trigger, auto_approve, max_minutes, hook_id, next_run_at, last_delivery, created_at, updated_at, check_cmd, check_status";
 
 fn row_automation(r: &Row) -> rusqlite::Result<AutomationRow> {
     Ok(AutomationRow {
@@ -1821,6 +1828,8 @@ fn row_automation(r: &Row) -> rusqlite::Result<AutomationRow> {
             schedule_text: None,
             last_run: None,
             webhook: None,
+            check: r.get::<_, Option<String>>(15)?.map(|s| json_parse(&s)).transpose()?,
+            check_status: r.get::<_, Option<String>>(16)?.map(|s| json_parse(&s)).transpose()?,
         },
         hook_id: r.get(10)?,
         last_delivery: r.get::<_, Option<String>>(12)?.map(|s| json_parse(&s)).transpose()?,
@@ -1937,12 +1946,12 @@ impl Store {
         let a = &row.automation;
         self.db().execute(
             &format!(
-                "INSERT INTO automations ({AUTO_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                "INSERT INTO automations ({AUTO_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                  ON CONFLICT(automation_id) DO UPDATE SET name = excluded.name, enabled = excluded.enabled,
                  workspace_id = excluded.workspace_id, agent = excluded.agent, profile_id = excluded.profile_id,
                  prompt = excluded.prompt, trigger = excluded.trigger, auto_approve = excluded.auto_approve,
                  max_minutes = excluded.max_minutes, hook_id = excluded.hook_id, next_run_at = excluded.next_run_at,
-                 last_delivery = excluded.last_delivery, updated_at = excluded.updated_at"
+                 last_delivery = excluded.last_delivery, updated_at = excluded.updated_at, check_cmd = excluded.check_cmd"
             ),
             params![
                 a.automation_id,
@@ -1959,29 +1968,53 @@ impl Store {
                 a.next_run_at,
                 row.last_delivery.as_ref().map(serde_json::to_string).transpose()?,
                 a.created_at,
-                a.updated_at
+                a.updated_at,
+                a.check.as_ref().map(serde_json::to_string).transpose()?
             ],
         )?;
         Ok(())
     }
 
+    /// What became of an automation's latest check, and (when it started a
+    /// run) the hash of what it printed. `None` for both forgets them.
+    pub fn automation_set_check(&self, id: &str, status: Option<&CheckStatus>, started_hash: Option<Option<&str>>) -> Result<()> {
+        let status = status.map(serde_json::to_string).transpose()?;
+        match started_hash {
+            Some(h) => self.db().execute(
+                "UPDATE automations SET check_status = ?2, check_hash = ?3 WHERE automation_id = ?1",
+                params![id, status, h],
+            )?,
+            None => self.db().execute("UPDATE automations SET check_status = ?2 WHERE automation_id = ?1", params![id, status])?,
+        };
+        Ok(())
+    }
+
+    /// The hash of the check output that last started a run.
+    pub fn automation_check_hash(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .db()
+            .query_row("SELECT check_hash FROM automations WHERE automation_id = ?1", params![id], |r| r.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten())
+    }
+
     pub fn automation_get(&self, id: &str) -> Result<Option<AutomationRow>> {
         Ok(self
             .db()
-            .query_row(&format!("SELECT {AUTO_COLS} FROM automations WHERE automation_id = ?1"), params![id], row_automation)
+            .query_row(&format!("SELECT {AUTO_SELECT} FROM automations WHERE automation_id = ?1"), params![id], row_automation)
             .optional()?)
     }
 
     pub fn automation_by_hook(&self, hook_id: &str) -> Result<Option<AutomationRow>> {
         Ok(self
             .db()
-            .query_row(&format!("SELECT {AUTO_COLS} FROM automations WHERE hook_id = ?1"), params![hook_id], row_automation)
+            .query_row(&format!("SELECT {AUTO_SELECT} FROM automations WHERE hook_id = ?1"), params![hook_id], row_automation)
             .optional()?)
     }
 
     pub fn automation_list(&self) -> Result<Vec<AutomationRow>> {
         let db = self.db();
-        let mut st = db.prepare(&format!("SELECT {AUTO_COLS} FROM automations ORDER BY created_at"))?;
+        let mut st = db.prepare(&format!("SELECT {AUTO_SELECT} FROM automations ORDER BY created_at"))?;
         let rows = st.query_map([], row_automation)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }

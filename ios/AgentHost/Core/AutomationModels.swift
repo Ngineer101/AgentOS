@@ -214,6 +214,50 @@ struct WebhookInfoModel: Codable, Hashable {
     }
 }
 
+/// `AutomationCheck` (protocol 26): a shell command the host asks first, as
+/// the user. A run starts only when it prints something. Phones only show
+/// it: the host lets only the desktop set one.
+struct AutomationCheckModel: Codable, Hashable {
+    var command: String
+    var timeoutSeconds: Int?
+    /// Absent means true: the same output doesn't start a second run.
+    var onlyWhenChanged: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case command
+        case timeoutSeconds = "timeout_seconds"
+        case onlyWhenChanged = "only_when_changed"
+    }
+}
+
+/// `CheckStatus`: what became of the latest check.
+struct CheckStatusModel: Codable, Hashable {
+    var at: Int64
+    /// `quiet`, `same`, `busy`, `started` or `failed`.
+    var result: String
+    var detail: String
+    /// Checks in a row that started nothing.
+    var quietCount: Int?
+    var quietSince: Int64?
+
+    var resultLabel: String {
+        switch result {
+        case "quiet": return "Nothing to do"
+        case "same": return "Nothing new"
+        case "busy": return "Still running"
+        case "failed": return "Failed"
+        case "started": return "Started a run"
+        default: return result.capitalized
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case at, result, detail
+        case quietCount = "quiet_count"
+        case quietSince = "quiet_since"
+    }
+}
+
 struct AutomationRunModel: Codable, Hashable, Identifiable {
     var runId: String
     var automationId: String
@@ -268,6 +312,9 @@ struct AutomationModel: Codable, Hashable, Identifiable {
     var nextRunAt: Int64?
     var lastRun: AutomationRunModel?
     var webhook: WebhookInfoModel?
+    /// Asked first; a run starts only when it prints something (protocol 26).
+    var check: AutomationCheckModel?
+    var checkStatus: CheckStatusModel?
 
     var id: String { automationId }
     var tools: [String] { autoApprove ?? [] }
@@ -298,7 +345,8 @@ struct AutomationModel: Codable, Hashable, Identifiable {
         case scheduleText = "schedule_text"
         case nextRunAt = "next_run_at"
         case lastRun = "last_run"
-        case webhook
+        case webhook, check
+        case checkStatus = "check_status"
     }
 }
 

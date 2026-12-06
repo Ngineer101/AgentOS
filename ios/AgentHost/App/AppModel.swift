@@ -159,7 +159,7 @@ final class AppModel: ObservableObject {
     /// then) and kept current by `note.changed`. Not cached. See
     /// AppModel+Notes.swift.
     @Published var notes: [NoteModel]?
-    /// Each workspace's memory notebook (protocol 26: Brief + Topic Pages),
+    /// Each workspace's memory notebook (protocol 27: Brief + Topic Pages),
     /// loaded when its Memory screen is shown and kept current by
     /// `memory.changed`. Not cached. See AppModel+Memory.swift.
     @Published var memoryPages: [String: MemoryPagesResultModel] = [:]

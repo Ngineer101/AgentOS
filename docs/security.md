@@ -107,6 +107,21 @@ system ships) is turned off for Codex but not hidden from it.
   `curloptResolve` (checked before you are asked and again after you
   answer). Your own git config's proxy and certificates are untouched, and
   so are those of the repository the session's worktree came from.
+- **An automation's check** is a shell command the host runs by itself, as
+  you and outside the sandbox, each time the schedule fires. It is yours:
+  only the desktop (admin) can set or change one, an automation that has one
+  can't be edited or deleted from a phone (Run Now works there, as it asks
+  the command unchanged), and it is in the audit log
+  when it is set and when it fails. An agent can propose an automation with
+  a check (`agenthost__create_automation`), but you see the exact command
+  and only the desktop can approve it; a run of an automation can't propose
+  one at all. A session can't change the command, but it may be able to
+  change files in the workspace: write checks that call programs on your
+  `PATH` (`gh`, `curl`, `jq`), not scripts or build files from the project,
+  which would then run unsandboxed whatever an agent last wrote there. The
+  repository's git hooks and fsmonitor never run in a check. What the check
+  prints goes into the run's prompt, marked as data that may come from
+  outside.
 - **Any other command that needs your logins** (`gh pr edit`,
   `gh issue create`, a deploy CLI) goes through `agenthost__run_command`: you
   see the exact argument list and its input, and the host runs it as you in

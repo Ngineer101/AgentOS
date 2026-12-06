@@ -280,6 +280,9 @@ struct AutomationDetailView: View {
             }
             statusSection(a)
             triggerSection(a)
+            if let check = a.check {
+                checkSection(check, a.checkStatus)
+            }
             Section(caps: "Prompt") {
                 Text(a.prompt)
                     .textSelection(.enabled)
@@ -356,6 +359,39 @@ struct AutomationDetailView: View {
             Text(a.isRunning
                  ? "A run is going. Run Now is available again when it ends."
                  : "Run Now starts a run at once.")
+        }
+    }
+
+    /// The check and what became of the latest one. Checks that find nothing
+    /// leave no runs, so this is where they show.
+    private func checkSection(_ check: AutomationCheckModel, _ status: CheckStatusModel?) -> some View {
+        Section {
+            Text(check.command)
+                .font(.footnote.monospaced())
+                .textSelection(.enabled)
+                .padding(.vertical, 2)
+            if let st = status {
+                VStack(alignment: .leading, spacing: 2) {
+                    LabeledContent("Last check", value: "\(st.resultLabel) · \(shortAge(st.at))")
+                    if st.result == "failed", !st.detail.isEmpty {
+                        Text(st.detail)
+                            .font(.footnote)
+                            .foregroundStyle(Palette.red)
+                            .lineLimit(4)
+                    }
+                    if let n = st.quietCount, n > 1 {
+                        Text("\(n) checks without starting a run")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                LabeledContent("Last check", value: "Not asked yet")
+            }
+        } header: {
+            GroupHeader("Check first")
+        } footer: {
+            Text("Asked each time, on the computer, as you. A run starts only when it prints something. Set up on the desktop.")
         }
     }
 

@@ -103,6 +103,8 @@ pub enum Tag {
     NoteAction { what: String },
     /// `session.create` from a note: the new session's composer gets the note's text.
     SessionFromNote(String),
+    /// `session.create` for an automation described in words: the new session is sent this.
+    SessionForAutomation(String),
     /// `terminal.list`.
     Terminals,
     /// `session.changes` of this session.

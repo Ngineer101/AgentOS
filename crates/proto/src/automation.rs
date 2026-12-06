@@ -8,6 +8,14 @@ use serde::{Deserialize, Serialize};
 /// Host tools an automation may let its runs use without asking.
 pub const AUTO_APPROVABLE: &[&str] = &["create_pull_request", "git_push"];
 
+/// Longest check command an automation may hold.
+pub const MAX_CHECK_COMMAND: usize = 4_000;
+/// How long a check may take unless it says otherwise, and at most.
+pub const DEFAULT_CHECK_SECONDS: u32 = 60;
+pub const MAX_CHECK_SECONDS: u32 = 300;
+/// Where a prompt gets what its automation's check printed.
+pub const CHECK_OUTPUT_FIELD: &str = "{{check.output}}";
+
 /// Longest prompt an automation may hold.
 pub const MAX_AUTOMATION_PROMPT: usize = 20_000;
 
@@ -38,6 +46,52 @@ real work, leave it out and say why.",
 remove dead code you're sure is unused. Commit on this branch, push it and open a pull request with a short summary.",
     ),
 ];
+
+/// A command that decides whether a run is worth starting, so that a
+/// schedule can look often without asking an agent every time.
+///
+/// It runs when the schedule fires (or on "Run Now"), by `sh -c`, in the
+/// workspace's folder, as the user and outside the sandbox (so the user's
+/// logins work: `gh`, cloud CLIs). What it prints to standard output is the
+/// answer: nothing means there is nothing to do and no session starts;
+/// anything else starts a run, with the output given to the agent (where the
+/// prompt says `{{check.output}}`, or after it). A non-zero exit or running
+/// out of time is a failed check, and starts nothing.
+///
+/// Only the desktop (admin) may set one: it is code that runs unattended.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AutomationCheck {
+    pub command: String,
+    /// Seconds it may take (default 60, at most 300).
+    #[serde(default = "default_check_seconds")]
+    pub timeout_seconds: u32,
+    /// Start a run only when the output differs from the output that started
+    /// the last one, so something that stays broken is looked at once, not
+    /// every time the schedule fires.
+    #[serde(default = "yes")]
+    pub only_when_changed: bool,
+}
+
+fn default_check_seconds() -> u32 {
+    DEFAULT_CHECK_SECONDS
+}
+
+/// What became of an automation's latest check.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CheckStatus {
+    pub at: i64,
+    /// `quiet` (it printed nothing), `same` (what it printed already started
+    /// a run), `busy` (a run was still going, so it wasn't asked), `started`
+    /// (a run), `failed`.
+    pub result: String,
+    pub detail: String,
+    /// Checks in a row, this one included, that started nothing.
+    #[serde(default)]
+    pub quiet_count: u32,
+    /// When the first of those ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_since: Option<i64>,
+}
 
 /// What starts an automation's runs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -168,6 +222,12 @@ pub struct Automation {
     pub last_run: Option<AutomationRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook: Option<WebhookInfo>,
+    /// Asked first, on a schedule or "Run Now": a run starts only when it
+    /// prints something (protocol 26).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<AutomationCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_status: Option<CheckStatus>,
 }
 
 /// Why a run started.
@@ -192,8 +252,8 @@ pub enum RunOutcome {
     Cancelled,
     /// Stopped after `max_minutes`.
     TimedOut,
-    /// Never started: the previous run was still going, or the time was
-    /// missed by too much.
+    /// Never started: the previous run was still going, the time was
+    /// missed by too much, or (on "Run Now") the check found nothing to do.
     Skipped,
 }
 
@@ -226,8 +286,8 @@ pub struct AutomationRun {
     pub detail: Option<String>,
 }
 
-/// `automation.create`. A webhook trigger or a non-empty `auto_approve`
-/// needs the desktop (admin).
+/// `automation.create`. A webhook trigger, a non-empty `auto_approve` or a
+/// `check` needs the desktop (admin).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AutomationCreateParams {
     pub name: String,
@@ -247,6 +307,8 @@ pub struct AutomationCreateParams {
     /// webhook secret, a bearer token). Write-only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<AutomationCheck>,
 }
 
 fn yes() -> bool {
@@ -279,6 +341,9 @@ pub struct AutomationUpdateParams {
     /// `Some("")` removes the stored secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_secret: Option<String>,
+    /// A check with an empty command removes the check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<AutomationCheck>,
     /// Give the webhook a new URL (the old one stops working).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rotate_webhook: bool,

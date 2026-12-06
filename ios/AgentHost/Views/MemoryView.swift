@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Workspace memory notebook (protocol 26): Brief + Topic Pages, background
+// Workspace memory notebook (protocol 27): Brief + Topic Pages, background
 // consolidation, and a reversible changelog.
 
 @MainActor

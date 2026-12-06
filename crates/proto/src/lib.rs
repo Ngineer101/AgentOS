@@ -80,11 +80,16 @@ pub use types::*;
 /// 25: OpenCode signs in from any device with an API key
 /// (`AgentLogin::answer`); a turn that failed for want of a login says
 /// whether it can be signed in from the app (`sign_in` on its `turn.end`).
-/// 26: workspace memory notebook (`memory.pages`, `memory.page_save`,
+/// 26: an automation can ask a command first and start a run only when it
+/// prints something (`Automation::check`, `Automation::check_status`); an
+/// approval may be for the desktop only (`desktop_only` in its arguments),
+/// as the one for an automation an agent asks to create is when it has a
+/// check or pre-approved tools.
+/// 27: workspace memory notebook (`memory.pages`, `memory.page_save`,
 /// `memory.page_delete`, `memory.revisions`, `memory.revert`,
 /// `memory.consolidate`), with Brief + Topic Pages, auto-consolidation, and
 /// a reversible changelog.
-pub const PROTOCOL_VERSION: u32 = 26;
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
