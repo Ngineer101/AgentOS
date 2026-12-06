@@ -1,6 +1,6 @@
 //! UniFFI bindings for the AgentOS iOS app.
 //!
-//! The phone does exactly what `agenthost-cli`'s [`remote`] module does
+//! The phone does exactly what `agenthost-client`'s [`remote`] module does
 //! (pairing over `Noise_XXpsk3`, then `Noise_IK` connections through the relay,
 //! then the JSON-RPC client protocol). This crate only adapts that code to a
 //! foreign-language API, so the handshake, framing and protocol exist once,
@@ -23,8 +23,8 @@
 //! fields of [`remote::DeviceState`]). This crate never stores anything; the
 //! app keeps credentials in the iOS Keychain.
 
-use agenthost_cli::remote::{self, Closed, DeviceState};
-use agenthost_cli::Client;
+use agenthost_client::remote::{self, Closed, DeviceState};
+use agenthost_client::Client;
 use agenthost_proto::jsonrpc::RpcError;
 use agenthost_proto::methods;
 use agenthost_proto::tunnel::PairingQr;
@@ -126,7 +126,7 @@ impl AgentHostError {
         }
     }
 
-    /// Classify an error from `agenthost-cli`, keeping close codes and
+    /// Classify an error from `agenthost-client`, keeping close codes and
     /// JSON-RPC errors typed.
     fn from_anyhow(e: anyhow::Error, otherwise: fn(String) -> AgentHostError) -> Self {
         if let Some(c) = e.downcast_ref::<Closed>() {

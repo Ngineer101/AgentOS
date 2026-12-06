@@ -162,7 +162,21 @@ fn on_modifiers(s: &mut App, m: rune::Mods, _: &mut Tx) {
     s.jump_held = held;
 }
 
+#[cfg(test)]
+fn setup_offline(s: &mut App, waker: Waker) {
+    s.image_cache = Some(rune::ImageCache::new(waker));
+}
+
 pub(crate) fn app() -> rune::App<App> {
+    build_app(setup)
+}
+
+#[cfg(test)]
+pub(crate) fn app_offline() -> rune::App<App> {
+    build_app(setup_offline)
+}
+
+fn build_app(setup_fn: fn(&mut App, Waker)) -> rune::App<App> {
     let look = look::Look::current();
     // macOS: content under a transparent titlebar, the traffic lights centred in the 52 pt
     // toolbar band. GNOME keeps the window manager's frame.
@@ -176,7 +190,7 @@ pub(crate) fn app() -> rune::App<App> {
     };
     let families = (sans, mono);
     let mut app = rune::App::new(AppSpec {
-        setup: Some(setup),
+        setup: Some(setup_fn),
         poll: Some(poll),
         on_key: Some(on_key),
         scenes: demo::SCENES,

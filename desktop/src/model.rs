@@ -502,8 +502,6 @@ pub enum ToastAction {
     OpenSettings(Tab),
     /// "Show": open the Browser tab, where a site waits to be allowed or not.
     ShowBrowser,
-    /// "Show": open this workspace's memory, where suggestions wait.
-    ShowMemory(String),
 }
 
 /// A short message over the window that goes by itself (AdwToast, or a floating panel on macOS).
@@ -1906,7 +1904,7 @@ impl App {
 
     /// Pairing finished: keep the keys, and go to the host unless this app is
     /// happily using a local one.
-    fn paired_remotely(&mut self, r: Result<agenthost_cli::remote::DeviceState, String>) {
+    fn paired_remotely(&mut self, r: Result<agenthost_client::remote::DeviceState, String>) {
         match r {
             Ok(st) => {
                 let name = st.host_name.clone();
@@ -3023,7 +3021,6 @@ impl App {
                 (Tag::HostInfo, Ok(v)) => {
                     let had = self.host_has_model_gateways();
                     self.info = parse(v);
-                    self.memory_fetch_all_proposals();
                     // Home is the first screen: its numbers wait for the host to say it has them.
                     if self.screen == Screen::Home && self.stats.is_none() {
                         self.refresh_stats();
@@ -3047,7 +3044,6 @@ impl App {
                             self.pick_added = None;
                         }
                     }
-                    self.memory_fetch_all_proposals();
                 }
                 (Tag::ProjectRoots, Ok(v)) => {
                     self.project_roots = parse::<ProjectBrowse>(v).map(|b| b.roots).unwrap_or_default()
@@ -4090,7 +4086,6 @@ impl App {
                 self.close_agent();
                 self.show_panel(PanelTab::Browser);
             }
-            Some(ToastAction::ShowMemory(ws)) => self.open_memory(Some(&ws)),
             None => {}
         }
     }
@@ -4127,7 +4122,7 @@ impl App {
         let live: HashSet<&str> = self.approvals.iter().map(|a| a.approval_id.as_str()).collect();
         self.toasts.retain(|t| match &t.action {
             Some(ToastAction::ShowApproval { approval_id, .. }) => live.contains(approval_id.as_str()),
-            Some(ToastAction::OpenSettings(_)) | Some(ToastAction::ShowBrowser) | Some(ToastAction::ShowMemory(_)) | None => true,
+            Some(ToastAction::OpenSettings(_)) | Some(ToastAction::ShowBrowser) | None => true,
         });
     }
 

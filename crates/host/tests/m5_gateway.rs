@@ -5,7 +5,7 @@ mod common;
 #[path = "common/mcp_server.rs"]
 mod mcp_server;
 
-use agenthost_cli::Client;
+use agenthost_client::Client;
 use agenthost_proto::methods as m;
 use agenthost_proto::*;
 use common::*;

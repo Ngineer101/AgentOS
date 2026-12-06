@@ -4,6 +4,7 @@ description = "Client protocol types, JSON-RPC framing and (later) the encrypted
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 serde.workspace = true

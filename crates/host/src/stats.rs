@@ -141,7 +141,7 @@ pub fn compute(sessions: &[Session], events: &[StatEvent], p: &StatsParams, now:
         }
     }
     // Stable: equal counts stay in the order they were first asked.
-    asked.sort_by(|a, b| b.count.cmp(&a.count));
+    asked.sort_by_key(|a| std::cmp::Reverse(a.count));
     asked.truncate(ASKED_MOST);
     agents.retain(|a| a.sessions > 0 || a.turns > 0);
     agents.sort_by(|a, b| b.sessions.cmp(&a.sessions).then(b.turns.cmp(&a.turns)));

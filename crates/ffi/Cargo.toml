@@ -1,9 +1,10 @@
 [package]
 name = "agenthost-ffi"
-description = "UniFFI bindings for the iOS app: pairing, the relay tunnel and the client protocol, reusing agenthost-cli"
+description = "UniFFI bindings for the iOS app: pairing, the relay tunnel and the client protocol, reusing agenthost-client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [lib]
 name = "agenthost_ffi"
@@ -26,7 +27,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-agenthost-cli = { path = "../cli" }
+agenthost-client.workspace = true
 agenthost-proto.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true

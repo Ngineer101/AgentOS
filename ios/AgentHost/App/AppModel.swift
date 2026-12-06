@@ -159,12 +159,12 @@ final class AppModel: ObservableObject {
     /// then) and kept current by `note.changed`. Not cached. See
     /// AppModel+Notes.swift.
     @Published var notes: [NoteModel]?
-    /// Each workspace's memories (protocol 19), old ones too, loaded when
-    /// its Memory screen is shown (absent until then) and kept current by
+    /// Each workspace's memory notebook (protocol 27: Brief + Topic Pages),
+    /// loaded when its Memory screen is shown and kept current by
     /// `memory.changed`. Not cached. See AppModel+Memory.swift.
-    @Published var memories: [String: [MemoryModel]] = [:]
-    /// Each loaded workspace's open memory suggestions, newest first.
-    @Published var memoryProposals: [String: [MemoryProposalModel]] = [:]
+    @Published var memoryPages: [String: MemoryPagesResultModel] = [:]
+    /// Each loaded workspace's reversible memory changelog, newest first.
+    @Published var memoryRevisions: [String: [MemoryRevisionModel]] = [:]
     /// Streaming side answers (`session.delta` with a `side_id`), by side id;
     /// replaced by the coalesced `side.message` event.
     @Published private(set) var sideStreaming: [String: String] = [:]
@@ -598,8 +598,8 @@ final class AppModel: ObservableObject {
         archivedSessions = nil
         automations = nil
         notes = nil
-        memories = [:]
-        memoryProposals = [:]
+        memoryPages = [:]
+        memoryRevisions = [:]
         approvals = []
         deviceName = nil
         transcripts = [:]
@@ -836,7 +836,7 @@ final class AppModel: ObservableObject {
         if notes != nil {
             await refreshNotes()
         }
-        if !memories.isEmpty {
+        if !memoryPages.isEmpty {
             await refreshMemories()
         }
         if let list: [ConnectorInfo] = try? await call(RPC.connectorList, [:]) {

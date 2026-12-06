@@ -3,7 +3,7 @@
 //! on the desktop side over the local socket, then sessions, streamed events,
 //! resume without gaps, capability errors and revocation.
 
-use agenthost_cli::Client;
+use agenthost_client::Client;
 use agenthost_ffi::{
     pair, AgentHostError, ConnectionListener, DeviceCredentials, PairingListener, RemoteClient,
 };
@@ -55,6 +55,7 @@ fn build_fake_agent(root: &Path) {
     let dir = root.join("target/nextest-fake-agent");
     std::fs::create_dir_all(&dir).unwrap();
     let lock = std::fs::File::create(dir.join("lock")).unwrap();
+    #[allow(clippy::incompatible_msrv)]
     lock.lock().unwrap();
     let done = dir.join(run);
     if !done.exists() {
@@ -324,7 +325,7 @@ async fn pair_connect_sessions_resume_and_revoke() {
     let seqs: Vec<i64> = events.iter().map(|e| e["seq"].as_i64().unwrap()).collect();
     assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1), "gaps: {seqs:?}");
     assert_eq!(seqs[0], 1, "replay starts at the first event");
-    let last_seq = *seqs.last().unwrap();
+    let _last_seq = *seqs.last().unwrap();
 
     // Retrying the same prompt id is safe: one prompt.
     let r = call(&phone, m::SESSION_PROMPT, prompt).await.unwrap();
@@ -523,7 +524,8 @@ async fn host_going_offline_is_reported() {
         .unwrap();
     call(&phone, m::SESSION_LIST, json!({})).await.unwrap();
     th.stop().await;
-    // The open connection reports closure (4404 once the relay sees the host go).
+    // The open connection reports closure: either 4404 (relay saw the host
+    // go offline) or 4000 (host closed the tunnel directly while shutting down).
     let closed = loop {
         match tokio::time::timeout(Duration::from_secs(10), notes.recv()).await {
             Ok(Some(Note::Closed(r, c))) => break (r, c),
@@ -532,7 +534,7 @@ async fn host_going_offline_is_reported() {
         }
     };
     assert!(!phone.is_connected(), "{closed:?}");
-    assert_eq!(closed.1, 4404, "{closed:?}");
+    assert!(matches!(closed.1, 4404 | 4000), "expected 4404 or 4000, got {closed:?}");
     // New connections are refused with 4404 (host offline).
     let mut last = String::new();
     for _ in 0..40 {

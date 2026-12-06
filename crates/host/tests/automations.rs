@@ -21,16 +21,16 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
-async fn create(c: &agenthost_cli::Client, p: Value) -> Automation {
+async fn create(c: &agenthost_client::Client, p: Value) -> Automation {
     c.call(m::AUTOMATION_CREATE, p).await.unwrap()
 }
 
-async fn runs(c: &agenthost_cli::Client, id: &str) -> Vec<AutomationRun> {
+async fn runs(c: &agenthost_client::Client, id: &str) -> Vec<AutomationRun> {
     c.call(m::AUTOMATION_RUNS, json!({"automation_id": id})).await.unwrap()
 }
 
 /// Wait until the newest run of `id` is done.
-async fn finished(c: &agenthost_cli::Client, id: &str, count: usize) -> Vec<AutomationRun> {
+async fn finished(c: &agenthost_client::Client, id: &str, count: usize) -> Vec<AutomationRun> {
     let deadline = tokio::time::Instant::now() + T;
     loop {
         let r = runs(c, id).await;

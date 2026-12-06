@@ -10,6 +10,7 @@ description = "Desktop app for AgentOS, built with Rune"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+rust-version = "1.85"
 
 [[bin]]
 name = "agenthost-desktop"
@@ -17,7 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 agenthost-proto = { path = "../crates/proto" }
-agenthost-cli = { path = "../crates/cli" }
+agenthost-client = { path = "../crates/client" }
 # Rune is pre-release: pin a rev. Ngineer101/rune is upstream `dev` 4918969 plus the Wayland
 # fix for drops a compositor reports as "move" (Hyprland <= 0.53); back to upstream once merged.
 rune = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3", features = ["native-file-dialog"] }

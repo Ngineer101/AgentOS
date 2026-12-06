@@ -701,17 +701,12 @@ impl Conn {
 
             m::STATS_GET => to_value(crate::stats::get(&h.ctx, &params(p)?)?),
 
-            m::MEMORY_LIST => to_value(crate::memories::list(&h.ctx, &params(p)?)?),
-            m::MEMORY_CREATE => to_value(crate::memories::create(&h.ctx, params(p)?)?),
-            m::MEMORY_UPDATE => to_value(crate::memories::update(&h.ctx, params(p)?)?),
-            m::MEMORY_RETIRE => to_value(crate::memories::set_retired(&h.ctx, params(p)?)?),
-            m::MEMORY_DELETE => {
-                let r: MemoryRef = params(p)?;
-                crate::memories::delete(&h.ctx, &r.memory_id)?;
-                Ok(json!({"removed": true}))
-            }
-            m::MEMORY_PROPOSALS => to_value(crate::memories::proposals(&h.ctx, &params(p)?)?),
-            m::MEMORY_RESOLVE => to_value(crate::memories::resolve(&h.ctx, params(p)?)?),
+            m::MEMORY_PAGES => to_value(crate::memories::pages(&h.ctx, &params(p)?)?),
+            m::MEMORY_PAGE_SAVE => to_value(crate::memories::page_save(&h.ctx, params(p)?)?),
+            m::MEMORY_PAGE_DELETE => to_value(crate::memories::page_delete(&h.ctx, &params(p)?)?),
+            m::MEMORY_REVISIONS => to_value(crate::memories::revisions(&h.ctx, &params(p)?)?),
+            m::MEMORY_REVERT => to_value(crate::memories::revert(&h.ctx, &params(p)?)?),
+            m::MEMORY_CONSOLIDATE => to_value(crate::memories::consolidate(&h.ctx, &params(p)?)?),
 
             m::TERMINAL_LIST => to_value(TerminalList { terminals: h.terminals.list() }),
             m::TERMINAL_OPEN => to_value(h.terminals.open(params(p)?)?),
@@ -1200,8 +1195,8 @@ pub fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace,
     if let Some(on) = p.memory {
         w.memory.enabled = on;
     }
-    if let Some(on) = p.memory_suggest {
-        w.memory.suggest = on;
+    if let Some(on) = p.memory_auto_consolidate {
+        w.memory.auto_consolidate = on;
     }
     h.ctx.store.workspace_update(&w).map_err(internal)?;
     Ok(w)

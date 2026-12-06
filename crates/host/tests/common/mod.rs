@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use agenthost_cli::{as_event, Client};
+use agenthost_client::{as_event, Client};
 use agenthost_host::{Host, HostConfig};
 use agenthost_proto::jsonrpc::Notification;
 use agenthost_proto::*;
@@ -45,6 +45,7 @@ fn build_fake_agent(root: &Path) {
     let dir = root.join("target/nextest-fake-agent");
     std::fs::create_dir_all(&dir).unwrap();
     let lock = std::fs::File::create(dir.join("lock")).unwrap();
+    #[allow(clippy::incompatible_msrv)]
     lock.lock().unwrap();
     let done = dir.join(run);
     if !done.exists() {

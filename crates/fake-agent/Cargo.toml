@@ -4,6 +4,7 @@ description = "A scripted ACP agent used to test AgentOS without real agent CLIs
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [[bin]]
 name = "agenthost-fake-agent"

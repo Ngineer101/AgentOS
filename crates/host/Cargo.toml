@@ -4,6 +4,7 @@ description = "The AgentOS daemon: sessions, sandboxes, event log, MCP gateway a
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [lib]
 name = "agenthost_host"
@@ -67,6 +68,6 @@ security-framework = "3"
 
 [dev-dependencies]
 jpeg-encoder = "0.6"
-agenthost-cli = { path = "../cli" }
+agenthost-client.workspace = true
 tempfile.workspace = true
 rusqlite.workspace = true

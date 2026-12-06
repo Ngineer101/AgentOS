@@ -114,7 +114,7 @@ impl Host {
             voice,
             stopping: Default::default(),
             presence: Default::default(),
-            memory_reviews: Default::default(),
+            memory_consolidator: Default::default(),
             models,
         });
         let sessions = SessionManager::new(ctx.clone());

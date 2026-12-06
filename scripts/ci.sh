@@ -103,6 +103,7 @@ run_host() {
       command -v "$bin" >/dev/null || echo "warning: $bin is missing; the sandbox tests need it" >&2
     done
   fi
+  cargo clippy --workspace --all-targets -- -D warnings || return 1
   sandbox_tools || return 1
   if (( nextest )); then
     cargo nextest run --workspace
@@ -117,11 +118,13 @@ run_relay() (
   npx tsc --noEmit && npm test
 )
 
-# Not nextest: the desktop tests that start a host take turns through a lock
-# in the test binary, which separate processes don't share.
 run_desktop() (
   cd desktop
-  cargo test --no-fail-fast
+  if (( nextest )); then
+    cargo nextest run --config-file ../.config/nextest.toml --no-fail-fast
+  else
+    cargo test --no-fail-fast
+  fi
 )
 
 started=$SECONDS

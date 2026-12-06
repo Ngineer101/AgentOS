@@ -1580,15 +1580,28 @@ fn workspace_memory(s: &App, w: &Workspace, t: &Theme) -> Vec<El> {
         sw.key(format!("{}-{key}", w.workspace_id))
     };
     let enabled = w.memory.enabled;
-    let mut suggest = form_row(t, "Suggest memories when sessions end", Some("The session's agent is asked what was worth keeping. Nothing is saved until you accept it in Memory.".into()), toggle(w.memory.suggest, "memory_suggest", "memory-suggest"));
+    let mut consolidate = form_row(
+        t,
+        "Auto-consolidate memory",
+        Some("Automatically synthesize timeless project knowledge after ~5 substantive sessions end. Every update can be reverted in Memory.".into()),
+        toggle(w.memory.auto_consolidate, "memory_auto_consolidate", "memory-auto-consolidate"),
+    );
     if !enabled {
-        suggest = suggest.opacity(0.5);
+        consolidate = consolidate.opacity(0.5);
     }
-    let rows = vec![form_row(t, "Workspace memory", Some("Sessions start with this workspace's memories, and agents can search and save them.".into()), toggle(enabled, "memory", "memory")), suggest];
+    let rows = vec![
+        form_row(
+            t,
+            "Workspace memory",
+            Some("Sessions start with this workspace's Brief and Topic Index, and agents can read and update pages.".into()),
+            toggle(enabled, "memory", "memory"),
+        ),
+        consolidate,
+    ];
     vec![
         t.group_title("Memory"),
         t.group(rows, if t.mac() { 12.0 } else { 0.0 }),
-        footnote(t, "Memories stay on this computer and are shared by every agent here. See and edit them in Memory."),
+        footnote(t, "Memory pages stay on this computer and are shared by every agent here. Read, edit, or revert changes in Memory."),
     ]
 }
 

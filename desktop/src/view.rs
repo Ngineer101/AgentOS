@@ -706,17 +706,13 @@ fn notes_nav(s: &App, t: &Theme) -> Option<El> {
     Some(nav_row(t, "nav-notes", &ic::NOTE, "Notes", selected, trailing, |s, _| s.open_notes()).label(label))
 }
 
-/// The sidebar's way to the Memory screen, with how many suggestions wait (hosts with memory
-/// only).
+/// The sidebar's way to the Memory screen (hosts with workspace memory only).
 fn memory_nav(s: &App, t: &Theme) -> Option<El> {
     if !s.host_has_memory() {
         return None;
     }
     let selected = s.screen == Screen::Memory;
-    let open = s.mem.open_count();
-    let trailing = (open > 0).then(|| crate::memory::badge(t, open));
-    let label = if open > 0 { format!("Memory, {open} suggestion{}", if open == 1 { "" } else { "s" }) } else { "Memory".to_string() };
-    Some(nav_row(t, "nav-memory", &ic::MEMORY, "Memory", selected, trailing, |s, _| s.open_memory(None)).label(label))
+    Some(nav_row(t, "nav-memory", &ic::MEMORY, "Memory", selected, None, |s, _| s.open_memory(None)).label("Memory"))
 }
 
 /// A session's exception line: only when it needs you, failed, or has agents running.

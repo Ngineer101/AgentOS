@@ -85,7 +85,11 @@ pub use types::*;
 /// approval may be for the desktop only (`desktop_only` in its arguments),
 /// as the one for an automation an agent asks to create is when it has a
 /// check or pre-approved tools.
-pub const PROTOCOL_VERSION: u32 = 26;
+/// 27: workspace memory notebook (`memory.pages`, `memory.page_save`,
+/// `memory.page_delete`, `memory.revisions`, `memory.revert`,
+/// `memory.consolidate`), with Brief + Topic Pages, auto-consolidation, and
+/// a reversible changelog.
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
