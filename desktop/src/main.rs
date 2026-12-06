@@ -10,6 +10,7 @@ mod demo;
 mod files;
 mod hosts;
 mod icons;
+mod liquid;
 mod look;
 mod mdcopy;
 mod mdlive;
@@ -48,6 +49,7 @@ fn setup(s: &mut App, waker: Waker) {
         s.panel_w = p.panel_w;
         s.side_w = p.side_w;
         s.seen = p.seen;
+        s.liquid = p.liquid.unwrap_or(true);
         s.save_prefs = true;
     }
 }
@@ -197,6 +199,8 @@ fn build_app(setup_fn: fn(&mut App, Waker)) -> rune::App<App> {
         ..AppSpec::new("AgentOS", (1280.0, 800.0), model::init, view::view)
     })
     .chrome(chrome)
+    // Draws the liquid background where a screen has it; every other frame is Rune's own.
+    .compositor(liquid::Liquid::default())
     .on_modifiers(on_modifiers)
     .on_focus(on_focus)
     .standard_menus();

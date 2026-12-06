@@ -578,6 +578,14 @@ fn general(s: &App, t: &Theme) -> El {
     }
     c = c.child(section(t, "Sandbox", Some("What keeps agents in their workspace".into()), t.group(rows, if t.mac() { 12.0 } else { 0.0 })));
     c = c.child(section(t, if t.mac() { "Voice input" } else { "Voice Input" }, None, voice_box(s, t)));
+    let liquid = s.liquid;
+    let look = vec![form_row(
+        t,
+        if t.mac() { "Liquid background" } else { "Liquid Background" },
+        Some("Slow liquid metal, faintly, behind sessions and Home. It rests while the window is behind another or you are away.".into()),
+        t.switch(liquid, "Liquid background", move |s: &mut App| s.set_liquid(!liquid)).key("liquid-switch"),
+    )];
+    c = c.child(section(t, "Appearance", Some("On this computer".into()), t.group(look, if t.mac() { 12.0 } else { 0.0 })));
     let r = &info.relay;
     let relay = vec![
         form_row(
