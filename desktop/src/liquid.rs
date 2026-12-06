@@ -21,11 +21,11 @@ use std::time::Duration;
 pub const MARK: u32 = 0x11D;
 
 /// How much of the liquid shows over the content colour. The mockups' pick was 8%, which
-/// moving on a real screen drew the eye; half of it does not. Rune blends in sRGB by default.
-const STRENGTH: f32 = 0.04;
-/// The same look when a window blends in linear light (`App::srgb_blend(false)`), where 4%
+/// moving on a real screen drew the eye, as 4% still did. Rune blends in sRGB by default.
+const STRENGTH: f32 = 0.02;
+/// The same look when a window blends in linear light (`App::srgb_blend(false)`), where 2%
 /// of white is far brighter.
-const STRENGTH_LINEAR: f32 = 0.01;
+const STRENGTH_LINEAR: f32 = 0.005;
 /// Ripple size in points: large, so the shapes are few and broad.
 const SCALE: f32 = 280.0;
 /// How far the surface ripples.
