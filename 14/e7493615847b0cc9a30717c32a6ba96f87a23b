@@ -1,0 +1,21 @@
+desktop/README.md
+  s_0ba4da66d5677f::t_96abdcb2d85efb 51
+desktop/src/liquid.rs
+  s_0ba4da66d5677f::t_128a14b198e031 23-26,28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "14e7493615847b0cc9a30717c32a6ba96f87a23b",
+  "prompts": {},
+  "sessions": {
+    "s_0ba4da66d5677f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "106c5ed4-6188-45f7-8646-3114df5c6308",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
