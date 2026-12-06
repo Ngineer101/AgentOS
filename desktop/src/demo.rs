@@ -420,95 +420,142 @@ fn notes(s: &mut App) {
     s.note_edit = rune::TextEdit::new(s.note_base.clone());
 }
 
-/// A host with workspace memory (protocol 19): relay's memories (one pinned, one from you,
-/// one replaced and one retired, shown on request) and three suggestions from an archived
-/// session; demo has one waiting too, and memory off.
+/// A host with the workspace memory notebook (protocol 26): relay's Brief + two Topic Pages,
+/// consolidation status, and reversible changelog; demo has memory off.
 fn memory(s: &mut App) {
     session(s);
     if let Some(i) = s.info.as_mut() {
-        i.protocol_version = 19;
+        i.protocol_version = 26;
     }
     let t = now();
     const H: i64 = 3_600_000;
-    let mem = |id: &str, ws: &str, kind, text: &str, why: &str, source, agent: Option<&str>, ago: i64| Memory {
-        memory_id: id.into(),
-        workspace_id: ws.into(),
-        text: text.into(),
-        why: why.into(),
-        kind,
-        pinned: false,
-        source,
-        session_id: agent.map(|_| "ses_3".into()),
+    let page = |id: &str, slug: &str, title: &str, summary: &str, body: &str, ver: i64, actor: MemoryActor, agent: Option<&str>, ago: i64| MemoryPage {
+        page_id: id.into(),
+        workspace_id: "ws_relay".into(),
+        slug: slug.into(),
+        title: title.into(),
+        summary: summary.into(),
+        body: body.into(),
+        version: ver,
+        updated_by: actor,
         agent: agent.map(String::from),
-        superseded_by: None,
-        retired_at: None,
-        last_used_at: None,
-        use_count: 0,
-        created_at: t - ago,
+        created_at: t - ago * 2,
         updated_at: t - ago,
     };
-    let mut push = mem("mem_push", "ws_relay", MemoryKind::Decision, "Push notifications go through the relay, which holds the APNs key.", "Phones can't hold the key safely, and the host may be asleep behind NAT.", MemorySource::Agent, Some("claude"), 3 * H);
-    push.pinned = true;
-    let mut old_ci = mem("mem_ci_old", "ws_relay", MemoryKind::Gotcha, "CI runs every test on macOS.", "", MemorySource::Agent, Some("codex"), 400 * H);
-    old_ci.superseded_by = Some("mem_ci".into());
-    let mut gone = mem("mem_tmp", "ws_relay", MemoryKind::Fact, "Agent sessions can write to /tmp.", "", MemorySource::User, None, 600 * H);
-    gone.retired_at = Some(t - 100 * H);
-    s.mem.list = vec![
-        push,
-        mem("mem_ci", "ws_relay", MemoryKind::Convention, "macOS CI runs only on main or with the macos label.", "macOS minutes cost ten times as much.", MemorySource::Proposal, Some("claude"), 26 * H),
-        mem("mem_nextest", "ws_relay", MemoryKind::Gotcha, "Never start real Chromium in a session: it aborts and notifies the desktop.", "Browser tests gate on AGENTHOST_TEST_BROWSER=1.", MemorySource::User, None, 50 * H),
-        old_ci,
-        gone,
+    let brief = page(
+        "mpage_brief",
+        BRIEF_SLUG,
+        "Brief",
+        "",
+        "- Push notifications go through the relay, which holds the APNs key (never the host).\n- macOS CI runs only on main or with the `macos` label (10x cost).\n- Never start real Chromium in a session; browser tests gate on AGENTHOST_TEST_BROWSER=1.",
+        3,
+        MemoryActor::Consolidation,
+        Some("claude"),
+        2 * H,
+    );
+    let topics = vec![
+        page(
+            "mpage_arch",
+            "architecture-decisions",
+            "Architecture & Decisions",
+            "Host vs relay ownership, protocol versioning, and SQLite choices",
+            "## Push & Relay\nThe relay holds the APNs key so paired phones work while the host sleeps behind NAT.\n\n## Storage\nAll workspace metadata, notes, and memory live in one SQLite database.",
+            2,
+            MemoryActor::Agent,
+            Some("claude"),
+            5 * H,
+        ),
+        page(
+            "mpage_ci",
+            "testing-ci",
+            "Testing & CI",
+            "Sandbox limits, macOS label policy, and browser test gating",
+            "- macOS CI jobs run only on `main`, with the `macos` label, or when `desktop/` changes.\n- Browser tests require `AGENTHOST_TEST_BROWSER=1`.",
+            1,
+            MemoryActor::User,
+            None,
+            26 * H,
+        ),
     ];
-    for x in &s.mem.list {
-        s.mem.known.insert(x.memory_id.clone(), x.clone());
-    }
+    s.mem.pages = MemoryPagesResult {
+        brief: Some(brief),
+        topics,
+        pending_sessions: 3,
+        consolidating: false,
+        last_consolidated_at: Some(t - 2 * H),
+        last_error: None,
+    };
+    s.mem.revisions = vec![
+        MemoryRevision {
+            revision_id: "mrev_con1".into(),
+            workspace_id: "ws_relay".into(),
+            actor: MemoryActor::Consolidation,
+            agent: Some("claude".into()),
+            summary: "Consolidated 5 sessions: updated Brief with macOS CI and Chromium rules".into(),
+            source_session_ids: vec!["ses_1".into(), "ses_2".into(), "ses_3".into(), "ses_4".into(), "ses_5".into()],
+            changes: vec![MemoryPageChange {
+                slug: BRIEF_SLUG.into(),
+                action: MemoryPageChangeKind::Updated,
+                before: Some(MemoryPageSnapshot {
+                    title: "Brief".into(),
+                    summary: String::new(),
+                    body: "- Push notifications go through the relay.".into(),
+                }),
+                after: Some(MemoryPageSnapshot {
+                    title: "Brief".into(),
+                    summary: String::new(),
+                    body: "- Push notifications go through the relay, which holds the APNs key.\n- macOS CI runs only on main or with the `macos` label.".into(),
+                }),
+            }],
+            reverted_by: None,
+            reverts: None,
+            created_at: t - 2 * H,
+        },
+        MemoryRevision {
+            revision_id: "mrev_old".into(),
+            workspace_id: "ws_relay".into(),
+            actor: MemoryActor::Agent,
+            agent: Some("codex".into()),
+            summary: "Created testing-ci topic page".into(),
+            source_session_ids: vec!["ses_a1".into()],
+            changes: vec![MemoryPageChange {
+                slug: "testing-ci".into(),
+                action: MemoryPageChangeKind::Created,
+                before: None,
+                after: Some(MemoryPageSnapshot {
+                    title: "Testing & CI".into(),
+                    summary: "Sandbox limits and CI rules".into(),
+                    body: "- macOS CI runs only on main.".into(),
+                }),
+            }],
+            reverted_by: Some("mrev_undo".into()),
+            reverts: None,
+            created_at: t - 26 * H,
+        },
+    ];
     s.mem.ws = Some("ws_relay".into());
     s.mem.loaded = true;
-    let prop = |id: &str, ws: &str, action, target: Option<&str>, text: &str, why: &str, kind, ago: i64| MemoryProposal {
-        proposal_id: id.into(),
-        workspace_id: ws.into(),
-        session_id: "ses_a1".into(),
-        session_title: Some("Port the CLI to clap 5".into()),
-        action,
-        target_memory_id: target.map(String::from),
-        text: text.into(),
-        why: why.into(),
-        kind,
-        agent: Some("claude".into()),
-        created_at: t - ago,
-    };
-    s.mem.proposals.insert(
-        "ws_relay".into(),
-        vec![
-            prop("prop_clap", "ws_relay", ProposalAction::Add, None, "The CLI uses clap 5's derive API; builder code is gone.", "Mixing the two broke --help ordering.", MemoryKind::Decision, H),
-            prop("prop_ci", "ws_relay", ProposalAction::Supersede, Some("mem_ci"), "macOS CI runs on main, with the macos label, or when desktop/ changes.", "Desktop regressions slipped through on Linux-only runs.", MemoryKind::Convention, H),
-            prop("prop_tmp", "ws_relay", ProposalAction::Retire, Some("mem_nextest"), "Chromium now runs headless in sessions without crashing.", "", MemoryKind::Gotcha, H),
-        ],
-    );
-    s.mem.proposals.insert("ws_demo".into(), vec![prop("prop_demo", "ws_demo", ProposalAction::Add, None, "Icons are drawn at 14 points and scaled.", "", MemoryKind::Convention, 2 * H)]);
-    s.mem.proposals.insert("ws_notes".into(), vec![]);
-    s.mem.proposals.insert(QUICK_WORKSPACE_ID.into(), vec![]);
+    s.mem.revisions_loaded = true;
     if let Some(w) = s.workspaces.iter_mut().find(|w| w.workspace_id == "ws_demo") {
         w.memory.enabled = false;
     }
     s.screen = Screen::Memory;
 }
 
-/// ses_1 on a host with memory: its first message got 12 of the workspace's 20 memories,
-/// and the agent saved one (with Undo on its card).
+/// ses_1 on a host with memory: its first message got the Brief + 2 topics,
+/// and the agent updated memory immediately (with Undo on its card).
 fn memory_session(s: &mut App) {
     memory(s);
     let sid = "ses_1";
     let rows = vec![
         (0, EventType::SessionState, json!({"state": "created"})),
         (1_000, EventType::Prompt, json!({"text": "Why do pushes fail on the staging phone?"})),
-        (1_100, EventType::SessionState, json!({"state": "running", "prompt_seq": 2, "memory": {"included": 12, "total": 20}})),
+        (1_100, EventType::SessionState, json!({"state": "running", "prompt_seq": 2, "memory": {"brief": true, "topics": 2}})),
         (4_000, EventType::ToolCall, json!({"tool_call_id": "t_read", "name": "Read relay/src/push.rs", "kind": "read", "arguments": {"path": "relay/src/push.rs"}, "source": "sandbox"})),
         (4_100, EventType::ToolResult, json!({"tool_call_id": "t_read", "status": "completed"})),
-        (9_000, EventType::ToolCall, json!({"tool_call_id": "mcp_save", "name": "memory_save", "exposed_name": "agenthost__memory_save", "arguments": {"text": "Staging phones need the sandbox APNs host.", "why": "Production APNs rejects development tokens.", "kind": "gotcha"}, "source": "mcp", "connector_id": "agenthost", "connector_name": "AgentOS"})),
-        (9_200, EventType::ToolResult, json!({"tool_call_id": "mcp_save", "name": "memory_save", "status": "completed", "output": "Saved mem_staging to workspace memory: Staging phones need the sandbox APNs host.", "source": "mcp", "connector_id": "agenthost", "memory_id": "mem_staging"})),
-        (12_000, EventType::AgentMessage, json!({"text": "Staging builds get development tokens, which only the sandbox APNs host accepts. I noted that in workspace memory."})),
+        (9_000, EventType::ToolCall, json!({"tool_call_id": "mcp_write", "name": "memory_write", "exposed_name": "agenthost__memory_write", "arguments": {"slug": "external-services", "title": "External Services", "summary": "APNs staging and production hosts", "body": "Staging phones need the sandbox APNs host.", "reason": "Documented staging APNs host"}, "source": "mcp", "connector_id": "agenthost", "connector_name": "AgentOS"})),
+        (9_200, EventType::ToolResult, json!({"tool_call_id": "mcp_write", "name": "memory_write", "status": "completed", "output": "Updated `external-services` (v1): Documented staging APNs host", "source": "mcp", "connector_id": "agenthost", "revision_id": "mrev_staging", "slug": "external-services"})),
+        (12_000, EventType::AgentMessage, json!({"text": "Staging builds get development tokens, which only the sandbox APNs host accepts. I updated the External Services memory page."})),
         (12_500, EventType::TurnEnd, json!({"stop_reason": "end_turn"})),
     ];
     let events: Vec<Event> = rows.into_iter().enumerate().map(|(i, (at, kind, p))| ev(sid, i as i64 + 1, at, kind, p)).collect();
@@ -2016,49 +2063,50 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
             i.protocol_version = 8;
         }
     }),
-    // Memory: relay's memories and suggestions, old ones shown, one being edited, a suggestion
-    // being edited, a new one, Delete's question, a workspace with none, an older host, and a
-    // session that started with memories and saved one.
+    // Memory: relay's Brief + Topic Pages, History changelog + diff, Brief/Topic editors,
+    // Delete confirmation, empty state, no search match, older host, and in-session chip + Undo.
     ("memory", memory),
-    ("memory-old", |s| {
+    ("memory-history", |s| {
         memory(s);
-        s.mem.include_old = true;
+        s.mem.tab = crate::memory::MemTab::History;
+        s.mem.expanded_revs.insert("mrev_con1".into());
     }),
-    ("memory-edit", |s| {
+    ("memory-edit-brief", |s| {
         memory(s);
-        s.edit_memory("mem_ci");
+        s.edit_memory_brief();
     }),
-    ("memory-edit-proposal", |s| {
+    ("memory-edit-topic", |s| {
         memory(s);
-        s.edit_proposal("prop_clap");
+        s.edit_memory_topic("testing-ci");
     }),
-    ("memory-new", |s| {
+    ("memory-new-topic", |s| {
         memory(s);
-        s.new_memory();
-        s.mem.edit_text.replace_text("Releases are cut from main on Fridays.");
+        s.new_memory_topic();
+        s.mem.edit_title.replace_text("Releases");
+        s.mem.edit_summary.replace_text("Release schedule and branch rules");
+        s.mem.edit_body.replace_text("Releases are cut from main on Fridays.");
     }),
     ("memory-confirm-delete", |s| {
         memory(s);
-        s.mem.confirm_delete = Some("mem_nextest".into());
+        s.mem.confirm_delete = Some("testing-ci".into());
     }),
     ("memory-empty", |s| {
         memory(s);
         s.mem.ws = Some("ws_notes".into());
-        s.mem.list.clear();
+        s.mem.pages = MemoryPagesResult::default();
     }),
     ("memory-no-match", |s| {
         memory(s);
         s.mem.search.replace_text("kubernetes");
-        s.mem.list.clear();
+        s.mem.pages = MemoryPagesResult::default();
     }),
     ("memory-old-host", |s| {
         memory(s);
         if let Some(i) = s.info.as_mut() {
-            i.protocol_version = 18;
+            i.protocol_version = 25;
         }
     }),
     ("memory-session", memory_session),
-    // A workspace's memory settings: on, and suggestions on.
     ("settings-workspace-memory", |s| {
         memory(s);
         s.settings = Some(Tab::Workspaces);
@@ -2066,7 +2114,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     }),
     ("memory-session-undone", |s| {
         memory_session(s);
-        s.mem.undone.insert("mem_staging".into());
+        s.mem.undone.insert("mrev_staging".into());
     }),
     ("automations-webhook", |s| automations_screen(s, "auto_sentry")),
     ("automations-empty", |s| {

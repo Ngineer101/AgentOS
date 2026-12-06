@@ -80,7 +80,11 @@ pub use types::*;
 /// 25: OpenCode signs in from any device with an API key
 /// (`AgentLogin::answer`); a turn that failed for want of a login says
 /// whether it can be signed in from the app (`sign_in` on its `turn.end`).
-pub const PROTOCOL_VERSION: u32 = 25;
+/// 26: workspace memory notebook (`memory.pages`, `memory.page_save`,
+/// `memory.page_delete`, `memory.revisions`, `memory.revert`,
+/// `memory.consolidate`), with Brief + Topic Pages, auto-consolidation, and
+/// a reversible changelog.
+pub const PROTOCOL_VERSION: u32 = 26;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

@@ -217,39 +217,43 @@ see the same ones; a note never runs anything by itself.
 
 ## Workspace memory
 
-Each workspace keeps a memory of the project that every session there can
-use, whatever the agent: decisions and why they were made, conventions,
-gotchas (what failed and what works instead), and facts about the setup.
-Each memory is one short fact with its reason.
+Each workspace keeps a living Markdown notebook of timeless project knowledge
+that every session there can use, whatever the agent: one short **Workspace
+Brief** (standing rules, key invariants, and top gotchas) plus up to 15
+**Topic Pages** (decisions and their reasons, testing/CI rules, external
+services).
 
-- **Agents save memories as they work**, with `agenthost__memory_save`. A
-  save shows in the conversation; on the desktop you can undo it there. They
-  search with `agenthost__memory_search` and mark what's no longer true with
-  `agenthost__memory_retire`.
-- **New sessions start with the most useful ones**: pinned memories, the
-  best matches for your first message, then the most recent, up to about
-  3,000 tokens. The first message shows how many it got.
-- **When a session ends**, its agent is asked what was worth keeping. Its
-  suggestions wait for you in the workspace's Memory screen (desktop and
-  phone): accept, edit, or reject. Nothing is saved from a suggestion
-  until you accept it. Automation runs are reviewed too, when the next run
-  starts.
-- Replaced and retired memories are kept as history, so you can see what
-  changed and why. Deleting a memory removes it for good.
-- Memory is on for every workspace. Turn it, or the suggestions, off in the
-  workspace's settings.
+- **New sessions start lean**: every session receives the **Brief** and a
+  one-line **Topic Index** (progressive disclosure). Agents read full topic
+  pages on demand with `agenthost__memory_read` or search with
+  `agenthost__memory_search`.
+- **Immediate in-session updates**: when you ask an agent to remember
+  something, state a standing rule, or it discovers a major project trap, it
+  updates the relevant page immediately with `agenthost__memory_write` (with
+  **Undo** on the tool card).
+- **Automatic batch consolidation**: after ~5 substantive ended sessions
+  accumulate, the host consolidates cross-session patterns in a read-only
+  sandbox — merging updates and pruning stale notes against the current
+  repository. You can also trigger **Consolidate** anytime from Memory.
+- **Reversible changelog**: there is no per-session approval inbox. Every
+  change (auto-consolidation, agent update, or manual edit) is recorded in
+  **History** with page diffs and one-click **Revert**.
+- Memory and auto-consolidation are on by default per workspace and can be
+  toggled in Workspace Settings.
 
 ```sh
-agenthost memory ls -w myapp                    # newest first
-agenthost memory ls -w myapp "push relay"       # best matches
-agenthost memory add "Releases are cut from main on Fridays" -w myapp --why "QA works Thursdays" --kind decision
-agenthost memory suggestions -w myapp           # waiting for you
-agenthost memory accept mprop_…                 # or reject
-agenthost memory retire mem_…                   # no longer true
-agenthost memory rm mem_…
+agenthost memory ls -w myapp                                   # Brief + Topic Pages
+agenthost memory ls -w myapp "push relay"                      # search pages
+agenthost memory read testing-ci -w myapp                      # print full page
+agenthost memory save brief -w myapp --body "- Keep CI fast"   # update brief
+agenthost memory save testing-ci -w myapp --title "Testing & CI" --summary "CI rules" --body "…"
+agenthost memory rm testing-ci -w myapp                        # delete page (reversible)
+agenthost memory history -w myapp                              # changelog
+agenthost memory revert mrev_…                                 # revert a revision
+agenthost memory consolidate -w myapp                          # consolidate now
 ```
 
-Memories live on the host, next to your sessions, and never go into the
+Memory pages live on the host, next to your sessions, and never go into the
 repository. Agents with a memory of their own, like Claude Code, keep using
 it alongside.
 ## Changes and files

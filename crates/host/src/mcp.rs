@@ -320,7 +320,7 @@ use browser_tools::browser_tool_defs;
 mod file_tools;
 pub use file_tools::SEND_FILE_TOOL;
 mod memory_tools;
-pub use memory_tools::{MEMORY_RETIRE_TOOL, MEMORY_SAVE_TOOL, MEMORY_SEARCH_TOOL, MEMORY_TOOL_PREFIX};
+pub use memory_tools::{MEMORY_READ_TOOL, MEMORY_SEARCH_TOOL, MEMORY_TOOL_PREFIX, MEMORY_WRITE_TOOL};
 
 /// The definition of `agenthost__create_pull_request`.
 fn pr_tool_def() -> Value {

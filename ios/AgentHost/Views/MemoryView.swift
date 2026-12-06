@@ -1,12 +1,7 @@
 import SwiftUI
 
-// Workspace memory (hosts on protocol 19): what every session in a workspace
-// can use, and the suggestions sessions leave when they end. The workspace's
-// Memory screen (search, Suggestions, the memories) and the sheet that adds
-// or edits a memory, or edits a suggestion before accepting it.
-// Designs: "iOS — Memory", "iOS — Memory · swipe actions, old memories,
-// empty", "iOS — New memory / Edit memory (sheet)", "iOS — Edit suggestion
-// (sheet)".
+// Workspace memory notebook (protocol 26): Brief + Topic Pages, background
+// consolidation, and a reversible changelog.
 
 @MainActor
 private func memoryWorkspaceTitle(_ model: AppModel, _ id: String) -> String {
@@ -18,275 +13,339 @@ private func memoryWhen(_ ms: Int64) -> String {
     Date(timeIntervalSince1970: TimeInterval(ms) / 1000).formatted(.relative(presentation: .named))
 }
 
-/// What the memory sheet is for.
+enum MemoryTab: String, CaseIterable, Identifiable {
+    case pages = "Pages"
+    case history = "History"
+    var id: String { rawValue }
+}
+
 enum MemoryEditTarget: Identifiable {
-    case new
-    case memory(MemoryModel)
-    case proposal(MemoryProposalModel)
+    case brief(MemoryPageModel?)
+    case newTopic
+    case topic(MemoryPageModel)
 
     var id: String {
         switch self {
-        case .new: return "new"
-        case let .memory(m): return m.memoryId
-        case let .proposal(p): return p.proposalId
+        case .brief: return "brief"
+        case .newTopic: return "new-topic"
+        case let .topic(p): return p.slug
         }
     }
 }
-
-// MARK: - The screen
 
 struct MemoryView: View {
     @EnvironmentObject private var model: AppModel
     let workspaceId: String
 
-    @AppStorage("memoryShowOld") private var showOld = false
+    @State private var tab: MemoryTab = .pages
     @State private var search = ""
-    /// The host's matches for the search, by id (nil while not searching).
-    @State private var results: [String]?
+    @State private var searchResult: MemoryPagesResultModel?
     @State private var loadError: String?
     @State private var actionError: String?
     @State private var editing: MemoryEditTarget?
-    /// Asking before deleting.
-    @State private var deleting: MemoryModel?
-    /// Suggestions being accepted or rejected.
-    @State private var resolving: Set<String> = []
+    @State private var deleting: MemoryPageModel?
+    @State private var expandedRevs: Set<String> = []
+    @State private var reverting: Set<String> = []
 
-    private var loaded: Bool { model.memories[workspaceId] != nil }
-    private var all: [MemoryModel] { model.memories[workspaceId] ?? [] }
-    private var live: [MemoryModel] { all.filter(\.isLive) }
-    private var old: [MemoryModel] { all.filter { !$0.isLive } }
-    private var proposals: [MemoryProposalModel] { model.memoryProposals[workspaceId] ?? [] }
+    private var loaded: Bool { model.memoryPages[workspaceId] != nil }
+    private var state: MemoryPagesResultModel { model.memoryPages[workspaceId] ?? MemoryPagesResultModel() }
+    private var revisions: [MemoryRevisionModel] { model.memoryRevisions[workspaceId] ?? [] }
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var searching: Bool { !query.isEmpty }
-    /// The matches, kept current as memories change.
-    private var hits: [MemoryModel] {
-        (results ?? []).compactMap { id in all.first { $0.memoryId == id } }.filter { showOld || $0.isLive }
-    }
-    private var searchKey: String { "\(showOld)\n\(query)" }
     private var title: String { memoryWorkspaceTitle(model, workspaceId) }
 
     var body: some View {
         List {
+            Section {
+                Picker("View", selection: $tab) {
+                    ForEach(MemoryTab.allCases) { t in
+                        Text(t.rawValue).tag(t)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
+
             if let actionError {
                 Section {
                     Text(actionError).foregroundStyle(Palette.red)
                 }
             }
-            if searching {
-                if !hits.isEmpty {
-                    Section {
-                        ForEach(hits) { m in row(m) }
-                    }
+            if let err = state.lastError {
+                Section {
+                    Text("Last consolidation error: \(err)").foregroundStyle(Palette.red)
                 }
+            }
+
+            if tab == .pages {
+                pagesSections
             } else {
-                if !proposals.isEmpty {
-                    Section {
-                        ForEach(proposals) { p in proposalRow(p) }
-                    } header: {
-                        GroupHeader("Suggestions")
-                    } footer: {
-                        Text("Suggested when sessions ended. Nothing changes until you accept.")
-                    }
-                }
-                if !live.isEmpty {
-                    Section {
-                        ForEach(live) { m in row(m) }
-                    } header: {
-                        GroupHeader("Memories")
-                    } footer: {
-                        Text("Every session in \(title) can use these. Pinned ones go to each new session. Swipe right to pin; swipe left to retire or delete.")
-                    }
-                }
-                if showOld, !old.isEmpty {
-                    Section {
-                        ForEach(old) { m in row(m) }
-                    } header: {
-                        GroupHeader("Old")
-                    } footer: {
-                        Text("Retired or replaced. Sessions don't get these; they are kept so why something changed stays answerable.")
-                    }
-                }
+                historySections
             }
         }
         .listStyle(.insetGrouped)
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search memories")
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search pages")
         .navigationTitle("Memory")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
-                    Text("Memory")
-                        .font(.headline)
-                    Text(title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("Memory").font(.headline)
+                    Text(title).font(.caption).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Toggle(isOn: $showOld) {
-                        Label("Show Old", systemImage: "clock.arrow.circlepath")
-                    }
+                Button {
+                    consolidateNow()
                 } label: {
-                    ToolbarIcon(systemName: "ellipsis")
+                    if state.consolidating {
+                        ProgressView()
+                    } else {
+                        ToolbarIcon(systemName: "sparkles")
+                    }
                 }
-                .accessibilityLabel("More")
+                .accessibilityLabel("Consolidate Now")
+                .disabled(!model.link.isOnline || !loaded || state.consolidating)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    editing = .new
+                    editing = .newTopic
                 } label: {
                     ToolbarIcon(systemName: "plus")
                 }
-                .accessibilityLabel("New Memory")
+                .accessibilityLabel("New Topic Page")
                 .disabled(!model.link.isOnline || !loaded)
             }
         }
         .overlay {
             if !loaded {
                 if let loadError {
-                    ContentUnavailableView(
-                        "Couldn't Load Memory",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(loadError)
-                    )
+                    ContentUnavailableView("Couldn't Load Memory", systemImage: "exclamationmark.triangle", description: Text(loadError))
                 } else if !model.hostSupportsMemory {
-                    ContentUnavailableView(
-                        "Update AgentOS",
-                        systemImage: "brain",
-                        description: Text("Update agenthostd on \(model.hostName) to keep memories with your workspaces.")
-                    )
+                    ContentUnavailableView("Update AgentOS", systemImage: "brain", description: Text("Update agenthostd on \(model.hostName) for the workspace memory notebook."))
                 } else if model.link.isOnline {
                     ProgressView()
                 } else {
-                    ContentUnavailableView(
-                        "Not Connected",
-                        systemImage: "wifi.slash",
-                        description: Text("Memory loads when the host is reachable.")
-                    )
+                    ContentUnavailableView("Not Connected", systemImage: "wifi.slash", description: Text("Memory loads when the host is reachable."))
                 }
-            } else if searching {
-                if results != nil && hits.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                }
-            } else if live.isEmpty && proposals.isEmpty && (!showOld || old.isEmpty) {
+            } else if tab == .pages && !searching && state.brief == nil && state.topics.isEmpty {
                 ContentUnavailableView {
-                    Label("No Memories", systemImage: "brain")
+                    Label("No Memory Yet", systemImage: "brain")
                 } description: {
-                    Text("Agents save what's worth knowing about this project, and suggest more when a session ends. Every session here can use them.")
+                    Text("A shared Brief and Topic Pages for \(title), updated automatically as sessions finish.")
                 } actions: {
-                    Button("New Memory") { editing = .new }
+                    Button("Write Brief") { editing = .brief(nil) }
+                        .disabled(!model.link.isOnline)
+                    Button("New Topic") { editing = .newTopic }
                         .disabled(!model.link.isOnline)
                 }
+            } else if tab == .history && revisions.isEmpty {
+                ContentUnavailableView("No Changes Yet", systemImage: "clock.arrow.circlepath", description: Text("Every edit, agent update, and consolidation appears here with one-tap revert."))
             }
         }
         .task { await load() }
-        .task(id: searchKey) { await runSearch() }
-        .refreshable { await load() }
+        .task(id: tab) {
+            if tab == .history { await loadHistory() }
+        }
+        .task(id: query) { await runSearch() }
+        .refreshable {
+            await load()
+            if tab == .history { await loadHistory() }
+        }
         .sheet(item: $editing) { target in
-            MemoryEditorView(workspaceId: workspaceId, target: target)
+            MemoryPageEditorView(workspaceId: workspaceId, target: target)
                 .environmentObject(model)
         }
         .confirmationDialog(
-            "Delete this memory?",
+            "Delete this page?",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible,
             presenting: deleting
-        ) { m in
-            Button("Delete Memory", role: .destructive) { delete(m) }
+        ) { p in
+            Button("Delete Page", role: .destructive) { deletePage(p) }
         } message: { _ in
-            Text("It's gone for good. If it replaced older memories, they come back. Retire it instead to keep it as history.")
+            Text("Sessions won't see this page anymore. You can restore it anytime from History.")
         }
     }
 
-    // MARK: Memories
+    @ViewBuilder
+    private var pagesSections: some View {
+        let shown = searching ? (searchResult ?? MemoryPagesResultModel()) : state
 
-    private func row(_ m: MemoryModel) -> some View {
-        Button {
-            editing = .memory(m)
-        } label: {
-            MemoryRow(memory: m)
+        if !searching || shown.brief != nil {
+            Section {
+                if let brief = shown.brief {
+                    Button {
+                        editing = .brief(brief)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(brief.body)
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.leading)
+                            Text("v\(brief.version) · \(brief.actorLabel) · \(memoryWhen(brief.updatedAt))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { deleting = brief } label: {
+                            Label("Clear", systemImage: "trash")
+                        }
+                    }
+                } else {
+                    Button("Write Brief") { editing = .brief(nil) }
+                        .disabled(!model.link.isOnline)
+                }
+            } header: {
+                GroupHeader("Workspace Brief")
+            } footer: {
+                Text(statusFooter)
+            }
         }
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if m.isLive {
-                Button {
-                    setPinned(m, !m.pinned)
-                } label: {
-                    Label(m.pinned ? "Unpin" : "Pin", systemImage: m.pinned ? "pin.slash" : "pin")
+
+        if !shown.topics.isEmpty {
+            Section {
+                ForEach(shown.topics) { page in
+                    Button {
+                        editing = .topic(page)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(page.title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                                Spacer()
+                                Text("v\(page.version)").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !page.summary.isEmpty {
+                                Text(page.summary)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Text("\(page.slug) · \(page.actorLabel) · \(memoryWhen(page.updatedAt))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 2)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { deleting = page } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
                 }
-                .tint(.orange)
-            }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                deleting = m
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
-            if !m.isSuperseded {
-                Button {
-                    setRetired(m, !m.isRetired)
-                } label: {
-                    Label(m.isRetired ? "Bring Back" : "Retire",
-                          systemImage: m.isRetired ? "arrow.uturn.backward" : "archivebox")
-                }
-            }
-        }
-        .contextMenu {
-            Button {
-                editing = .memory(m)
-            } label: {
-                Label("Edit", systemImage: "pencil")
-            }
-            if m.isLive {
-                Button {
-                    setPinned(m, !m.pinned)
-                } label: {
-                    Label(m.pinned ? "Unpin" : "Pin", systemImage: m.pinned ? "pin.slash" : "pin")
-                }
-            }
-            if !m.isSuperseded {
-                Button {
-                    setRetired(m, !m.isRetired)
-                } label: {
-                    Label(m.isRetired ? "Bring Back" : "Retire",
-                          systemImage: m.isRetired ? "arrow.uturn.backward" : "archivebox")
-                }
-            }
-            Button(role: .destructive) {
-                deleting = m
-            } label: {
-                Label("Delete", systemImage: "trash")
+            } header: {
+                GroupHeader("Topic Pages (\(shown.topics.count)/\(RPC.maxTopicsPerWorkspace))")
+            } footer: {
+                Text("Every session starts with the Brief and a one-line Topic Index. Agents read full pages on demand.")
             }
         }
     }
 
-    // MARK: Suggestions
+    @ViewBuilder
+    private var historySections: some View {
+        if !revisions.isEmpty {
+            Section {
+                ForEach(revisions) { rev in
+                    revisionRow(rev)
+                }
+            } header: {
+                GroupHeader("Changelog")
+            } footer: {
+                Text("Reverting restores the prior state of every page changed in that revision.")
+            }
+        }
+    }
 
-    private func proposalRow(_ p: MemoryProposalModel) -> some View {
-        let busy = resolving.contains(p.proposalId)
-        return VStack(alignment: .leading, spacing: 4) {
-            MemoryProposalSummary(proposal: p)
-            HStack(spacing: 8) {
-                Button("Accept") { resolve(p, accept: true) }
-                    .buttonStyle(.borderedProminent)
-                    .fontWeight(.semibold)
-                Button("Edit") { editing = .proposal(p) }
+    private func revisionRow(_ rev: MemoryRevisionModel) -> some View {
+        let expanded = expandedRevs.contains(rev.revisionId)
+        let busy = reverting.contains(rev.revisionId)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(rev.actorLabel)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(rev.actor == .consolidation ? Color.accentColor : .secondary)
+                Spacer()
+                Text(memoryWhen(rev.createdAt))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Text(rev.summary.isEmpty ? "Updated memory" : rev.summary)
+                .foregroundStyle(rev.isReverted ? .secondary : .primary)
+            if !rev.changes.isEmpty {
+                let tags = rev.changes.map { ch -> String in
+                    let sym = ch.action == "created" ? "+" : (ch.action == "deleted" ? "-" : "~")
+                    return "\(sym) \(ch.slug)"
+                }.joined(separator: "  ·  ")
+                Text(rev.isReverted ? "\(tags) · Reverted" : tags)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if expanded {
+                ForEach(rev.changes) { ch in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(ch.action.capitalized) `\(ch.slug)`")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        if let before = ch.before {
+                            Text("Before: \(before.body)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(6)
+                        }
+                        if let after = ch.after {
+                            Text("After: \(after.body)")
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .lineLimit(6)
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            HStack(spacing: 10) {
+                if !rev.changes.isEmpty {
+                    Button(expanded ? "Hide Diff" : "View Diff") {
+                        if expanded { expandedRevs.remove(rev.revisionId) } else { expandedRevs.insert(rev.revisionId) }
+                    }
                     .buttonStyle(.bordered)
-                Button("Reject", role: .destructive) { resolve(p, accept: false) }
-                    .buttonStyle(.bordered)
-                if busy {
-                    ProgressView()
-                        .padding(.leading, 4)
+                }
+                if !rev.isReverted && !rev.changes.isEmpty {
+                    Button("Revert") { revert(rev) }
+                        .buttonStyle(.bordered)
+                        .disabled(busy || !model.link.isOnline)
+                    if busy { ProgressView() }
                 }
             }
             .controlSize(.small)
-            .buttonBorderShape(.capsule)
-            .disabled(busy || !model.link.isOnline)
-            .padding(.top, 6)
+            .padding(.top, 2)
         }
         .padding(.vertical, 4)
+    }
+
+    private var statusFooter: String {
+        if state.consolidating {
+            return "Consolidating recent sessions in the background…"
+        }
+        var parts: [String] = []
+        if state.pendingSessions > 0 {
+            let n = state.pendingSessions
+            parts.append("\(n) substantive \(n == 1 ? "session" : "sessions") since last consolidation (auto-runs at \(RPC.consolidateThreshold))")
+        }
+        if let ts = state.lastConsolidatedAt {
+            parts.append("Last consolidated \(memoryWhen(ts))")
+        }
+        if parts.isEmpty {
+            return "Always injected at session start. Keep it crisp: standing rules, key invariants, and top gotchas."
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: Actions
@@ -294,26 +353,34 @@ struct MemoryView: View {
     private func load() async {
         guard model.link.isOnline else { return }
         do {
-            try await model.loadMemories(workspaceId)
+            try await model.loadMemoryPages(workspaceId)
             loadError = nil
         } catch {
             loadError = userMessage(for: error)
         }
     }
 
-    /// The host's search, a moment after typing stops.
+    private func loadHistory() async {
+        guard model.link.isOnline else { return }
+        do {
+            try await model.loadMemoryRevisions(workspaceId)
+        } catch {
+            actionError = userMessage(for: error)
+        }
+    }
+
     private func runSearch() async {
         let q = query
         guard !q.isEmpty else {
-            results = nil
+            searchResult = nil
             return
         }
         try? await Task.sleep(nanoseconds: 300_000_000)
         guard !Task.isCancelled, model.link.isOnline else { return }
         do {
-            let list = try await model.searchMemories(workspaceId, query: q, includeOld: showOld)
+            let res = try await model.searchMemoryPages(workspaceId, query: q)
             guard !Task.isCancelled else { return }
-            results = list.map(\.memoryId)
+            searchResult = res
             actionError = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -321,302 +388,116 @@ struct MemoryView: View {
         }
     }
 
-    private func setPinned(_ m: MemoryModel, _ pinned: Bool) {
+    private func consolidateNow() {
         actionError = nil
         Task {
             do {
-                try await model.setMemoryPinned(m.memoryId, pinned)
+                _ = try await model.consolidateMemory(workspaceId)
             } catch {
                 actionError = userMessage(for: error)
             }
         }
     }
 
-    private func setRetired(_ m: MemoryModel, _ retired: Bool) {
+    private func deletePage(_ p: MemoryPageModel) {
         actionError = nil
         Task {
             do {
-                try await model.setMemoryRetired(m.memoryId, retired)
+                try await model.deleteMemoryPage(workspaceId: workspaceId, slug: p.slug)
             } catch {
                 actionError = userMessage(for: error)
             }
         }
     }
 
-    private func delete(_ m: MemoryModel) {
+    private func revert(_ rev: MemoryRevisionModel) {
         actionError = nil
+        reverting.insert(rev.revisionId)
         Task {
             do {
-                try await model.deleteMemory(m.memoryId)
+                try await model.revertMemoryRevision(rev.revisionId, workspaceId: workspaceId)
             } catch {
                 actionError = userMessage(for: error)
             }
-        }
-    }
-
-    private func resolve(_ p: MemoryProposalModel, accept: Bool) {
-        actionError = nil
-        resolving.insert(p.proposalId)
-        Task {
-            do {
-                try await model.resolveProposal(p, accept: accept)
-            } catch {
-                actionError = userMessage(for: error)
-            }
-            resolving.remove(p.proposalId)
+            reverting.remove(rev.revisionId)
         }
     }
 }
 
-/// A memory in the list: its text, why, and where it came from.
-struct MemoryRow: View {
-    var memory: MemoryModel
-
-    private var meta: String {
-        var parts: [String] = []
-        if memory.isSuperseded {
-            parts.append("Replaced")
-        } else if let r = memory.retiredAt {
-            parts.append("Retired \(memoryWhen(r))")
-        } else if memory.pinned {
-            parts.append("Pinned")
-        }
-        parts.append(memory.kind.label)
-        parts.append(memory.sourceLabel)
-        parts.append(memoryWhen(memory.createdAt))
-        if memory.useCount > 0 {
-            parts.append("used \(memory.useCount) \(memory.useCount == 1 ? "time" : "times")")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(memory.text)
-                .foregroundStyle(memory.isLive ? Color.primary : Color.secondary)
-                .lineLimit(4)
-                .multilineTextAlignment(.leading)
-            if memory.isLive, !memory.why.isEmpty {
-                Text(memory.why)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-            HStack(spacing: 4) {
-                if memory.isLive && memory.pinned {
-                    Image(systemName: "pin.fill")
-                        .font(.caption2)
-                        .accessibilityHidden(true)
-                }
-                Text(meta)
-                    .lineLimit(1)
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
-    }
-}
-
-/// What a suggestion would do: its kind and session, the new text and why,
-/// and the memory it replaces or retires.
-struct MemoryProposalSummary: View {
-    @EnvironmentObject private var model: AppModel
-    var proposal: MemoryProposalModel
-
-    private var target: MemoryModel? { proposal.targetMemoryId.flatMap { model.memory($0) } }
-
-    private var headline: String {
-        var s: String
-        switch proposal.action {
-        case "supersede": s = "Replaces a memory · \(proposal.kind.label)"
-        case "retire": s = "No longer true"
-        default: s = "New \(proposal.kind.label.lowercased())"
-        }
-        let session = model.session(proposal.sessionId).map { model.sessionTitle($0) } ?? proposal.sessionTitle
-        if let session, !session.isEmpty {
-            s += " · from \u{201c}\(session)\u{201d}"
-        }
-        return s
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(headline)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            if proposal.isRetire {
-                Text(target?.text ?? "A memory no longer in the list")
-                    .strikethrough()
-                    .foregroundStyle(.secondary)
-                if !proposal.why.isEmpty {
-                    Text(proposal.why)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text(proposal.text)
-                if !proposal.why.isEmpty {
-                    Text(proposal.why)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                if proposal.isSupersede {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "arrow.left.arrow.right")
-                            .font(.caption)
-                            .accessibilityHidden(true)
-                        Text(target?.text ?? "A memory no longer in the list")
-                            .strikethrough(target != nil)
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Replaces: \(target?.text ?? "a memory no longer in the list")")
-                }
-            }
-        }
-    }
-}
-
-// MARK: - The sheet
-
-/// New Memory, Edit Memory, or Edit Suggestion: the text, why, kind and (for
-/// memories) pinned. A suggestion is accepted with the edits, or rejected.
-struct MemoryEditorView: View {
+struct MemoryPageEditorView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let workspaceId: String
     let target: MemoryEditTarget
 
-    @State private var text = ""
-    @State private var why = ""
-    @State private var kind: MemoryKind = .fact
-    @State private var pinned = false
+    @State private var slug = ""
+    @State private var title = ""
+    @State private var summary = ""
+    @State private var bodyText = ""
+    @State private var expectedVersion: Int64?
     @State private var filled = false
     @State private var saving = false
     @State private var error: String?
-    @FocusState private var focused: Bool
 
-    private var proposal: MemoryProposalModel? {
-        if case let .proposal(p) = target { return p }
-        return nil
+    private var isBrief: Bool {
+        if case .brief = target { return true }
+        return false
     }
 
-    private var editingMemory: MemoryModel? {
-        if case let .memory(m) = target { return model.memory(m.memoryId) ?? m }
-        return nil
+    private var isNewTopic: Bool {
+        if case .newTopic = target { return true }
+        return false
     }
 
-    /// A retire suggestion has only its reason to edit.
-    private var isRetire: Bool { proposal?.isRetire == true }
-
-    private var navTitle: String {
-        switch target {
-        case .new: return "New Memory"
-        case .memory: return "Edit Memory"
-        case .proposal: return "Edit Suggestion"
-        }
-    }
-
-    private var confirmLabel: String {
-        switch target {
-        case .new: return "Add"
-        case .memory: return "Save"
-        case .proposal: return "Accept"
-        }
-    }
-
-    private var canConfirm: Bool {
-        (isRetire || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && !saving && model.link.isOnline
+    private var canSave: Bool {
+        let hasBody = !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasMeta = isBrief || (!title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        return hasBody && hasMeta && !saving && model.link.isOnline
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                if let p = proposal, let id = p.targetMemoryId {
+                if !isBrief {
                     Section {
-                        Text(model.memory(id)?.text ?? "A memory no longer in the list")
-                            .strikethrough(model.memory(id) != nil)
-                            .foregroundStyle(.secondary)
+                        TextField("Title (e.g. Testing & CI)", text: $title)
+                        if isNewTopic {
+                            TextField("Slug (optional, e.g. testing-ci)", text: $slug)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+                        TextField("One-line summary for the Topic Index", text: $summary)
                     } header: {
-                        GroupHeader(p.isRetire ? "No longer true" : "Replaces")
-                    }
-                }
-                if !isRetire {
-                    Section {
-                        TextField("What to remember", text: $text, axis: .vertical)
-                            .lineLimit(3...10)
-                            .focused($focused)
-                    } header: {
-                        GroupHeader(proposal?.isSupersede == true ? "New memory" : "Memory")
+                        GroupHeader("Topic Page")
                     }
                 }
                 Section {
-                    TextField(isRetire ? "Why it's no longer true" : "Optional", text: $why, axis: .vertical)
-                        .lineLimit(2...8)
+                    TextField(isBrief ? "Standing rules, key invariants, and top gotchas" : "Timeless project notes (Markdown)", text: $bodyText, axis: .vertical)
+                        .lineLimit(6...20)
                 } header: {
-                    GroupHeader("Why")
-                }
-                if !isRetire {
-                    Section {
-                        Picker("Kind", selection: $kind) {
-                            ForEach(MemoryKind.allCases) { k in
-                                Text(k.label).tag(k)
-                            }
-                        }
-                        if proposal == nil {
-                            Toggle("Pinned", isOn: $pinned)
-                        }
-                    } footer: {
-                        Text(kindFooter)
-                    }
-                }
-                if let m = editingMemory {
-                    Section {
-                        LabeledContent("From", value: "\(m.sourceLabel) · \(memoryWhen(m.createdAt))")
-                        if let sid = m.sessionId {
-                            LabeledContent("Session", value: model.session(sid).map { model.sessionTitle($0) } ?? "An archived session")
-                        }
-                    } footer: {
-                        if m.useCount > 0 {
-                            Text("Given to sessions \(m.useCount) \(m.useCount == 1 ? "time" : "times").")
-                        }
-                    }
+                    GroupHeader("Markdown")
+                } footer: {
+                    Text(isBrief ? "Up to \(RPC.maxBriefText) characters. Always given to every new session." : "Up to \(RPC.maxTopicText) characters. Never store secrets here.")
                 }
                 if let error {
                     Section {
                         Text(error).foregroundStyle(Palette.red)
                     }
                 }
-                if let p = proposal {
-                    Section {
-                        Button("Reject Suggestion", role: .destructive) { reject(p) }
-                            .frame(maxWidth: .infinity)
-                            .disabled(saving || !model.link.isOnline)
-                    }
-                }
             }
-            .navigationTitle(navTitle)
+            .navigationTitle(isBrief ? "Workspace Brief" : (isNewTopic ? "New Topic Page" : title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        ToolbarIcon(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Cancel")
+                    Button { dismiss() } label: { ToolbarIcon(systemName: "xmark") }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
                     } else {
-                        confirmButton
+                        Button("Save", action: save)
+                            .fontWeight(.semibold)
+                            .disabled(!canSave)
                     }
                 }
             }
@@ -626,84 +507,46 @@ struct MemoryEditorView: View {
         .presentationDragIndicator(.visible)
     }
 
-    private var kindFooter: String {
-        let base = "One fact, decision, convention or gotcha. Don't put secrets here: every session in \(memoryWorkspaceTitle(model, workspaceId)) can read it."
-        if proposal != nil {
-            return "Suggested when a session ended. Accepting keeps any memory it replaces as history. " + base
-        }
-        return "Pinned memories go to every new session; the rest when they match. " + base
-    }
-
-    @ViewBuilder
-    private var confirmButton: some View {
-        if #available(iOS 26, *) {
-            Button(confirmLabel, action: confirm)
-                .buttonStyle(.glassProminent)
-                .fontWeight(.semibold)
-                .disabled(!canConfirm)
-        } else {
-            Button(action: confirm) {
-                Text(confirmLabel)
-                    .fontWeight(.semibold)
-                    .padding(.horizontal, 4)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .disabled(!canConfirm)
-        }
-    }
-
     private func fill() {
         guard !filled else { return }
         filled = true
         switch target {
-        case .new:
-            focused = true
-        case let .memory(m):
-            let current = model.memory(m.memoryId) ?? m
-            text = current.text
-            why = current.why
-            kind = current.kind
-            pinned = current.pinned
-        case let .proposal(p):
-            text = p.text
-            why = p.why
-            kind = p.kind
+        case let .brief(p):
+            slug = RPC.briefSlug
+            title = "Brief"
+            summary = ""
+            bodyText = p?.body ?? ""
+            expectedVersion = p?.version
+        case .newTopic:
+            slug = ""
+            title = ""
+            summary = ""
+            bodyText = ""
+            expectedVersion = nil
+        case let .topic(p):
+            slug = p.slug
+            title = p.title
+            summary = p.summary
+            bodyText = p.body
+            expectedVersion = p.version
         }
     }
 
-    private func confirm() {
+    private func save() {
         saving = true
         error = nil
+        let effectiveSlug = isBrief ? RPC.briefSlug : (slug.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? title : slug)
+        let effectiveTitle = isBrief ? "Brief" : title
         Task {
             do {
-                switch target {
-                case .new:
-                    try await model.createMemory(workspaceId: workspaceId, text: text, why: why, kind: kind, pinned: pinned)
-                case let .memory(m):
-                    try await model.updateMemory(m.memoryId, text: text, why: why, kind: kind, pinned: pinned)
-                case let .proposal(p):
-                    if p.isRetire {
-                        try await model.resolveProposal(p, accept: true, why: why)
-                    } else {
-                        try await model.resolveProposal(p, accept: true, text: text, why: why, kind: kind)
-                    }
-                }
-                saving = false
-                dismiss()
-            } catch {
-                saving = false
-                self.error = userMessage(for: error)
-            }
-        }
-    }
-
-    private func reject(_ p: MemoryProposalModel) {
-        saving = true
-        error = nil
-        Task {
-            do {
-                try await model.resolveProposal(p, accept: false)
+                try await model.saveMemoryPage(
+                    workspaceId: workspaceId,
+                    slug: effectiveSlug,
+                    title: effectiveTitle,
+                    summary: summary,
+                    body: bodyText,
+                    expectedVersion: expectedVersion
+                )
                 saving = false
                 dismiss()
             } catch {
