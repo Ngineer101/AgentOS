@@ -1161,3 +1161,46 @@ fn an_automation_can_be_described_by_voice() {
     app.edit_automation("auto_ci");
     assert!(!app.describing());
 }
+
+/// The liquid background's slot lies under a session and under Home, from the toolbar to the
+/// window's foot; the list screens and Settings have none, and its switch takes it away.
+#[test]
+fn the_liquid_background_lies_under_sessions_and_home() {
+    use crate::look::Look;
+    let open = |scene: &'static str, look: Look| {
+        let mut ui = crate::app().headless_runtime((1280.0, 1000.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        ui.update(move |s, _| {
+            s.bridge = None;
+            // Not this computer's prefs: the switch below must not write them, nor an
+            // earlier write decide what shows here.
+            s.save_prefs = false;
+            s.liquid = true;
+            f(s);
+            s.look = look;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        ui
+    };
+    // The slot's record, as the compositor finds it: rect in device pixels over their scale.
+    let slot = |ui: &rune::Runtime<model::App>| {
+        ui.instances.iter().find(|i| i.params[1] == rune::render::KIND_EFFECT && i.border[0] as u32 == crate::liquid::MARK).map(|i| i.rect.map(|v| v / i.params[3]))
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        for scene in ["session", "home-numbers", "home", "offline-home"] {
+            let ui = open(scene, look);
+            let [x, y, w, h] = slot(&ui).unwrap_or_else(|| panic!("{look:?} {scene}: no liquid"));
+            assert!(x > 100.0 && y > 30.0, "{look:?} {scene}: beside the sidebar, under the toolbar, not at {x}, {y}");
+            assert!(w > 300.0 && (y + h - 1000.0).abs() < 1.0, "{look:?} {scene}: down to the window's foot, not {w} wide to {}", y + h);
+        }
+        for scene in ["automations", "settings-general", "settings-workspaces"] {
+            assert!(slot(&open(scene, look)).is_none(), "{look:?} {scene}: no liquid here");
+        }
+        assert!(open("settings-general", look).find("liquid-switch").is_some(), "{look:?}: Settings has its switch");
+        let mut ui = open("session", look);
+        ui.update(|s, _| s.set_liquid(false));
+        ui.frame(0.016);
+        assert!(slot(&ui).is_none() && ui.find("transcript").is_some(), "{look:?}: off, the session is as it was");
+    }
+}

@@ -924,6 +924,8 @@ fn main_pane(s: &App, t: &Theme, k: &rune_kit::Kit, cx: &mut Cx<App>) -> El {
     if !s.sidebar_open || !t.mac() {
         c = c.border_sides([0.0, 0.0, 0.0, if t.mac() { 0.0 } else { 1.0 }], Color::BLACK.alpha(0.35));
     }
+    // The liquid sits under the screen, not under the toolbar or the strips.
+    let content = if crate::liquid::shows(s) { col().key("over-liquid").w_full().grow(1.0).min_h(0.0).child(crate::liquid::slot()).child(content) } else { content };
     c.child(status_strips(s, t)).child(content)
 }
 

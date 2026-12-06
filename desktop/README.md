@@ -47,6 +47,15 @@ installed family (the look's own font fills in what it lacks).
   commits. `cargo test long_transcript_commit_time -- --nocapture` prints
   what a streamed word costs with a 300-turn session open;
   `RUNE_COMMIT_BUDGET_MS=8` on a real run prints any slow commit.
+- **Liquid background** (`liquid.rs`, an experiment; nano page "Liquid
+  background (experiment)"): slow liquid metal at 2% behind an open session
+  and Home. It is Rune's `rune-fx` liquid metal fill, drawn by a compositor
+  into one effect slot under the screen; frames with no slot are Rune's own.
+  It moves only while the window is in front and was used in the last three
+  minutes, and is a still picture with reduced motion on or when the
+  computer draws on the CPU. Settings › General › Appearance turns it off
+  (`liquid` in `desktop.json`). Its look is the constants at the top of
+  `liquid.rs`.
 - **Session**: the transcript in a 780 pt (GNOME 800 px) column: prompts,
   Markdown replies (streaming), thoughts, tool calls (expand for output),
   blocked hosts with "Allow for <workspace>", approvals inline with
