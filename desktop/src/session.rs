@@ -1317,7 +1317,7 @@ fn media_controls(s: &App, t: &Theme) -> El {
 }
 
 /// The one-time question before the speech model downloads, then its progress.
-fn voice_offer(s: &App, t: &Theme) -> Option<El> {
+pub(crate) fn voice_offer(s: &App, t: &Theme) -> Option<El> {
     let v = s.voice.as_ref()?;
     if let Some(p) = &v.progress {
         let pct = p.received * 100 / p.total.max(1);
@@ -2256,7 +2256,14 @@ fn install_card(s: &App, agent: &str, pending: &PendingApproval, t: &Theme) -> E
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let mins = ((pending.expires_at - now) / 60_000).max(0);
     let expires = if mins >= 1 { format!("expires in {mins} min") } else { "expires soon".into() };
-    let sub = format!("{agent} asks · runs as you, outside the sandbox · {expires}");
+    // An automation an agent proposes: only its check (if it has one) runs as the user,
+    // and one with a check or pre-approved tools is the desktop's to approve.
+    let proposal = pending.tool == "create_automation";
+    let sub = match (proposal, command.is_empty()) {
+        (true, true) => format!("{agent} asks · {expires}"),
+        (true, false) => format!("{agent} asks · its check runs as you, outside the sandbox · {expires}"),
+        _ => format!("{agent} asks · runs as you, outside the sandbox · {expires}"),
+    };
     let aid = pending.approval_id.clone();
     let (a1, a2) = (aid.clone(), aid);
     let deny = t.button("Deny", Btn::Default, Some(&keys(s.look, Cmd::Deny)), move |s| s.respond(&a2, false)).key("deny");
@@ -2264,7 +2271,7 @@ fn install_card(s: &App, agent: &str, pending: &PendingApproval, t: &Theme) -> E
     let (deny, approve) = if mac { (deny, approve) } else { (deny.px(18.0), approve.px(18.0)) };
     let mut head = row().w_full().gap(10.0).center_y();
     if mac {
-        head = head.child(row().size(28.0, 28.0).radius(7.0).center().fill(t.warn.alpha(0.18)).child(icon(&ic::TERMINAL, 15.0).color(t.warn)));
+        head = head.child(row().size(28.0, 28.0).radius(7.0).center().fill(t.warn.alpha(0.18)).child(icon(if proposal { &ic::CLOCK } else { &ic::TERMINAL }, 15.0).color(t.warn)));
     }
     head = head.child(
         col()
@@ -2280,7 +2287,7 @@ fn install_card(s: &App, agent: &str, pending: &PendingApproval, t: &Theme) -> E
         .gap(if mac { 10.0 } else { 12.0 })
         .radius(t.card_radius)
         .padding(if mac { 14.0 } else { 16.0 })
-        .label(format!("{agent} asks to run {command} on this computer"))
+        .label(if proposal { format!("{agent} asks to create an automation") } else { format!("{agent} asks to run {command} on this computer") })
         .child(head);
     card = if mac {
         card.px(16.0).fill(Color::WHITE.alpha(0.05)).border(0.5, t.warn.alpha(0.45)).box_shadow(rune::Shadow { spread: 3.0, color: t.warn.alpha(0.08), ..Default::default() })
@@ -2310,7 +2317,10 @@ fn install_card(s: &App, agent: &str, pending: &PendingApproval, t: &Theme) -> E
         let remote = a["remote"].as_str().unwrap_or("remote");
         box_ = box_.child(pre(t, format!("{remote} → {url}")).color(t.text2).key("approval-url"));
     }
-    card = card.child(box_);
+    // An automation without a check runs no command.
+    if !command.is_empty() {
+        card = card.child(box_);
+    }
     card = card.child(
         text(note)
             .font(TextStyle::new(if mac { 11.5 } else { 13.0 }, 400.0))

@@ -363,6 +363,8 @@ fn automations(s: &mut App) {
         next_run_at: None,
         last_run: None,
         webhook: None,
+        check: None,
+        check_status: None,
     };
     let mut deps = auto("auto_deps", "Upgrade dependencies", true, AutomationTrigger::Schedule { cron: "0 3 * * *".into() }, SCHEDULE_EXAMPLES[0].1);
     deps.schedule_text = Some("Every day at 03:00".into());
@@ -387,6 +389,50 @@ fn automations(s: &mut App) {
     s.runs.insert("auto_deps".into(), deps_runs);
     s.runs.insert("auto_sentry".into(), sentry_runs);
     s.runs.insert("auto_tidy".into(), vec![]);
+}
+
+/// A host with checks (protocol 26) and an automation that uses one: it looks every five
+/// minutes and has started nothing for a day.
+fn automation_with_check(s: &mut App) {
+    automations_screen(s, "auto_ci");
+    if let Some(i) = s.info.as_mut() {
+        i.protocol_version = 26;
+    }
+    let t = now();
+    const H: i64 = 3_600_000;
+    const PROMPT: &str = "CI failed on main: {{check.output}}\n\nRead the failing job's log, find the cause and fix it on this branch with a test. Push the branch and open a pull request.";
+    // Looks every five minutes and has cost nothing for a day: the check found nothing to do.
+    let mut ci = Automation {
+        automation_id: "auto_ci".into(),
+        name: "Fix failing CI".into(),
+        enabled: true,
+        workspace_id: "ws_relay".into(),
+        agent: AgentKind::Claude,
+        profile_id: Some("prof_work".into()),
+        prompt: PROMPT.into(),
+        trigger: AutomationTrigger::Schedule { cron: "*/5 * * * *".into() },
+        auto_approve: vec![],
+        max_minutes: 60,
+        created_at: t - 30 * 24 * H,
+        updated_at: t - 24 * H,
+        schedule_text: None,
+        next_run_at: None,
+        last_run: None,
+        webhook: None,
+        check: None,
+        check_status: None,
+    };
+    ci.schedule_text = Some("Every 5 minutes".into());
+    ci.next_run_at = Some(t + 3 * 60_000);
+    ci.auto_approve = vec!["create_pull_request".into(), "git_push".into()];
+    ci.check = Some(AutomationCheck {
+        command: "gh run list --branch main --limit 1 --json databaseId,conclusion,url --jq '.[] | select(.conclusion==\"failure\") | \"\\(.databaseId) \\(.url)\"'".into(),
+        timeout_seconds: 60,
+        only_when_changed: true,
+    });
+    ci.check_status = Some(CheckStatus { at: t - 2 * 60_000, result: "quiet".into(), detail: "Nothing to do.".into(), quiet_count: 291, quiet_since: Some(t - 24 * H - 15 * 60_000) });
+    s.automations.push(ci);
+    s.runs.insert("auto_ci".into(), vec![]);
 }
 
 /// A host with notes (protocol 9): ideas kept for later in relay and demo; one became a
@@ -1162,6 +1208,17 @@ fn builtin_approval(s: &mut App, tool: &str, force: bool) {
             "note": "Runs with your logins and your access to files, in this session's folder. Run only what you expected.",
             "allow_rule": ["gh", "pr", "edit"], "allow_rule_text": "gh pr edit",
         });
+    } else if tool == "create_automation" {
+        a.summary = Some("Create the automation \u{201c}Fix failing CI\u{201d}".into());
+        a.arguments = json!({
+            "command": "gh run list --branch main --limit 1 --json databaseId,conclusion,url --jq '.[] | select(.conclusion==\"failure\") | \"\\(.databaseId) \\(.url)\"'",
+            "details": "When: Every 5 minutes (*/5 * * * *)\nFirst: the check below. A session starts only when it prints something.\nAgent: Claude Code · Work\nWithout asking, its runs may: open pull requests, push its own branch\nA run is stopped after 60 minutes.\n\nEach run is asked:\nCI failed on main: {{check.output}}\n\nRead the failing job's log, find the cause and fix it on this branch with a test. Push the branch and open a pull request.",
+            "details_label": "Automation",
+            "reason": "Looks at CI every five minutes and costs nothing while it is green. I ran the check: it printed nothing, as main is passing.",
+            "approve_label": "Create Automation", "ask_title": "Create an Automation?",
+            "note": "The check runs on this computer as you, outside the sandbox, with your logins, every time the schedule fires. Approve only a command you understand. It starts agent sessions in this workspace without you there. You can change it, turn it off or delete it under Automations. Because it has a check or may act without asking, it can only be approved on the desktop.",
+            "desktop_only": true,
+        });
     } else if tool == "create_pull_request" {
         a.summary = Some("Open a pull request \u{201c}Fix the flaky resume test\u{201d} from agenthost/fix-flaky-resume into main".into());
         a.arguments = json!({
@@ -1546,6 +1603,8 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     }),
     ("pr-approval", |s| builtin_approval(s, "create_pull_request", false)),
     ("command-approval", |s| builtin_approval(s, "run_command", false)),
+    // An agent proposes an automation it was asked for in words.
+    ("approval-automation", |s| builtin_approval(s, "create_automation", false)),
     ("push-approval", |s| {
         builtin_approval(s, "git_push", false);
         // Pushes ask in this one, to show the card's offer.
@@ -2069,6 +2128,18 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         s.mem.undone.insert("mem_staging".into());
     }),
     ("automations-webhook", |s| automations_screen(s, "auto_sentry")),
+    // A check that keeps finding nothing: no runs, and the screen says it looked.
+    ("automation-check", automation_with_check),
+    ("automation-edit-check", |s| {
+        automation_with_check(s);
+        s.edit_automation("auto_ci");
+    }),
+    // New Automation on a host whose agents can set one up: "Describe it" comes first.
+    ("automation-describe", |s| {
+        automation_with_check(s);
+        s.new_automation();
+        s.draft.describe = rune::TextEdit::new("Every 5 minutes, see if CI on main failed. If it did, find out why and open a pull request with the fix.");
+    }),
     ("automations-empty", |s| {
         base(s);
         s.automations.clear();

@@ -69,6 +69,9 @@ struct SessionReg {
 
 struct Pending {
     info: PendingApproval,
+    /// Only an admin (the desktop) may say yes: what is asked for lasts
+    /// beyond the session (`desktop_only` in the arguments).
+    desktop_only: bool,
     tx: oneshot::Sender<(ApprovalDecision, String)>,
 }
 
@@ -140,6 +143,8 @@ pub struct Gateway {
     browsers: Arc<crate::browser::Browsers>,
     /// Sessions the user let use the browser.
     browser_ok: Mutex<std::collections::HashSet<String>>,
+    /// Set once the host has both: for `agenthost__create_automation`.
+    automations: std::sync::OnceLock<Arc<crate::automations::Automations>>,
 }
 
 fn secret_name(connector_id: &str, kind: &str) -> String {
@@ -319,6 +324,7 @@ mod browser_tools;
 use browser_tools::browser_tool_defs;
 mod file_tools;
 pub use file_tools::SEND_FILE_TOOL;
+mod automation_tools;
 mod memory_tools;
 pub use memory_tools::{MEMORY_RETIRE_TOOL, MEMORY_SAVE_TOOL, MEMORY_SEARCH_TOOL, MEMORY_TOOL_PREFIX};
 
@@ -439,6 +445,11 @@ fn bind_gateway_socket(socket: &std::path::Path) -> Result<(UnixListener, u64)> 
 }
 
 impl Gateway {
+    /// Let agents ask for automations (`agenthost__create_automation`).
+    pub fn set_automations(&self, a: Arc<crate::automations::Automations>) {
+        let _ = self.automations.set(a);
+    }
+
     pub async fn start(
         ctx: Arc<Ctx>,
         secrets: Arc<dyn SecretStore>,
@@ -465,6 +476,7 @@ impl Gateway {
             renamed: Mutex::new(HashMap::new()),
             browsers,
             browser_ok: Mutex::new(Default::default()),
+            automations: Default::default(),
         });
         // Icons for connectors added before the host fetched them.
         let g = gw.clone();
@@ -794,6 +806,9 @@ impl Gateway {
         if name == RUN_COMMAND_TOOL {
             return self.run_command(session_id, args).await;
         }
+        if name == automation_tools::CREATE_AUTOMATION_TOOL {
+            return self.create_automation(session_id, args).await;
+        }
         if name == SEND_FILE_TOOL {
             return self.send_file(session_id, args).await;
         }
@@ -964,6 +979,7 @@ impl Gateway {
             approval_id.clone(),
             Pending {
                 info: info.clone(),
+                desktop_only: args["desktop_only"] == true,
                 tx,
             },
         );
@@ -1006,6 +1022,9 @@ impl Gateway {
         let mut tools = git_tools();
         tools.push(run_command_def());
         tools.push(file_tools::send_file_def());
+        if self.automations.get().is_some() {
+            tools.push(automation_tools::create_automation_def());
+        }
         if self.browsers.support().available {
             tools.extend(browser_tool_defs());
         }
@@ -2525,7 +2544,15 @@ impl ConnectorAdmin for Arc<Gateway> {
     }
 
     fn respond(&self, p: &ApprovalRespondParams, who: &Principal) -> Result<(), RpcError> {
-        let pending = self.approvals.lock().unwrap().remove(&p.approval_id);
+        let mut approvals = self.approvals.lock().unwrap();
+        if let Some(x) = approvals.get(&p.approval_id) {
+            if x.desktop_only && p.decision == ApprovalDecision::Approve && !who.capabilities.contains(&m::Capability::Admin) {
+                return Err(RpcError::new(codes::CAPABILITY_DENIED, "this can only be approved on the desktop")
+                    .with_data(json!({"required": "admin"})));
+            }
+        }
+        let pending = approvals.remove(&p.approval_id);
+        drop(approvals);
         match pending {
             Some(x) => {
                 let _ = x.tx.send((p.decision, who.label.clone()));
@@ -2674,6 +2701,7 @@ mod tests {
             renamed: Mutex::new(HashMap::new()),
             browsers: host.browsers.clone(),
             browser_ok: Mutex::new(Default::default()),
+            automations: Default::default(),
         });
 
         let mk = |id: &str, url: String| ConnectorRow {
@@ -2708,5 +2736,165 @@ mod tests {
             t0.elapsed()
         );
         assert_eq!(slow_task.await.unwrap().unwrap()["ok"], json!(true));
+    }
+    /// A gateway that isn't listening, with a workspace and a session.
+    fn quiet_gateway(dir: &std::path::Path) -> (Arc<crate::Host>, Arc<Gateway>, String) {
+        let mut cfg = crate::HostConfig::in_dir(dir);
+        cfg.enable_fake_agent = true;
+        let host = crate::Host::open(cfg).unwrap();
+        let gw = Arc::new(Gateway {
+            ctx: host.ctx.clone(),
+            secrets: host.secrets.clone(),
+            sessions: Arc::downgrade(&host.sessions),
+            socket: dir.join("gw.sock"),
+            regs: Mutex::new(HashMap::new()),
+            approvals: Mutex::new(HashMap::new()),
+            waiting: Mutex::new(HashMap::new()),
+            remotes: Mutex::new(HashMap::new()),
+            http: reqwest::Client::new(),
+            oauth: Mutex::new(HashMap::new()),
+            install_lock: tokio::sync::Mutex::new(()),
+            renamed: Mutex::new(HashMap::new()),
+            browsers: host.browsers.clone(),
+            browser_ok: Mutex::new(Default::default()),
+            automations: Default::default(),
+        });
+        gw.set_automations(host.automations.clone());
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        host.ctx
+            .store
+            .workspace_insert(&Workspace {
+                workspace_id: "ws_1".into(),
+                name: "work".into(),
+                path: work.display().to_string(),
+                kind: WorkspaceKind::Folder,
+                network: NetworkProfile::default(),
+                connectors: vec![],
+                skills: Default::default(),
+                memory: Default::default(),
+                created_at: 0,
+                default_agent: None,
+                default_profile_id: None,
+            })
+            .unwrap();
+        let session = Session {
+            session_id: "ses_1".into(),
+            workspace_id: "ws_1".into(),
+            agent: AgentKind::Fake,
+            profile_id: None,
+            archived_at: None,
+            worktree: None,
+            config_options: vec![],
+            side_questions: false,
+            commands: vec![],
+            pull_request: None,
+            pinned_at: None,
+            queue_paused: false,
+            allowed_hosts: vec![],
+            approval_mode: ApprovalMode::RunEverything,
+            automation_id: None,
+            state: SessionState::Idle,
+            state_reason: None,
+            acp_session_id: None,
+            title: None,
+            created_at: 0,
+            updated_at: 0,
+            last_seq: 0,
+        };
+        host.ctx.store.session_insert(&session).unwrap();
+        gw.register_session("ses_1", "ws_1");
+        (host, gw, "ses_1".into())
+    }
+
+    /// The approval a call is waiting on, once it asks.
+    async fn asked(gw: &Arc<Gateway>) -> PendingApproval {
+        for _ in 0..400 {
+            if let Some(p) = gw.pending().pop() {
+                return p;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("nothing was asked");
+    }
+
+    #[tokio::test]
+    async fn an_agent_sets_up_an_automation_only_with_the_users_yes() {
+        let root = std::env::var_os("AGENTHOST_TEST_TMP").unwrap_or_else(|| std::env::temp_dir().into_os_string());
+        let dir = tempfile::Builder::new().prefix("ah").tempdir_in(root).unwrap();
+        let (host, gw, sid) = quiet_gateway(dir.path());
+        assert!(gw.builtin_tools().iter().any(|t| t["name"] == automation_tools::CREATE_AUTOMATION_TOOL));
+        let phone = Principal {
+            device_id: Some("dev_1".into()),
+            capabilities: vec![m::Capability::Read, m::Capability::Sessions, m::Capability::Approvals],
+            label: "phone".into(),
+        };
+        let call = |args: Value| {
+            let (gw, sid) = (gw.clone(), sid.clone());
+            tokio::spawn(async move { gw.call_tool(&sid, "ws_1", automation_tools::CREATE_AUTOMATION_TOOL, args).await })
+        };
+        let text = |v: &Value| v["content"][0]["text"].as_str().unwrap_or_default().to_string();
+
+        // What can't work is refused before anyone is asked.
+        let bad = call(json!({"name": "Nightly", "prompt": "Tidy up.", "schedule": "every night", "reason": "r"})).await.unwrap();
+        assert_eq!(bad["isError"], true, "{bad}");
+        assert!(gw.pending().is_empty() && host.automations.list().unwrap().is_empty());
+
+        // A plain schedule: asked even in Run everything, shown in words; a phone may agree.
+        let task = call(json!({"name": "Nightly tidy", "prompt": "Tidy up.", "schedule": "0 3 * * *", "reason": "Keeps the repository tidy."}));
+        let p = asked(&gw).await;
+        assert_eq!((p.tool.as_str(), p.summary.as_deref()), ("create_automation", Some("Create the automation \u{201c}Nightly tidy\u{201d}")));
+        let a = &p.arguments;
+        assert_eq!((a["desktop_only"].as_bool(), a["command"].as_str(), a["approve_label"].as_str()), (Some(false), Some(""), Some("Create Automation")));
+        let details = a["details"].as_str().unwrap();
+        assert!(details.starts_with("When: Every day at 03:00 (0 3 * * *)\nStarts a session every time.\nAgent: "), "{details}");
+        assert!(details.ends_with("Each run is asked:\nTidy up."), "{details}");
+        assert!(host.automations.list().unwrap().is_empty(), "nothing is saved before the answer");
+        gw.respond(&ApprovalRespondParams { approval_id: p.approval_id, decision: ApprovalDecision::Approve }, &phone).unwrap();
+        let out = task.await.unwrap();
+        assert_eq!(out["isError"], false, "{out}");
+        let made = host.automations.list().unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!((made[0].name.as_str(), made[0].workspace_id.as_str(), made[0].agent, made[0].enabled), ("Nightly tidy", "ws_1", AgentKind::Fake, true));
+        assert!(text(&out).contains(&made[0].automation_id), "{out}");
+
+        // With a check (or pre-approved tools) it outlives the session with the
+        // user's logins: a phone can say no, but only the desktop can say yes.
+        let ci = json!({
+            "name": "Fix failing CI", "prompt": "CI failed: {{check.output}}", "schedule": "*/5 * * * *",
+            "check": "gh run list --limit 1 --json conclusion --jq '.[] | select(.conclusion==\"failure\")'",
+            "auto_approve": ["git_push"], "reason": "Looks every five minutes, costs nothing while CI is green."
+        });
+        let task = call(ci.clone());
+        let p = asked(&gw).await;
+        let a = &p.arguments;
+        assert_eq!(a["desktop_only"], true);
+        assert_eq!(a["command"], ci["check"]);
+        assert!(a["details"].as_str().unwrap().contains("Without asking, its runs may: push its own branch"), "{a}");
+        assert!(a["note"].as_str().unwrap().contains("only be approved on the desktop"));
+        let yes = ApprovalRespondParams { approval_id: p.approval_id.clone(), decision: ApprovalDecision::Approve };
+        assert_eq!(gw.respond(&yes, &phone).unwrap_err().code, codes::CAPABILITY_DENIED);
+        assert_eq!(gw.pending().len(), 1, "still waiting for the desktop");
+        gw.respond(&yes, &Principal::local()).unwrap();
+        assert_eq!(task.await.unwrap()["isError"], false);
+        let made = host.automations.list().unwrap();
+        let c = made[1].check.clone().unwrap();
+        assert_eq!((c.command.as_str(), c.timeout_seconds, c.only_when_changed), (ci["check"].as_str().unwrap(), DEFAULT_CHECK_SECONDS, true));
+        assert_eq!(made[1].auto_approve, vec!["git_push"]);
+
+        // Denied (a phone may): nothing is made.
+        let task = call(ci);
+        let p = asked(&gw).await;
+        gw.respond(&ApprovalRespondParams { approval_id: p.approval_id, decision: ApprovalDecision::Deny }, &phone).unwrap();
+        assert_eq!(task.await.unwrap()["isError"], true);
+        assert_eq!(host.automations.list().unwrap().len(), 2);
+
+        // A run of an automation can't set up more.
+        host.ctx.store.session_set_automation(&sid, &made[0].automation_id).unwrap();
+        let out = call(json!({"name": "More", "prompt": "x", "reason": "r"})).await.unwrap();
+        assert_eq!(out["isError"], true);
+        assert!(gw.pending().is_empty() && host.automations.list().unwrap().len() == 2);
+        let log = host.ctx.store.events_after(&sid, 0, 100).unwrap();
+        assert!(log.iter().any(|e| e.kind == EventType::ToolResult && e.payload["name"] == "create_automation" && e.payload["status"] == "completed"));
     }
 }

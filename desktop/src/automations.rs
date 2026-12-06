@@ -63,10 +63,74 @@ fn status_line(s: &App, a: &Automation, now: i64) -> String {
             }
         }
     }
+    // A check that keeps finding nothing leaves no runs: say that it looked.
+    if let Some(st) = a.check_status.as_ref().filter(|st| a.check.is_some() && st.result != "started" && a.last_run.as_ref().is_none_or(|r| r.started_at < st.at)) {
+        parts.push(format!("{} {}", check_word(&st.result), when_label(st.at, now, s.look)));
+    }
     if parts.is_empty() {
         parts.push(if matches!(a.trigger, AutomationTrigger::Manual) { "Never run".into() } else { "No runs yet".into() });
     }
     parts.join(" · ")
+}
+
+/// What became of a check, in a word or two.
+fn check_word(result: &str) -> &'static str {
+    match result {
+        "quiet" => "Nothing to do",
+        "same" => "Nothing new",
+        "busy" => "Still running",
+        "failed" => "Check failed",
+        _ => "Started a run",
+    }
+}
+
+/// An automation's check: the command, and what became of the latest one. Checks that find
+/// nothing leave no runs behind, so this is where they show.
+fn check_box(s: &App, t: &Theme, a: &Automation, now: i64) -> Option<El> {
+    let c = a.check.as_ref()?;
+    let mac = t.mac();
+    let (px, py) = (if mac { 12.0 } else { 14.0 }, if mac { 8.0 } else { 12.0 });
+    let command = row().w_full().px(px).py(py).child(
+        text(clip(&c.command, 2000)).key("check-command").font(TextStyle::new(t.fs_mono_small, 400.0).mono().lh((t.fs_mono_small * 1.5).round())).color(t.text).wrap_anywhere().selectable(true).shrink().min_w(0.0),
+    );
+    let last = match &a.check_status {
+        Some(st) => {
+            let color = match st.result.as_str() {
+                "started" => t.ok,
+                "failed" => t.danger,
+                _ => t.text2,
+            };
+            let mut names = col().grow(1.0).min_w(0.0).gap(1.0).child(t.label("Last check"));
+            let detail = match st.result.as_str() {
+                // Why it failed is what the user needs; the rest say it in the word beside.
+                "failed" | "busy" => Some(st.detail.clone()),
+                _ => None,
+            };
+            let streak = (st.quiet_count > 1).then(|| match st.quiet_since {
+                Some(since) => format!("{} checks without starting a run, since {}", st.quiet_count, when_label(since, now, s.look)),
+                None => format!("{} checks without starting a run", st.quiet_count),
+            });
+            for line in [detail, streak].into_iter().flatten().filter(|l| !l.is_empty()) {
+                names = names.child(t.small(clip(&line, 300)).wrap_anywhere().selectable(true));
+            }
+            row()
+                .key("last-check")
+                .w_full()
+                .gap(10.0)
+                .px(px)
+                .py(py)
+                .center_y()
+                .child(names)
+                .child(row().gap(6.0).center_y().child(t.dot(color, 7.0)).child(text(format!("{} · {}", check_word(&st.result), when_label(st.at, now, s.look))).font(t.font_small()).color(color)))
+        }
+        None => form_row(t, "Last check", Some("Not asked yet. Run Now asks it.".into()), el()),
+    };
+    let note = if c.only_when_changed {
+        "Asked each time, on this computer as you. A run starts only when it prints something it hasn't started a run for."
+    } else {
+        "Asked each time, on this computer as you. A run starts whenever it prints something."
+    };
+    Some(col().key("check").w_full().gap(if mac { 6.0 } else { 10.0 }).child(t.group_title("Check first")).child(t.group(vec![command, last], if mac { 12.0 } else { 0.0 })).child(footnote(t, note)))
 }
 
 /// Where and as whom it runs: "relay · Claude Code · Work".
@@ -233,6 +297,9 @@ fn detail(s: &App, t: &Theme, a: &Automation, now: i64) -> El {
     if let Some(w) = webhook_box(s, t, a, now) {
         c = c.child(el().h(8.0)).child(w);
     }
+    if let Some(k) = check_box(s, t, a, now) {
+        c = c.child(el().h(8.0)).child(k);
+    }
     // What each run is asked.
     c = c
         .child(el().h(8.0))
@@ -341,7 +408,8 @@ fn runs(s: &App, t: &Theme, a: &Automation, now: i64) -> El {
     let mut rows: Vec<El> = list.into_iter().flatten().map(|r| run_row(s, t, r, now)).collect();
     if rows.is_empty() {
         let msg = if list.is_none() { "Loading…" } else { "No runs yet" };
-        rows.push(form_row(t, msg, Some("Run Now starts one. Each run is a session: its transcript is what the run did.".into()), el()));
+        let how = if a.check.is_some() { "A run starts when the check prints something. Each run is a session: its transcript is what the run did." } else { "Run Now starts one. Each run is a session: its transcript is what the run did." };
+        rows.push(form_row(t, msg, Some(how.into()), el()));
     }
     let note = list.filter(|l| !l.is_empty()).map(|l| format!("{} shown · click one to open its session", l.len()));
     section(t, "Runs", note, t.group(rows, if mac { 34.0 } else { 0.0 })).key("runs")
@@ -516,7 +584,12 @@ fn field(t: &Theme, edit: &TextEdit, key: &str, placeholder: &str, access: fn(&m
 
 /// A multi-line field that grows from `min` to `max` lines.
 fn area(t: &Theme, edit: &TextEdit, key: &str, placeholder: &str, access: fn(&mut App) -> &mut TextEdit, min: usize, max: usize) -> El {
-    let input = rune::text_input(edit, TextStyle::new(t.fs, 400.0).lh((t.fs * 1.45).round()))
+    area_in(t, edit, key, placeholder, access, min, max, TextStyle::new(t.fs, 400.0).lh((t.fs * 1.45).round()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn area_in(t: &Theme, edit: &TextEdit, key: &str, placeholder: &str, access: fn(&mut App) -> &mut TextEdit, min: usize, max: usize, style: TextStyle) -> El {
+    let input = rune::text_input(edit, style)
         .key(key.to_string())
         // A pasted word too long for the line wraps inside it, as it will once sent.
         .wrap_anywhere()
@@ -585,7 +658,52 @@ fn editor_body(s: &App, t: &Theme) -> El {
         ],
         inset,
     );
-    let mut body = col().w_full().gap(if mac { 14.0 } else { 20.0 }).child(block(t, "Automation", about));
+    let mut body = col().w_full().gap(if mac { 14.0 } else { 20.0 });
+    // A new one can be described instead: an agent fills all of this in and asks first.
+    if d.id.is_none() && s.host_has_checks() {
+        let who = login.map(|a| a.label()).unwrap_or_else(|| "an agent".into());
+        // An icon with a tooltip, as elsewhere; the accent marks it as the box's action.
+        let go = t.icon_action_tinted(&ic::SPARKLE, "Set up with an agent: it proposes the automation for you to approve", t.accent_text, |s: &mut App, _: &mut Tx| s.describe_automation()).key("describe-go");
+        // Say it instead of typing it: the same dictation as the message box.
+        let here = s.mic_describe;
+        let (hint, voice) = match &s.mic {
+            crate::model::Mic::Recording(r) if here => {
+                let secs = r.seconds();
+                (
+                    "Listening…",
+                    row()
+                        .key("describe-recording")
+                        .gap(8.0)
+                        .center_y()
+                        .child(t.icon_button(&ic::STOP, 14.0, "Stop dictating", |s: &mut App, _: &mut Tx| s.mic_press()).key("describe-mic-stop"))
+                        .child(t.dot(t.danger, 8.0))
+                        .child(t.small(format!("{}:{:02}", secs / 60, secs % 60)))
+                        .child(t.icon_act(&ic::TRASH, "Discard the dictation", |s| s.mic_cancel())),
+                )
+            }
+            crate::model::Mic::Transcribing if here => ("Finishing…", row().key("describe-transcribing").center_y().child(t.small("Transcribing…"))),
+            _ => (
+                "Every 5 minutes, see if CI on main failed. If it did, find out why and open a pull request with the fix.",
+                row().center_y().child(t.icon_button(&ic::MIC, if mac { 15.0 } else { 16.0 }, "Dictate: say what should happen, and when", |s: &mut App, _: &mut Tx| s.mic_press()).key("describe-mic")),
+            ),
+        };
+        let mut describe = col().key("describe").w_full().gap(6.0).child(area(t, &d.describe, "auto-describe", hint, |s| &mut s.draft.describe, 2, 8));
+        if let Some(offer) = crate::session::voice_offer(s, t) {
+            describe = describe.child(offer);
+        }
+        describe = describe.child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .items_start()
+                .child(footnote(t, &format!("Type it or say it. {who} works out the schedule, a check and the prompt in {ws_label}, in a session you can watch, and asks you before creating it.")).grow(1.0).min_w(0.0))
+                .child(voice)
+                .child(go),
+        );
+        body = body.child(block(t, "Describe it", describe)).child(block(t, "Or fill it in", about));
+    } else {
+        body = body.child(block(t, "Automation", about));
+    }
 
     // What starts it. Webhook triggers widen what a run may do (their URLs and
     // secrets), so the host lets only its own desktop set them.
@@ -607,9 +725,42 @@ fn editor_body(s: &App, t: &Theme) -> El {
     }
     body = body.child(block(t, "Starts", starts));
 
+    // The check: a command the host runs as the user, so only its own desktop sets it.
+    let has_check = !d.check_cmd.text.trim().is_empty();
+    if d.trigger != TriggerKind::Webhook && s.host_has_checks() && (s.admin || has_check) {
+        let mono = TextStyle::new(t.fs_mono, 400.0).mono().lh((t.fs_mono * 1.5).round());
+        let mut check = col().key("check-editor").w_full().gap(6.0);
+        if s.admin {
+            check = check
+                .child(area_in(t, &d.check_cmd, "auto-check", "gh run list --branch main --limit 1 --json conclusion,url --jq '.[] | select(.conclusion==\"failure\") | .url'", |s| &mut s.draft.check_cmd, 2, 8, mono))
+                .child(footnote(
+                    t,
+                    "Optional. A shell command asked first each time, on this computer as you (outside the sandbox, so gh and your other logins work). \
+                     If it prints nothing, no session starts and nothing is spent. If it prints something, a run starts and the agent gets the output: \
+                     where the prompt says {{check.output}}, or after it.",
+                ));
+            if has_check {
+                let on = d.check_repeat;
+                check = check.child(t.group(
+                    vec![form_row(
+                        t,
+                        "Run again for the same output",
+                        Some("Off: something that stays broken is looked at once, not every time the schedule fires".into()),
+                        t.switch(on, "Run again for the same output", move |s: &mut App| s.draft.check_repeat = !on).key("check-repeat"),
+                    )],
+                    inset,
+                ));
+            }
+        } else {
+            check = check.child(text(clip(&d.check_cmd.text, 2000)).font(mono).color(t.text2).wrap_anywhere()).child(footnote(t, "The check is set on the host's own computer."));
+        }
+        body = body.child(block(t, "Check first", check));
+    }
+
     // The prompt.
     let note = match d.trigger {
         TriggerKind::Webhook => "Fields like {{sentry.title}} or {{github.event}} are filled in from each delivery; the whole payload is attached as webhook.json.",
+        _ if has_check => "Each run starts a session with this prompt and what the check printed ({{check.output}}, or after the prompt).",
         _ => "Each run starts a session with this prompt. Its newest run stays open for follow-up questions.",
     };
     body = body.child(block(t, "Prompt", col().w_full().gap(6.0).child(area(t, &d.prompt, "auto-prompt", "What should each run do?", |s| &mut s.draft.prompt, 5, 14)).child(footnote(t, note))));

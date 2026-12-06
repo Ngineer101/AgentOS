@@ -140,6 +140,7 @@ async fn phones_cannot_add_webhooks_or_pre_approve() {
         max_minutes: None,
         enabled: true,
         webhook_secret: None,
+        check: None,
     };
     let au = &th.host.automations;
     let hook = AutomationCreateParams {

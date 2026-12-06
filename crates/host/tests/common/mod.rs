@@ -79,10 +79,13 @@ pub fn test_config(dir: &Path) -> HostConfig {
     cfg
 }
 
+/// A folder with a short path (Unix sockets need one): in `/tmp`, or where
+/// `AGENTHOST_TEST_TMP` says when there is no `/tmp` to write to.
 pub fn short_tempdir() -> tempfile::TempDir {
+    let root = std::env::var_os("AGENTHOST_TEST_TMP").unwrap_or_else(|| "/tmp".into());
     tempfile::Builder::new()
         .prefix("ah")
-        .tempdir_in("/tmp")
+        .tempdir_in(root)
         .unwrap()
 }
 

@@ -133,6 +133,11 @@ installed family (the look's own font fills in what it lacks).
   login, prompt, schedule presets or a cron (checked by the host as you type),
   webhook sender and secret, what runs without asking, and the longest a run
   may take. Sessions that are runs show a small clock in the sidebar.
+  On a host with protocol 26, New Automation starts with "Describe it": what
+  you type goes to an agent in a new session, which proposes the automation
+  for you to approve. "Check first" holds a shell command the host asks
+  before each run (a run starts only when it prints something); the chosen
+  automation shows the command, its last check and how many found nothing.
 - **Archive** (⌃⌘A / Ctrl+Alt+A, the Session and "…" menus, row context
   menus, a hovered row): hides a session at once; a live one ends first (the host does it).
 - **Settings** (⌘, / Ctrl+,): General (connection, host, sandbox, voice,
@@ -189,6 +194,7 @@ AGENTHOST_DESKTOP_OFFLINE=1 AGENTHOST_DESKTOP_LOOK=macos cargo run -- --snap s.p
 #           automations automations-webhook automations-empty automation-new automation-new-cron-error
 #           automation-new-webhook automation-edit automation-edit-webhook automation-picker
 #           automation-confirm-delete automation-confirm-rotate
+#           automation-check automation-edit-check automation-describe approval-automation
 #           terminal terminal-home terminal-side terminal-ended terminal-remote
 #           changes changes-split files file-open
 #           sent-images sent-image-viewer agent-files agent-files-downloads

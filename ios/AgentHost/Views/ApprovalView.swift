@@ -42,13 +42,33 @@ struct ApprovalView: View {
                             MarkdownView(text: details)
                         }
                     }
-                    Section {
-                        CodeBlock(text: "$ " + (initial.command ?? "(no command)"))
-                            .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
-                    } header: {
-                        Text("RUNS")
-                    } footer: {
-                        Text("On this computer, as you, outside the sandbox. " + initial.note)
+                    if initial.isAutomationProposal {
+                        // Only its check, if it has one, runs as the user.
+                        if let check = initial.command {
+                            Section {
+                                CodeBlock(text: "$ " + check)
+                                    .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                            } header: {
+                                Text("CHECK FIRST")
+                            } footer: {
+                                Text(initial.note)
+                            }
+                        } else {
+                            Section {
+                                Text(initial.note)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        Section {
+                            CodeBlock(text: "$ " + (initial.command ?? "(no command)"))
+                                .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                        } header: {
+                            Text("RUNS")
+                        } footer: {
+                            Text("On this computer, as you, outside the sandbox. " + initial.note)
+                        }
                     }
                 } else {
                     Section(caps: "Connector") {
@@ -75,6 +95,12 @@ struct ApprovalView: View {
                         Text("Expires")
                         Spacer()
                         Text(dateFromMillis(initial.expiresAt), style: .relative)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if initial.desktopOnly {
+                    Section {
+                        Label("Approve this on the desktop. You can deny it here.", systemImage: "desktopcomputer")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -108,6 +134,7 @@ struct ApprovalView: View {
                         .buttonStyle(CapsuleButtonStyle(fill: Color.white.opacity(0.1), foreground: Palette.red, height: 50))
                     Button(initial.isInstall ? initial.approveLabel : "Approve") { answer(true) }
                         .buttonStyle(CapsuleButtonStyle(fill: .accentColor, height: 50))
+                        .disabled(initial.desktopOnly)
                 }
                 .disabled(sending || current == nil || !model.link.isOnline)
                 .padding(.horizontal, 16)

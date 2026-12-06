@@ -301,6 +301,10 @@ enum AutoCmd {
         /// Stop a run after this many minutes (default 60).
         #[arg(long)]
         max_minutes: Option<u32>,
+        /// A shell command asked first: a run starts only when it prints
+        /// something (what it prints goes to the agent). Runs as you.
+        #[arg(long, conflicts_with = "webhook")]
+        check: Option<String>,
         /// Add it switched off.
         #[arg(long)]
         off: bool,
@@ -328,6 +332,9 @@ enum AutoCmd {
         rotate_webhook: bool,
         #[arg(long)]
         max_minutes: Option<u32>,
+        /// Replace the check ("" for none).
+        #[arg(long)]
+        check: Option<String>,
     },
     /// Start a run now.
     Run {
@@ -636,6 +643,13 @@ fn print_automation(a: &Automation, long: bool) {
     if !a.auto_approve.is_empty() {
         println!("  runs without asking: {}", a.auto_approve.join(", "));
     }
+    if let Some(c) = &a.check {
+        println!("  check (a run starts only when it prints something): {}", c.command);
+        if let Some(st) = &a.check_status {
+            let quiet = if st.quiet_count > 1 { format!(", {} in a row without a run", st.quiet_count) } else { String::new() };
+            println!("  last check {}: {} — {}{quiet}", ago(st.at), st.result, st.detail);
+        }
+    }
     if let Some(w) = &a.webhook {
         match &w.url {
             Some(u) => println!("  webhook URL: {u}"),
@@ -647,6 +661,10 @@ fn print_automation(a: &Automation, long: bool) {
         }
     }
     println!("  prompt:\n{}", a.prompt.lines().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n"));
+}
+
+fn check_of(command: String) -> AutomationCheck {
+    AutomationCheck { command, timeout_seconds: DEFAULT_CHECK_SECONDS, only_when_changed: true }
 }
 
 fn print_run(r: &AutomationRun) {
@@ -698,7 +716,8 @@ async fn automation_cmd(c: &Client, cmd: AutoCmd, json_out: bool) -> Result<()> 
         AutoCmd::Show { id } => show(&c.call(m::AUTOMATION_GET, json!({"automation_id": id})).await?)?,
         AutoCmd::Add {
             name, workspace, agent, prompt, prompt_file, cron, webhook, manual, secret, filter, dedupe, cooldown,
-            auto_approve, max_minutes, off,
+            auto_approve, max_minutes,
+            check, off,
         } => {
             let ws = resolve_workspace(c, &workspace).await?;
             let (agent, profile_id) = resolve_agent(c, &agent).await?;
@@ -745,10 +764,11 @@ async fn automation_cmd(c: &Client, cmd: AutoCmd, json_out: bool) -> Result<()> 
                 max_minutes,
                 enabled: !off,
                 webhook_secret: secret,
+                check: check.map(check_of),
             };
             show(&c.call(m::AUTOMATION_CREATE, serde_json::to_value(&p)?).await?)?;
         }
-        AutoCmd::Edit { id, name, prompt, cron, on, off, auto_approve, secret, rotate_webhook, max_minutes } => {
+        AutoCmd::Edit { id, name, prompt, cron, on, off, auto_approve, secret, rotate_webhook, max_minutes, check } => {
             let p = AutomationUpdateParams {
                 automation_id: id,
                 name,
@@ -759,6 +779,7 @@ async fn automation_cmd(c: &Client, cmd: AutoCmd, json_out: bool) -> Result<()> 
                 max_minutes,
                 webhook_secret: secret,
                 rotate_webhook,
+                check: check.map(check_of),
                 ..Default::default()
             };
             show(&c.call(m::AUTOMATION_UPDATE, serde_json::to_value(&p)?).await?)?;

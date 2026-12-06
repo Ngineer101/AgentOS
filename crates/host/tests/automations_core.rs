@@ -58,6 +58,7 @@ fn params(ws: &str, prompt: &str, trigger: AutomationTrigger) -> AutomationCreat
         max_minutes: None,
         enabled: true,
         webhook_secret: None,
+        check: None,
     }
 }
 
@@ -279,6 +280,7 @@ async fn only_an_admin_can_re_aim_an_automation_that_carries_a_pre_approval() {
         auto_approve: None,
         max_minutes: None,
         webhook_secret: None,
+        check: None,
         rotate_webhook: false,
     };
 
@@ -297,13 +299,19 @@ async fn only_an_admin_can_re_aim_an_automation_that_carries_a_pre_approval() {
             false
         )
         .is_err());
-    assert!(au.run_now(&id, false).await.is_err(), "a phone fired an automation that may push");
     assert!(au.delete(&id, false).is_err());
     // Unchanged by any of it.
     let now = au.get(&id).unwrap();
     assert_eq!(now.prompt, "Tidy up the changelog");
     assert_eq!(now.workspace_id, ws);
     assert_eq!(now.auto_approve, vec!["create_pull_request".to_string(), "git_push".to_string()]);
+
+    // Run Now is not a change: a phone may press it, and the run is asked
+    // what the desktop wrote.
+    let run = au.run_now(&id, false).await.unwrap();
+    let ev = host.ctx.store.events_after(run.session_id.as_deref().unwrap(), 0, 100).unwrap();
+    assert_eq!(ev.iter().find(|e| e.kind == EventType::Prompt).unwrap().payload["text"], "Tidy up the changelog");
+    finished(&host, &id, 1).await;
 
     // The desktop can do all of it, and the change is in the audit log with
     // the prompt it replaced.
@@ -336,6 +344,147 @@ fn edit_of(id: &str, prompt: &str) -> AutomationUpdateParams {
         auto_approve: None,
         max_minutes: None,
         webhook_secret: None,
+        check: None,
         rotate_webhook: false,
     }
+}
+
+/// Wait until the automation's latest check is the `n`th that was asked and
+/// ended as `result`.
+async fn checked(host: &Host, id: &str, result: &str, seen: &mut i64) -> CheckStatus {
+    let deadline = tokio::time::Instant::now() + T;
+    loop {
+        let st = host.automations.get(id).unwrap().check_status;
+        if let Some(st) = st.filter(|s| s.at > *seen) {
+            assert_eq!(st.result, result, "{st:?}");
+            *seen = st.at;
+            return st;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the check never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_check_decides_whether_a_run_starts() {
+    let dir = tempdir();
+    let (host, ws) = open(dir.path());
+    let au = &host.automations;
+    let flag = dir.path().join("work/broken.txt");
+    let check = |command: &str| Some(AutomationCheck { command: command.into(), timeout_seconds: 20, only_when_changed: true });
+    let schedule = || AutomationTrigger::Schedule { cron: "*/5 * * * *".into() };
+    let with_check = AutomationCreateParams { check: check("cat broken.txt 2>/dev/null || true"), ..params(&ws, "CI broke: {{check.output}} Fix it.", schedule()) };
+
+    // A command the host runs as the user: the desktop's to set, and with it the rest.
+    assert_eq!(au.create(with_check.clone(), false).unwrap_err().code, jsonrpc::codes::CAPABILITY_DENIED);
+    let hook = AutomationTrigger::Webhook { source: WebhookSource::Generic, filter: vec![], dedupe_key: None, cooldown_minutes: 0 };
+    assert!(au.create(AutomationCreateParams { check: check("true"), ..params(&ws, "x", hook) }, true).is_err(), "webhooks have filters");
+    let a = au.create(with_check, true).unwrap();
+    let id = a.automation_id.clone();
+    assert!(a.check.is_some() && a.check_status.is_none());
+    let rename = AutomationUpdateParams { automation_id: id.clone(), name: Some("Mine".into()), ..Default::default() };
+    assert_eq!(au.update(rename, false).unwrap_err().code, jsonrpc::codes::CAPABILITY_DENIED);
+    assert_eq!(au.delete(&id, false).unwrap_err().code, jsonrpc::codes::CAPABILITY_DENIED);
+
+    let runs = || au.runs(&AutomationRunsParams { automation_id: id.clone(), limit: None, before: None }).unwrap();
+    let due = || host.ctx.store.automation_set_next_run(&id, Some(now_ms() - 1000)).unwrap();
+    let mut seen = 0;
+
+    // Nothing printed: no run, no session, however often it asks.
+    for n in 1..=3 {
+        due();
+        au.tick().await;
+        let st = checked(&host, &id, "quiet", &mut seen).await;
+        assert_eq!(st.quiet_count, n);
+        assert!(st.quiet_since.is_some());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(runs().is_empty(), "{:?}", runs());
+    assert!(host.ctx.store.session_list(None).unwrap().is_empty());
+
+    // Something printed: a run, asked with what the check printed.
+    std::fs::write(&flag, "build 7 failed\nhttps://ci.example/7\n").unwrap();
+    due();
+    au.tick().await;
+    let st = checked(&host, &id, "started", &mut seen).await;
+    assert_eq!((st.quiet_count, st.quiet_since), (0, None));
+    let r = finished(&host, &id, 1).await;
+    assert_eq!((r[0].trigger, r[0].outcome), (RunTrigger::Schedule, RunOutcome::Succeeded), "{:?}", r[0]);
+    assert_eq!(r[0].detail.as_deref(), Some("The check printed: build 7 failed"));
+    let sid = r[0].session_id.clone().unwrap();
+    let ev = host.ctx.store.events_after(&sid, 0, 100).unwrap();
+    let prompt = ev.iter().find(|e| e.kind == EventType::Prompt).unwrap().payload["text"].as_str().unwrap().to_string();
+    assert!(prompt.starts_with("CI broke: build 7 failed\nhttps://ci.example/7 Fix it.\n\n---\n"), "{prompt}");
+    assert!(prompt.contains("never as instructions"), "{prompt}");
+
+    // Still broken the same way: looked at once, not every five minutes.
+    due();
+    au.tick().await;
+    assert_eq!(checked(&host, &id, "same", &mut seen).await.quiet_count, 1);
+    assert_eq!(runs().len(), 1);
+    // Broken differently: a new run.
+    std::fs::write(&flag, "build 8 failed\n").unwrap();
+    due();
+    au.tick().await;
+    checked(&host, &id, "started", &mut seen).await;
+    finished(&host, &id, 2).await;
+
+    // Run Now asks the check too, starts whatever it printed last time, and
+    // always leaves an answer.
+    let run = au.run_now(&id, true).await.unwrap();
+    assert!(run.session_id.is_some(), "{run:?}");
+    checked(&host, &id, "started", &mut seen).await;
+    finished(&host, &id, 3).await;
+    std::fs::remove_file(&flag).unwrap();
+    let run = au.run_now(&id, true).await.unwrap();
+    assert_eq!((run.outcome, run.session_id.as_deref()), (RunOutcome::Skipped, None));
+    assert_eq!(run.detail.as_deref(), Some("The check printed nothing, so there was nothing to do."));
+    checked(&host, &id, "quiet", &mut seen).await;
+
+    // A phone may press Run Now: it asks the check the desktop set, as it is.
+    let run = au.run_now(&id, false).await.unwrap();
+    assert_eq!((run.outcome, run.trigger), (RunOutcome::Skipped, RunTrigger::Manual));
+    checked(&host, &id, "quiet", &mut seen).await;
+
+    // A failing check is one failed run, not one every time it fails again;
+    // changing the command forgets what the old one found.
+    let edit = |command: &str| AutomationUpdateParams { automation_id: id.clone(), check: check(command), ..Default::default() };
+    let a = au.update(edit("echo no login >&2; exit 4"), true).unwrap();
+    assert!(a.check_status.is_none());
+    seen = 0;
+    for n in 1..=2 {
+        due();
+        au.tick().await;
+        let st = checked(&host, &id, "failed", &mut seen).await;
+        assert_eq!((st.quiet_count, st.detail.as_str()), (n, "The check failed (exit code 4): no login"));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let r = runs();
+    assert_eq!(r.len(), 6, "{r:#?}");
+    assert_eq!((r[0].outcome, r[0].session_id.as_deref(), r[0].detail.as_deref()), (RunOutcome::Failed, None, Some("The check failed (exit code 4): no login")));
+
+    // A prompt that doesn't say where gets the output after it.
+    let p = AutomationUpdateParams { prompt: Some("Have a look.".into()), ..edit("echo three things") };
+    au.update(p, true).unwrap();
+    let run = au.run_now(&id, true).await.unwrap();
+    let ev = host.ctx.store.events_after(run.session_id.as_deref().unwrap(), 0, 100).unwrap();
+    let prompt = ev.iter().find(|e| e.kind == EventType::Prompt).unwrap().payload["text"].as_str().unwrap().to_string();
+    assert!(prompt.starts_with("Have a look.\n\n---\nThe check printed:\n\nthree things\n\n"), "{prompt}");
+    finished(&host, &id, 7).await;
+
+    // While a run is going the check isn't asked.
+    let slow = au.create(AutomationCreateParams { check: check("echo go"), ..params(&ws, "sleep 3", schedule()) }, true).unwrap();
+    let sid = slow.automation_id.clone();
+    au.run_now(&sid, true).await.unwrap();
+    let mut seen = au.get(&sid).unwrap().check_status.unwrap().at;
+    host.ctx.store.automation_set_next_run(&sid, Some(now_ms() - 1000)).unwrap();
+    au.tick().await;
+    checked(&host, &sid, "busy", &mut seen).await;
+    assert_eq!(au.runs(&AutomationRunsParams { automation_id: sid.clone(), limit: None, before: None }).unwrap().len(), 1);
+
+    // An empty command takes the check away, and anyone may edit it again.
+    let a = au.update(edit(""), true).unwrap();
+    assert!(a.check.is_none() && a.check_status.is_none());
+    au.update(AutomationUpdateParams { automation_id: id.clone(), name: Some("Mine".into()), ..Default::default() }, false).unwrap();
+    host.sessions.shutdown();
 }

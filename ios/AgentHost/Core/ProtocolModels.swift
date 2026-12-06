@@ -608,15 +608,25 @@ struct PendingApprovalModel: Codable, Identifiable, Hashable {
     /// "auth.openai.com", or "example.com:8443" off the usual port.
     var networkTarget: String { networkPort == 443 ? networkHost : "\(networkHost):\(networkPort)" }
     /// The card's symbol.
-    var symbolName: String { isNetwork ? "globe" : "terminal" }
+    var symbolName: String { isNetwork ? "globe" : (isAutomationProposal ? "clock" : "terminal") }
 
     private func argument(_ key: String) -> String? {
         guard case let .object(o) = arguments else { return nil }
         return o[key]?.string
     }
 
-    /// The exact command an install runs.
-    var command: String? { argument("command") }
+    /// The exact command an install runs; nil when the request runs none (an
+    /// automation without a check).
+    var command: String? { argument("command").flatMap { $0.isEmpty ? nil : $0 } }
+    /// Only the desktop may approve it (protocol 26): what is asked for keeps
+    /// working after the session, like an automation with a check. Denying
+    /// works from anywhere.
+    var desktopOnly: Bool {
+        guard case let .object(o) = arguments else { return false }
+        return o["desktop_only"]?.bool ?? false
+    }
+    /// An agent asks to create an automation (`agenthost__create_automation`).
+    var isAutomationProposal: Bool { connectorId == "agenthost" && tool == "create_automation" }
     /// Why the agent asks.
     var reason: String? { argument("reason").flatMap { $0.isEmpty ? nil : $0 } }
     /// What the approve button does ("Install", "Push"); older hosts only

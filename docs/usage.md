@@ -303,7 +303,8 @@ ordinary session, so its transcript is the run's output; the run list shows
 when it ran, why, how it ended and the agent's last words. The newest run's
 session stays open for follow-up questions until the next run starts. Set
 them up on the desktop (Automations in the sidebar), on the phone (Settings →
-Automations; schedules and Run Now, not webhooks or pre-approved tools), or:
+Automations; schedules and Run Now, not webhooks, checks or pre-approved
+tools), by describing what you want to an agent (below), or:
 
 ```sh
 agenthost automation add "Upgrade dependencies" -w ~/code/myproject -a claude \
@@ -322,6 +323,55 @@ scheduled run is skipped while the previous one is still going. An
 automation may let its runs open pull requests and push their own branch
 without asking (desktop only; a force-push still asks); anything else asks as
 usual, and your phone gets 12 hours to answer instead of 10 minutes.
+
+### Checks: look often, start an agent only when there is work
+
+A schedule without a check starts an agent every time it fires, which is
+wasteful for "is CI still green?". Give the automation a **check** (desktop
+or `--check`; not for webhooks, which have filters): a shell command the host
+runs first each time, with no agent involved.
+
+- It prints nothing: there is nothing to do. No session starts and nothing is
+  spent. No run is recorded either; the automation shows when it last looked
+  and how many checks in a row started nothing.
+- It prints something: a run starts, and the agent gets the output where the
+  prompt says `{{check.output}}` (or after the prompt). The same output does
+  not start a second run, so something that stays broken is looked at once;
+  "Run again for the same output" turns that off.
+- It exits with an error or takes longer than a minute: the check failed. That
+  is recorded as one failed run, not one every time it fails again.
+
+```sh
+agenthost automation add "Fix failing CI" -w ~/code/myproject -a claude --cron "*/5 * * * *" \
+  --check "gh run list --branch main --limit 1 --json databaseId,conclusion,url --jq '.[] | select(.conclusion==\"failure\") | \"\\(.databaseId) \\(.url)\"'" \
+  --prompt "CI failed on main: {{check.output}}. Find the cause, fix it, open a pull request."
+```
+
+The check runs by `sh -c` in the workspace's folder, **as you and outside the
+sandbox**, so `gh` and your other logins work. It is your own command, like a
+line in your crontab: only the desktop (or the command line on the host) can
+set or change one, and an automation that has one can't be edited or deleted
+from a phone. A phone can press Run Now on it, as on any automation. The check isn't asked while a run of the automation is
+still going. Run Now asks it too, and starts a run for whatever it prints.
+
+### Describe it instead of filling in the form
+
+Tell an agent what you want and it sets the automation up. On the desktop,
+New Automation starts with **Describe it**: type "every 5 minutes, see if CI
+on main failed; if it did, fix it and open a pull request", pick the workspace
+and agent, and a session opens in which the agent reads the repository, works
+out the schedule, a check and the prompt, and tries the check. You can ask
+for the same in any session, on any device ("make this a nightly
+automation").
+
+The agent can only propose (`agenthost__create_automation`). You get one
+request showing all of it: when it runs, the check's exact command, the
+prompt, what its runs may do without asking. Nothing is saved until you
+approve, and no approval mode skips the question. A proposal with a check or
+pre-approved tools can be denied from the phone but approved only on the
+desktop, the same rule as making one by hand. Webhook automations are still
+set up in the form, since their secret and URL go to the sender. Afterwards
+the automation is an ordinary one: edit it under Automations.
 
 ### Webhooks
 
