@@ -1,0 +1,245 @@
+.github/workflows/ci.yml
+  s_0ba4da66d5677f::t_b2563d078947b4 96-98,101
+.github/workflows/ios.yml
+  s_0ba4da66d5677f::t_706da6a77b759e 11,20
+.github/workflows/rust-host.yml
+  s_0ba4da66d5677f::t_9e2bfe822bd374 43-44
+Cargo.lock
+  s_0ba4da66d5677f::t_4adc338b4f087b 62,66-79,105,120
+Cargo.toml
+  s_0ba4da66d5677f::t_9064bd9bba513e 4,14
+crates/cli/Cargo.toml
+  s_0ba4da66d5677f::t_4cd6b3d2bb0e2f 7,14
+crates/cli/src/cmd/automations.rs
+  s_0ba4da66d5677f::t_b586a9b3940bb1 1-335
+crates/cli/src/cmd/connectors.rs
+  s_0ba4da66d5677f::t_c69950253bee56 1-217
+crates/cli/src/cmd/devices.rs
+  s_0ba4da66d5677f::t_6601cee0ab04fd 1-135
+crates/cli/src/cmd/memory.rs
+  s_0ba4da66d5677f::t_bcd3eb560fb6db 1-192
+crates/cli/src/cmd/mod.rs
+  s_0ba4da66d5677f::t_0e8bd8e561e30f 1-10
+crates/cli/src/cmd/notes.rs
+  s_0ba4da66d5677f::t_ba12d6652de968 1-102
+crates/cli/src/cmd/push.rs
+  s_0ba4da66d5677f::t_f99546c8ec021d 1-116
+crates/cli/src/cmd/screen.rs
+  s_0ba4da66d5677f::t_b85cc4bab57c86 1-179
+crates/cli/src/cmd/sessions.rs
+  s_0ba4da66d5677f::t_b4e4b3e1868929 1-453
+crates/cli/src/cmd/skills.rs
+  s_0ba4da66d5677f::t_decaa3cae30d36 1-194
+crates/cli/src/cmd/workspaces.rs
+  s_0ba4da66d5677f::t_591e26283efb7d 1-496
+crates/cli/src/main.rs
+  s_0ba4da66d5677f::t_8c48413953a5a2 4-8,11,13-22,25,138-142,144-145,151-153,155-160,162-165,168,171-188,191-196,201-215,217-221,223,225-234,236-238,241-251,253-261,263-265,267-269,271-272,274-276,278-282,303-305
+crates/cli/src/render.rs
+  s_0ba4da66d5677f::t_0153f15859c5e6 1-296
+crates/cli/src/util.rs
+  s_0ba4da66d5677f::t_9a7530e79bd243 1-221
+crates/client/Cargo.toml
+  s_0ba4da66d5677f::t_83076dc45d60d4 1-26
+crates/fake-agent/Cargo.toml
+  s_0ba4da66d5677f::t_c0a97c032fbe57 7
+crates/fake-agent/src/main.rs
+  s_0ba4da66d5677f::t_54104e9c256239 427-471
+crates/ffi/Cargo.toml
+  s_0ba4da66d5677f::t_ed61778318f9dd 3,7,30
+crates/ffi/src/lib.rs
+  s_0ba4da66d5677f::t_6805d97cda3a15 3,26-27,129
+crates/ffi/tests/ffi_remote.rs
+  s_0ba4da66d5677f::t_ffe740e352ff78 6,58,328,527-528,537
+crates/host/Cargo.toml
+  s_0ba4da66d5677f::t_90c653a07e582b 7,71
+crates/host/src/api.rs
+  s_0ba4da66d5677f::t_d2e5821465aaac 704-709,1198-1199
+crates/host/src/browser/mod.rs
+  s_0ba4da66d5677f::t_6433625447bcb6 1038
+crates/host/src/bus.rs
+  s_0ba4da66d5677f::t_a7faeeb55a82d5 12
+crates/host/src/ctx.rs
+  s_0ba4da66d5677f::t_3305369b996f49 47-48
+crates/host/src/host.rs
+  s_0ba4da66d5677f::t_c415e9153ff060 117
+crates/host/src/lib.rs
+  s_0ba4da66d5677f::t_7d83d580f140b8 26
+crates/host/src/login.rs
+  s_0ba4da66d5677f::t_68f5c85cfbcc4d 201
+crates/host/src/mcp.rs
+  s_0ba4da66d5677f::t_28d28d786d7929 329
+crates/host/src/mcp/memory_tools.rs
+  s_0ba4da66d5677f::t_6cfe5f2e92ff2d 1-2,5-7,10-11,14,16,18-24,29-31,35,37,39,42-44,48-49,51,53,56-64,68-73,75,77,83,91,98,102,107-112,117,133,135-160,165-166,171-177,179-192,194,197-205,207-213,216-233,235-264,267-271
+crates/host/src/memories.rs
+  s_0ba4da66d5677f::t_1a3f7a06269ea9 1-3,5-11,15,24-33,35,38-64,69-70,74,80-103,169,179,188-207,211-215,217-219,222-224,226-233,236,238-240,242-254,256,258-262,264-271,276,279-280,283-284,289,299,301-312,314-324,327,329-362,364,366-371,373-374,377-380,382,384-400,403,405-406,409-418,420,427-436,443-446
+crates/host/src/memory_consolidate.rs
+  s_0ba4da66d5677f::t_39dbf3d0f187da 1,3-8,10-14,16-17,20-22,24,26-31,33-48,50-52,54-56,59-65,69-71,74,76,80-82,84-90,92-154,157-306,317-321,329,335,342,344,356,359-361,364-420,424-432,434-440,447-455,458-462,464,466-485,488,491-514,516-535,539,542-544,546-548,550-558,560,562-580,582,584-602,605-640,642-659,661-721,726,730-733,735-757,759-770,772-787
+crates/host/src/proxy.rs
+  s_0ba4da66d5677f::t_1b0bc141839414 91-92,99
+crates/host/src/relay_dev.rs
+  s_0ba4da66d5677f::t_d7da869f11eed1 109
+crates/host/src/remote.rs
+  s_0ba4da66d5677f::t_caac71d3b638ea 721
+crates/host/src/sandbox.rs
+  s_0ba4da66d5677f::t_4e3c60178b3cd9 302-322
+crates/host/src/screen.rs
+  s_0ba4da66d5677f::t_0fedb643fc74d7 794
+crates/host/src/session.rs
+  s_0ba4da66d5677f::t_78a4a1b764bd35 1163,1460-1469,2576,2601-2603,2608-2615,2879,3230
+crates/host/src/stats.rs
+  s_0ba4da66d5677f::t_34c0ec6acf71f1 144
+crates/host/src/store.rs
+  s_0ba4da66d5677f::t_70f36999f78644 178-179,181-186,189-190,192-194,197-198,200-201,203-205,207-208,210,212-231,1839,1841-1843,1845-1850,1852-1853,1857,1859-1861,1863-1870,1874-1909,2199,2201-2212,2215,2218-2222,2226-2227,2229,2231-2233,2235-2237,2241-2433,2436-2438,2441,2446-2454,2457-2465,2467-2484,2486-2489,2491-2531,2534,2536-2537,2542,2544-2545,2547,2551-2570,2574-2576,2578-2579,2582-2619
+crates/host/src/worktree.rs
+  s_0ba4da66d5677f::t_2f1196d0faea71 859,861
+crates/host/tests/archive_and_defaults.rs
+  s_0ba4da66d5677f::t_8d3cd8566e96af 13,19
+crates/host/tests/automations.rs
+  s_0ba4da66d5677f::t_4f6139dfd6e56b 24,28,33
+crates/host/tests/common/mod.rs
+  s_0ba4da66d5677f::t_8aff1b7d2b11ed 3,48
+crates/host/tests/connector_catalog.rs
+  s_0ba4da66d5677f::t_631b88c6820976 126
+crates/host/tests/git_push.rs
+  s_0ba4da66d5677f::t_ca940c65f1dda3 73-74,89
+crates/host/tests/m1_host_core.rs
+  s_0ba4da66d5677f::t_15403a630bb789 6,673,699,777
+crates/host/tests/m3_escape.rs
+  s_0ba4da66d5677f::t_14a98add9f15e7 11
+crates/host/tests/m5_gateway.rs
+  s_0ba4da66d5677f::t_460d718120219b 8
+crates/host/tests/m6_remote.rs
+  s_0ba4da66d5677f::t_fa07d2e1e71e05 6-7
+crates/host/tests/memory_core.rs
+  s_0ba4da66d5677f::t_ad153ee32c5360 1-3,8,38,46-55,57-64,68-69,83,88-151,153-154,189,192-193,197-200,203-208,210,213,217-220,225,229,232-233,235-255,257-281
+crates/host/tests/memory_tools.rs
+  s_0ba4da66d5677f::t_cb20e476ca0070 1-4,32,40-54,56,58-77,79-82,84,86-96,98,100,103-115,117-125,127
+crates/host/tests/notes_core.rs
+  s_0ba4da66d5677f::t_e86ae7edf05849 136
+crates/host/tests/parallel_sessions.rs
+  s_0ba4da66d5677f::t_8f5c4b0533a0f9 6
+crates/host/tests/push.rs
+  s_0ba4da66d5677f::t_3f49b9a0d65ecf 7
+crates/host/tests/quick_and_projects.rs
+  s_0ba4da66d5677f::t_54bd8f66658975 168
+crates/host/tests/screen.rs
+  s_0ba4da66d5677f::t_3adf80fe37255d 7,63,75,209-213
+crates/host/tests/session_titles.rs
+  s_0ba4da66d5677f::t_d798425a08a004 14
+crates/host/tests/subagents.rs
+  s_0ba4da66d5677f::t_822e42ff4cd19b 73
+crates/host/tests/terminal_core.rs
+  s_0ba4da66d5677f::t_2f8a05f03c10ee 252-255
+crates/proto/Cargo.toml
+  s_0ba4da66d5677f::t_58e9742f359b14 7
+crates/proto/src/lib.rs
+  s_0ba4da66d5677f::t_00174fd760be4c 88-92
+crates/proto/src/memory.rs
+  s_0ba4da66d5677f::t_8f811056b00c90 1-9,13-28,30,33-34,36-40,43,46-48,54-56,60,62-85,88-89,92-94,96,98-114,117-128,130-131,133,136-143,145-146,148,155,158-160,169,173-175,178-182,184,186-187,189-190,192,194,196,199,201,203-204,206,208-210,214-223,226,228-231,234,236-237,240,242,247-249,252-253,258,260,263-265,267-274,276,280-283,289,292-294,298-301
+crates/proto/src/methods.rs
+  s_0ba4da66d5677f::t_539327793e3cf4 224-232,366-367,386,521-526
+crates/proto/src/types/agent.rs
+  s_0ba4da66d5677f::t_ce47cd4b16ef6e 1-160
+crates/proto/src/types/connector.rs
+  s_0ba4da66d5677f::t_1916c665150073 1-238
+crates/proto/src/types/device.rs
+  s_0ba4da66d5677f::t_33222c7eb343b1 1-61
+crates/proto/src/types/event.rs
+  s_0ba4da66d5677f::t_2bbfb1f04d31f3 1-132
+crates/proto/src/types/host.rs
+  s_0ba4da66d5677f::t_024ab5935a7916 1-90
+crates/proto/src/types/media.rs
+  s_0ba4da66d5677f::t_b6689b515e86ba 1-235
+crates/proto/src/types/mod.rs
+  s_0ba4da66d5677f::t_5aa93ae8da8aba 1-128
+crates/proto/src/types/push.rs
+  s_0ba4da66d5677f::t_e086df90c45366 1-263
+crates/proto/src/types/screen.rs
+  s_0ba4da66d5677f::t_7c637cebda5805 1-119
+crates/proto/src/types/session.rs
+  s_0ba4da66d5677f::t_ee64ca0f62579a 1,3,369-379,384-388,390-395,397,401-409,413-416,420-421,424,426-428,431-432,435,437-440,442
+crates/proto/src/types/workspace.rs
+  s_0ba4da66d5677f::t_5dab87b3ea4634 1-229
+crates/proto/tests/contract_fixtures.rs
+  s_0ba4da66d5677f::t_d2f58e303baaa5 1-672
+desktop/Cargo.lock
+  s_0ba4da66d5677f::t_381add887c5423 135,155
+desktop/Cargo.toml
+  s_0ba4da66d5677f::t_e517c34701e1c8 13,21
+desktop/src/bridge.rs
+  s_0ba4da66d5677f::t_89b2312e5232bf 5-6,753-770,786-788,798-802,812
+desktop/src/demo.rs
+  s_0ba4da66d5677f::t_fca5a33aa5c957 469-470,474,478-486,488,491-580,584,591-592,599,602-604,2125-2126,2128,2130-2131,2133,2135,2137,2139,2141,2143-2146,2150,2155,2160,2165,2176
+desktop/src/main.rs
+  s_0ba4da66d5677f::t_ddb254f91d7c71 165-169,171-179,193
+desktop/src/memory.rs
+  s_0ba4da66d5677f::t_47a8a0e37d93e3 1-4,9,18,20-26,28,31-35,37,39-41,43-44,47,50-55,61,63-66,68-69,73-75,77-82,84-94,97,102,111-115,118-136,140,142-159,161,165-166,168-172,174-176,180-182,189,192-197,201,203,220-225,242-243,249,254-258,260-261,265-276,279,289-300,316-318,322-324,328-329,331-342,345-355,358-371,380-394,401-411,413-427,429,432-436,439-443,446-450,453-456,459-466,468-472,475-477,480-484,489,493-494,497-498,502-511,514-518,525-530,532-536,538-542,550,552-557,559,561-563,569-574,593,596-608,625-630,633-647,660-664,673,690,694-701,712-733,747,749-787,789-799,801-817,819,821-825,827-862,864,867-1026,1029-1056,1058,1061-1088,1096,1098,1101-1108,1117,1121,1144-1155,1167,1169-1188,1190-1191,1193,1196,1206-1215,1225,1227-1240,1247-1253,1256,1258,1260-1265,1267,1278-1280,1283,1285-1289,1297-1298,1324-1325,1327-1337,1339-1344,1346-1350
+desktop/src/model.rs
+  s_0ba4da66d5677f::t_44d679ee6a2344 1907,4125
+desktop/src/session.rs
+  s_0ba4da66d5677f::t_646f4eec5ce862 263-264,2138
+desktop/src/settings.rs
+  s_0ba4da66d5677f::t_1a630da26dec47 1583-1588,1590,1592-1600,1604
+desktop/src/tests/automations.rs
+  s_0ba4da66d5677f::t_bd892c5c9ecbc1 1-682
+desktop/src/tests/host_sessions.rs
+  s_0ba4da66d5677f::t_397587a873f3aa 1-1392
+desktop/src/tests/login_and_palette.rs
+  s_0ba4da66d5677f::t_3450fad6c1db43 1-1202
+desktop/src/tests/mod.rs
+  s_0ba4da66d5677f::t_e8195cb4c4cc53 1-161
+desktop/src/tests/notes_memory.rs
+  s_0ba4da66d5677f::t_75b8b878b4018b 1-367
+desktop/src/tests/panels.rs
+  s_0ba4da66d5677f::t_8b76b0ffff2a76 1-1121
+desktop/src/tests/remote_pairing.rs
+  s_0ba4da66d5677f::t_8df29c7b6113fb 1-529
+desktop/src/tests/ui_interactions.rs
+  s_0ba4da66d5677f::t_42908ac2dc2d53 1,4,9-10,12-20,22,31-38,41-50,52-61,63-74,76-79,81-83,85,87-103,106,109-110,112-114,117-120,122-124,131-155,158-165,167-178,180-185,187-213,216-253,255-273,276-350,352-365,367-371,375-376,378-385,387-395,398-399,401-424,427-428,430-439,441-451,453-469,471-475,478-481,483,486,497-506,510-512,514,517-518,525-526,528-532,537-548,551,555-557,559,561-576,593-594,598-599,601-605,607-608,610-630,632-633,635-637,640-641,643-653,655-663,667-668,670,672-674,681-701,704-708,711-713,715-716,719-720,729-731,738-740,742-820,823-862,865-892,895-902,904-911,913-916,919-927,929-935,939-941,943,945-957,959-991,996-998,1000-1028,1031-1032,1034-1046,1049-1051,1055-1059,1063-1065,1067-1073,1075-1087,1090-1097,1099-1104,1106-1113,1116-1121,1123-1141,1144,1146-1153,1156-1161,1163-1196,1199,1203-1206,1208,1211-1244,1248-1250,1252,1255-1256,1260-1262,1264-1273,1275-1278,1282,1284-1285,1287-1318,1320-1322,1324-1333,1336-1338,1340,1342-1346,1350-1355,1357,1359-1364,1368-1369,1373-1413,1415,1418-1419,1421-1425,1427-1431,1433-1437,1439-1446,1450-1451,1453-1484,1487-1489,1491-1501,1503-1522,1524,1526-1527,1529-1531,1534-1584,1586-1595,1598-1601,1604-1608,1610-1611,1613-1622,1626-1640,1643,1646-1647,1649-1672,1675-1676,1678-1679,1681,1683,1685,1689-1690,1694,1703-1712,1714-1717,1720-1725,1727-1732,1734-1737,1739-1756,1758-1765,1767-1775,1777
+desktop/src/toast.rs
+  s_0ba4da66d5677f::t_6d864a264329fd 31
+desktop/src/view.rs
+  s_0ba4da66d5677f::t_adac9f84a405f2 709,715
+docs/usage.md
+  s_0ba4da66d5677f::t_45aac03eeef38b 220-242,245-253,256
+docs/workspace-memory.md
+  s_0ba4da66d5677f::t_5981c09577d996 5-10,12,15-38,43-49,53-55,59-77,79-96,99-100,102-107,110-111,113,115-117,120,122-123,125-148,152-174,176-189,193-199,202-215,218-291,293-322,326-339
+ios/AgentHost/App/AppModel+Memory.swift
+  s_0ba4da66d5677f::t_0f9dcc84e0db49 3-4,10,12-13,16-17,20-26,30-34,38-39,44-46,48-52,57-73,75-80,83-90,94-97,100-104,106
+ios/AgentHost/App/AppModel.swift
+  s_0ba4da66d5677f::t_ab6145597a46e2 162-163,165-167,601-602,839
+ios/AgentHost/Core/MemoryModels.swift
+  s_0ba4da66d5677f::t_a6851e3d54c142 3-5,9-14,16-25,28-31,35,39-40,42-47,52-63,69,71-76,83,85-86,93-141,143-152,154-158,161-176,180,182,184-188,193,195-199,204-218,221-222,226-227
+ios/AgentHost/Core/ProtocolModels.swift
+  s_0ba4da66d5677f::t_7b66f8fba52637 85
+ios/AgentHost/Core/PushModels.swift
+  s_0ba4da66d5677f::t_bb026b0c0677b6 4
+ios/AgentHost/Views/MemoryView.swift
+  s_0ba4da66d5677f::t_35fc25d37867bf 3-4,16-21,23-25,29-31,40,42,46-52,59-69,75-77,79-82,84,88,94-95,100-101,103-107,109-110,114,118,125,127,131,133,135,137,139-141,144-145,149-156,158,162,166-167,169,173-175,177-201,203-206,209-240,242-245,248-255,257-260,265-317,319-324,328,333-350,356,363-371,375,381,383,391,395,402,406,413,415,418,422,427,433-437,442-444,447-449,452-455,461,463-469,471,475-476,478-480,488,492,498-500,514-531,535,538-539,542-549
+ios/AgentHost/Views/SessionsView.swift
+  s_0ba4da66d5677f::t_08322486f5ac68 15
+ios/AgentHostTests/Fixtures/ios_contract.json
+  s_0ba4da66d5677f::t_2be1b5bc98f25f 1-740
+ios/AgentHostTests/ProtocolContractTests.swift
+  s_0ba4da66d5677f::t_ef29673fc58fca 1-313
+ios/Shared/PushCrypto.swift
+  s_0ba4da66d5677f::t_522b4cd724704e 10
+scripts/ci.sh
+  s_0ba4da66d5677f::t_bba8187735a4b6 106,123-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e2c3f128b2b03f5c5f21ba6bad1651200a0a8961",
+  "prompts": {},
+  "sessions": {
+    "s_0ba4da66d5677f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "106c5ed4-6188-45f7-8646-3114df5c6308",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
