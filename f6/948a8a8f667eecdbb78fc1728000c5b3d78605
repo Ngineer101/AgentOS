@@ -1,0 +1,19 @@
+crates/host/src/push.rs
+  s_dff6a7db78ad96::t_ea9a6bd07195ba 195-434,802,812,1116-1151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f6948a8a8f667eecdbb78fc1728000c5b3d78605",
+  "prompts": {},
+  "sessions": {
+    "s_dff6a7db78ad96": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_dff6a7db78ad96",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
