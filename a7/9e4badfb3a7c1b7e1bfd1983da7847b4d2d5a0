@@ -1,0 +1,16 @@
+ios/AgentHost/App/AppModel.swift
+  h_7320bc3eb8eb87 839
+ios/AgentHost/Views/SessionsView.swift
+  h_7320bc3eb8eb87 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a79e4badfb3a7c1b7e1bfd1983da7847b4d2d5a0",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
