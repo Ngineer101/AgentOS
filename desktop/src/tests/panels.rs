@@ -1104,8 +1104,17 @@ fn the_browser_against_a_real_host() {
             // It did not start: the host said why, and so does the panel.
             assert!(!real, "Chromium was asked for and did not start: {e:?}");
             assert!(e.message.contains("did not start"), "{e:?}");
-            rpc(&mut app, &tx, &mut rx, m::BROWSER_LIST, json!({})).unwrap();
-            let b = app.web.browsers.get(&ws).expect("browser.changed told the app");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !app.web.browsers.contains_key(&ws) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                assert!(!left.is_zero(), "browser.changed told the app");
+                if let Ok(Some(line)) = rt.block_on(async { tokio::time::timeout(left, rx.recv()).await }) {
+                    if let Ok(Message::Notification(n)) = Message::parse(&line) {
+                        app.apply(bridge::FromHost::Note(n));
+                    }
+                }
+            }
+            let b = &app.web.browsers[&ws];
             assert!(b.error.as_deref().is_some_and(|m| m.contains("did not start")), "{b:?}");
         }
     }

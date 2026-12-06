@@ -98,4 +98,4 @@ jobs:
           tool: nextest
       - name: Test the desktop app (Rune)
         working-directory: desktop
-        run: cargo nextest run --no-fail-fast
+        run: cargo nextest run --config-file ../.config/nextest.toml --profile ci

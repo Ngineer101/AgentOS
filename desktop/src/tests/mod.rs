@@ -127,7 +127,7 @@ pub(super) fn start_host(rt: &tokio::runtime::Runtime, dir: &Path, relay: Option
 pub(super) fn connect(socket: &Path) -> model::App {
     let mut app = model::init();
     app.bridge = Some(bridge::start_at(socket.to_path_buf(), Arc::new(|| {}), Default::default()));
-    pump(&mut app, |a| a.conn == Conn::Connected && a.info.is_some() && !a.workspaces.is_empty());
+    pump(&mut app, |a| a.conn == Conn::Connected && a.info.is_some() && !a.workspaces.is_empty() && a.seen.is_some());
     app
 }
 

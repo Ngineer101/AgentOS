@@ -121,7 +121,7 @@ run_relay() (
 run_desktop() (
   cd desktop
   if (( nextest )); then
-    cargo nextest run --no-fail-fast
+    cargo nextest run --config-file ../.config/nextest.toml --no-fail-fast
   else
     cargo test --no-fail-fast
   fi

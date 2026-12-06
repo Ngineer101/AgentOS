@@ -202,9 +202,16 @@ fn remote_pairing_connects_runs_and_stays_read_only() {    let _turn = ENV_LOCK.
     });
 
     // Nothing local was in use, so the app went there by itself — and will
-    // next launch too. (Wait for the host's workspaces as well: the quick
-    // task below starts in one.)
-    pump(&mut app, |a| a.conn == Conn::Connected && a.link_remote && !a.admin && a.info.is_some() && !a.workspaces.is_empty());
+    // next launch too. (Wait for workspaces and the initial watched session
+    // list as well so `session.create` below cannot race `session.list`.)
+    pump(&mut app, |a| {
+        a.conn == Conn::Connected
+            && a.link_remote
+            && !a.admin
+            && a.info.is_some()
+            && !a.workspaces.is_empty()
+            && a.seen.is_some()
+    });
     assert!(crate::prefs::load().prefer_remote, "a laptop with no host of its own comes back to the paired one");
     let state = agenthost_client::remote::DeviceState::load(&bridge::remote_state_path()).unwrap();
     assert_eq!(state.host_name, app.remote_host.clone().unwrap());

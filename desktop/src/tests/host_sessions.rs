@@ -26,7 +26,7 @@ fn desktop_model_runs_a_session_against_a_real_host() {
     });
     let mut app = model::init();
     app.bridge = Some(bridge::start_at(socket.clone(), Arc::new(|| {}), Default::default()));
-    pump(&mut app, |a| a.conn == Conn::Connected && a.info.is_some());
+    pump(&mut app, |a| a.conn == Conn::Connected && a.info.is_some() && a.seen.is_some());
 
     // Add a workspace, start a session, send a prompt: all through the UI's own actions.
     app.ws_path.replace_text(work.to_str().unwrap());
