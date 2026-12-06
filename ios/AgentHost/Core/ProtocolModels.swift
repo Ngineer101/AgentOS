@@ -82,7 +82,7 @@ enum RPC {
     static let maxUploadBytes: Int64 = 25 * 1024 * 1024
 }
 
-/// Event types, as in `EventType` in `crates/proto/src/types.rs`.
+/// Event types, as in `EventType` in `crates/proto/src/types/event.rs`.
 enum EventKind {
     static let sessionState = "session.state"
     static let prompt = "prompt"

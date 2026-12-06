@@ -4,7 +4,7 @@
 
 mod common;
 
-use agenthost_cli::remote::{self, DeviceState};
+use agenthost_client::remote::{self, DeviceState};
 use agenthost_host::relay_dev::DevRelay;
 use agenthost_proto::jsonrpc::codes;
 use agenthost_proto::methods as m;
@@ -60,6 +60,7 @@ async fn fake_engine() -> (String, Arc<Mutex<Seen>>) {
             generation += 1;
             let s = s.clone();
             tokio::spawn(async move {
+                #[allow(clippy::result_large_err)]
                 let ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &Request, mut resp: Response| {
                     s.lock().unwrap().paths.push(req.uri().to_string());
                     let offered = req.headers().get("Sec-WebSocket-Protocol").and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -71,7 +72,7 @@ async fn fake_engine() -> (String, Arc<Mutex<Seen>>) {
                 .unwrap();
                 let (mut sink, mut stream) = ws.split();
                 for seq in 1..=3 {
-                    sink.send(WsMsg::Binary(frame(generation, seq, seq == 1).into())).await.unwrap();
+                    sink.send(WsMsg::Binary(frame(generation, seq, seq == 1))).await.unwrap();
                 }
                 while let Some(Ok(WsMsg::Binary(b))) = stream.next().await {
                     let h = wire::header(&b).unwrap();
@@ -205,10 +206,11 @@ async fn view_only_streams_frames_and_acks_but_drops_input() {
     s.send(wire::ack(f2.generation, f2.sequence, 0)).await.unwrap();
 
     wait_for("both ACKs", || seen.lock().unwrap().acks == vec![1, 2]).await;
-    let seen = seen.lock().unwrap();
-    assert!(seen.inputs.is_empty(), "a view-only viewer must not reach the desktop");
-    assert_eq!(seen.paths, vec!["/stream?view=1"]);
-    drop(seen);
+    {
+        let seen = seen.lock().unwrap();
+        assert!(seen.inputs.is_empty(), "a view-only viewer must not reach the desktop");
+        assert_eq!(seen.paths, vec!["/stream?view=1"]);
+    }
 
     // A ticket works once.
     let e = remote::open_screen(&state, &start.ticket).await.err().unwrap();

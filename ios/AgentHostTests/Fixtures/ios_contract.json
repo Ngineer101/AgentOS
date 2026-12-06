@@ -1,0 +1,740 @@
+{
+  "constants": {
+    "brief_slug": "brief",
+    "consolidate_threshold": 5,
+    "error_confirmation_required": -32007,
+    "event_types": {
+      "agent_file": "agent.file",
+      "agent_message": "agent.message",
+      "agent_thought": "agent.thought",
+      "approval_requested": "approval.requested",
+      "approval_resolved": "approval.resolved",
+      "net_denied": "net.denied",
+      "prompt": "prompt",
+      "prompt_dropped": "prompt.dropped",
+      "session_state": "session.state",
+      "side_end": "side.end",
+      "side_message": "side.message",
+      "side_question": "side.question",
+      "subagent_message": "subagent.message",
+      "tool_call": "tool.call",
+      "tool_result": "tool.result",
+      "turn_end": "turn.end"
+    },
+    "max_attachments": 10,
+    "max_automation_prompt": 20000,
+    "max_brief_text": 3500,
+    "max_login_code": 4096,
+    "max_note_text": 20000,
+    "max_page_summary": 160,
+    "max_page_title": 120,
+    "max_session_title": 120,
+    "max_topic_text": 6000,
+    "max_topics_per_workspace": 15,
+    "max_upload_bytes": 26214400,
+    "methods": {
+      "agent_login_cancel": "agent.login_cancel",
+      "agent_login_code": "agent.login_code",
+      "agent_login_start": "agent.login_start",
+      "approval_list": "approval.list",
+      "approval_respond": "approval.respond",
+      "attachment_read": "attachment.read",
+      "automation_check_schedule": "automation.check_schedule",
+      "automation_create": "automation.create",
+      "automation_delete": "automation.delete",
+      "automation_get": "automation.get",
+      "automation_list": "automation.list",
+      "automation_run_now": "automation.run_now",
+      "automation_runs": "automation.runs",
+      "automation_update": "automation.update",
+      "connector_list": "connector.list",
+      "device_list": "device.list",
+      "events_subscribe": "events.subscribe",
+      "events_unsubscribe": "events.unsubscribe",
+      "host_info": "host.info",
+      "memory_consolidate": "memory.consolidate",
+      "memory_page_delete": "memory.page_delete",
+      "memory_page_save": "memory.page_save",
+      "memory_pages": "memory.pages",
+      "memory_revert": "memory.revert",
+      "memory_revisions": "memory.revisions",
+      "note_create": "note.create",
+      "note_delete": "note.delete",
+      "note_list": "note.list",
+      "note_update": "note.update",
+      "project_browse": "project.browse",
+      "project_create": "project.create",
+      "push_register": "push.register",
+      "push_set_key": "push.set_key",
+      "push_set_prefs": "push.set_prefs",
+      "push_status": "push.status",
+      "push_test": "push.test",
+      "push_unregister": "push.unregister",
+      "screen_start": "screen.start",
+      "screen_status": "screen.status",
+      "screen_stop": "screen.stop",
+      "session_allow_host": "session.allow_host",
+      "session_archive": "session.archive",
+      "session_cancel": "session.cancel",
+      "session_create": "session.create",
+      "session_end": "session.end",
+      "session_get": "session.get",
+      "session_list": "session.list",
+      "session_prompt": "session.prompt",
+      "session_prompt_remove": "session.prompt_remove",
+      "session_queue_resume": "session.queue_resume",
+      "session_rename": "session.rename",
+      "session_resume": "session.resume",
+      "session_set_approval_mode": "session.set_approval_mode",
+      "session_set_config": "session.set_config",
+      "session_side_ask": "session.side_ask",
+      "session_unarchive": "session.unarchive",
+      "workspace_list": "workspace.list",
+      "workspace_set_default_agent": "workspace.set_default_agent"
+    },
+    "notifications": {
+      "agent_login_changed": "agent.login_changed",
+      "automation_changed": "automation.changed",
+      "device_revoked": "device.revoked",
+      "event": "event",
+      "memory_changed": "memory.changed",
+      "note_changed": "note.changed",
+      "screen_changed": "screen.changed",
+      "session_changed": "session.changed",
+      "session_delta": "session.delta"
+    },
+    "protocol_version": 27,
+    "session_states": {
+      "created": "created",
+      "ended": "ended",
+      "failed": "failed",
+      "idle": "idle",
+      "running": "running",
+      "starting": "starting",
+      "waiting_approval": "waiting_approval"
+    }
+  },
+  "models": {
+    "agent_file": {
+      "attachment": {
+        "attachment_id": "att_2",
+        "mime": "video/mp4",
+        "name": "demo.mp4",
+        "size": 4096
+      },
+      "caption": "Browser recording",
+      "duration_ms": 12500,
+      "height": 720,
+      "kind": "recording",
+      "poster": {
+        "attachment_id": "att_1",
+        "mime": "image/png",
+        "name": "screenshot.png",
+        "size": 1024
+      },
+      "tool_call_id": "call_1",
+      "width": 1280
+    },
+    "agent_login": {
+      "agent": "opencode",
+      "answer": "api_key",
+      "login_id": "login_1",
+      "profile_id": "opencode",
+      "started_at": 1700000000000,
+      "state": "waiting",
+      "url": "https://provider.example/keys",
+      "wants_code": true
+    },
+    "attachment": {
+      "attachment_id": "att_1",
+      "mime": "image/png",
+      "name": "screenshot.png",
+      "size": 1024
+    },
+    "attachment_read_result": {
+      "data": "AQIDBA==",
+      "mime": "image/png",
+      "name": "screenshot.png",
+      "offset": 0,
+      "size": 4
+    },
+    "automation": {
+      "agent": "claude",
+      "auto_approve": [
+        "create_pull_request"
+      ],
+      "automation_id": "auto_1",
+      "check": {
+        "command": "gh run list --limit 1",
+        "only_when_changed": true,
+        "timeout_seconds": 60
+      },
+      "check_status": {
+        "at": 1700000000000,
+        "detail": "",
+        "quiet_count": 3,
+        "quiet_since": 1699990000000,
+        "result": "quiet"
+      },
+      "created_at": 1700000000000,
+      "enabled": true,
+      "last_run": {
+        "automation_id": "auto_1",
+        "finished_at": 1700000060000,
+        "outcome": "succeeded",
+        "run_id": "run_1",
+        "scheduled_for": 1700000000000,
+        "session_id": "ses_1",
+        "started_at": 1700000000000,
+        "summary": "All green",
+        "trigger": "schedule"
+      },
+      "max_minutes": 30,
+      "name": "CI watcher",
+      "next_run_at": 1700086400000,
+      "prompt": "Check CI: {{check.output}}",
+      "schedule_text": "Weekdays at 09:00",
+      "trigger": {
+        "cron": "0 9 * * 1-5",
+        "kind": "schedule"
+      },
+      "updated_at": 1700000000000,
+      "webhook": {
+        "has_secret": true,
+        "last_delivery": {
+          "at": 1700000000000,
+          "detail": "push",
+          "result": "started"
+        },
+        "url": "https://relay.example/v1/hook/abc/def"
+      },
+      "workspace_id": "ws_1"
+    },
+    "automation_changed": {
+      "automation": {
+        "agent": "claude",
+        "auto_approve": [
+          "create_pull_request"
+        ],
+        "automation_id": "auto_1",
+        "check": {
+          "command": "gh run list --limit 1",
+          "only_when_changed": true,
+          "timeout_seconds": 60
+        },
+        "check_status": {
+          "at": 1700000000000,
+          "detail": "",
+          "quiet_count": 3,
+          "quiet_since": 1699990000000,
+          "result": "quiet"
+        },
+        "created_at": 1700000000000,
+        "enabled": true,
+        "last_run": {
+          "automation_id": "auto_1",
+          "finished_at": 1700000060000,
+          "outcome": "succeeded",
+          "run_id": "run_1",
+          "scheduled_for": 1700000000000,
+          "session_id": "ses_1",
+          "started_at": 1700000000000,
+          "summary": "All green",
+          "trigger": "schedule"
+        },
+        "max_minutes": 30,
+        "name": "CI watcher",
+        "next_run_at": 1700086400000,
+        "prompt": "Check CI: {{check.output}}",
+        "schedule_text": "Weekdays at 09:00",
+        "trigger": {
+          "cron": "0 9 * * 1-5",
+          "kind": "schedule"
+        },
+        "updated_at": 1700000000000,
+        "webhook": {
+          "has_secret": true,
+          "last_delivery": {
+            "at": 1700000000000,
+            "detail": "push",
+            "result": "started"
+          },
+          "url": "https://relay.example/v1/hook/abc/def"
+        },
+        "workspace_id": "ws_1"
+      },
+      "automation_id": "auto_1"
+    },
+    "automation_run": {
+      "automation_id": "auto_1",
+      "finished_at": 1700000060000,
+      "outcome": "succeeded",
+      "run_id": "run_1",
+      "scheduled_for": 1700000000000,
+      "session_id": "ses_1",
+      "started_at": 1700000000000,
+      "summary": "All green",
+      "trigger": "schedule"
+    },
+    "automation_webhook": {
+      "agent": "claude",
+      "auto_approve": [
+        "create_pull_request"
+      ],
+      "automation_id": "auto_2",
+      "created_at": 1700000000000,
+      "enabled": true,
+      "last_run": {
+        "automation_id": "auto_1",
+        "finished_at": 1700000060000,
+        "outcome": "succeeded",
+        "run_id": "run_1",
+        "scheduled_for": 1700000000000,
+        "session_id": "ses_1",
+        "started_at": 1700000000000,
+        "summary": "All green",
+        "trigger": "schedule"
+      },
+      "max_minutes": 30,
+      "name": "CI watcher",
+      "next_run_at": 1700086400000,
+      "prompt": "Check CI: {{check.output}}",
+      "schedule_text": "Weekdays at 09:00",
+      "trigger": {
+        "cooldown_minutes": 60,
+        "dedupe_key": "{{payload.pull_request.id}}",
+        "filter": [
+          {
+            "equals": "opened",
+            "path": "payload.action"
+          }
+        ],
+        "kind": "webhook",
+        "source": "github"
+      },
+      "updated_at": 1700000000000,
+      "webhook": {
+        "has_secret": true,
+        "last_delivery": {
+          "at": 1700000000000,
+          "detail": "push",
+          "result": "started"
+        },
+        "url": "https://relay.example/v1/hook/abc/def"
+      },
+      "workspace_id": "ws_1"
+    },
+    "connector": {
+      "auth": "oauth",
+      "connector_id": "conn_1",
+      "created_at": 1700000000000,
+      "enabled": true,
+      "name": "GitHub",
+      "read_policy": "auto",
+      "status": "ready",
+      "tools": [
+        {
+          "description": "List PRs",
+          "kind": "read",
+          "name": "list_prs",
+          "policy": "auto"
+        }
+      ],
+      "url": "https://mcp.github.example",
+      "write_policy": "ask"
+    },
+    "device": {
+      "capabilities": [
+        "read",
+        "sessions",
+        "approvals"
+      ],
+      "created_at": 1700000000000,
+      "device_id": "dev_1",
+      "last_seen_at": 1700000005000,
+      "name": "iPhone"
+    },
+    "event": {
+      "payload": {
+        "prompt_id": "p1",
+        "text": "hi",
+        "tracked": true
+      },
+      "seq": 1,
+      "session_id": "ses_1",
+      "ts": 1700000000100,
+      "type": "prompt"
+    },
+    "host_info": {
+      "agents": [
+        {
+          "agent": "claude",
+          "available": true,
+          "display_name": "Claude Code",
+          "installed": true,
+          "logged_in": true,
+          "profile_id": "claude",
+          "sign_in": true,
+          "version": "1.0.0"
+        }
+      ],
+      "host_id": "host_1",
+      "os": "linux",
+      "protocol_version": 27,
+      "relay": {
+        "configured": true,
+        "connected": true,
+        "url": "wss://relay.example.com"
+      },
+      "sandbox": {
+        "backend": "bubblewrap",
+        "ok": true,
+        "prerequisites": [
+          {
+            "name": "bwrap",
+            "present": true
+          }
+        ],
+        "runtime_version": "0.9.0"
+      },
+      "version": "0.1.0"
+    },
+    "memory_changed": {
+      "revision_id": "mrev_1",
+      "workspace_id": "ws_1"
+    },
+    "memory_consolidate_result": {
+      "pending_sessions": 2,
+      "started": true
+    },
+    "memory_page": {
+      "body": "- Use cargo nextest for host tests",
+      "created_at": 1700000000000,
+      "page_id": "mp_brief",
+      "slug": "brief",
+      "summary": "",
+      "title": "Brief",
+      "updated_at": 1700000001000,
+      "updated_by": "user",
+      "version": 2,
+      "workspace_id": "ws_1"
+    },
+    "memory_page_save_result": {
+      "page": {
+        "agent": "claude",
+        "body": "Run `scripts/ci.sh --all`.",
+        "created_at": 1700000000000,
+        "page_id": "mp_ci",
+        "slug": "testing-ci",
+        "summary": "Test commands and sandbox flags",
+        "title": "Testing & CI",
+        "updated_at": 1700000001500,
+        "updated_by": "agent",
+        "version": 1,
+        "workspace_id": "ws_1"
+      },
+      "revision": {
+        "actor": "consolidation",
+        "agent": "claude",
+        "changes": [
+          {
+            "action": "created",
+            "after": {
+              "body": "Run `scripts/ci.sh --all`.",
+              "summary": "Test commands and sandbox flags",
+              "title": "Testing & CI"
+            },
+            "slug": "testing-ci"
+          }
+        ],
+        "created_at": 1700000002000,
+        "revision_id": "mrev_1",
+        "source_session_ids": [
+          "ses_1"
+        ],
+        "summary": "Consolidated 2 sessions",
+        "workspace_id": "ws_1"
+      }
+    },
+    "memory_pages_result": {
+      "brief": {
+        "body": "- Use cargo nextest for host tests",
+        "created_at": 1700000000000,
+        "page_id": "mp_brief",
+        "slug": "brief",
+        "summary": "",
+        "title": "Brief",
+        "updated_at": 1700000001000,
+        "updated_by": "user",
+        "version": 2,
+        "workspace_id": "ws_1"
+      },
+      "consolidating": false,
+      "last_consolidated_at": 1700000000500,
+      "pending_sessions": 2,
+      "topics": [
+        {
+          "agent": "claude",
+          "body": "Run `scripts/ci.sh --all`.",
+          "created_at": 1700000000000,
+          "page_id": "mp_ci",
+          "slug": "testing-ci",
+          "summary": "Test commands and sandbox flags",
+          "title": "Testing & CI",
+          "updated_at": 1700000001500,
+          "updated_by": "agent",
+          "version": 1,
+          "workspace_id": "ws_1"
+        }
+      ]
+    },
+    "memory_revision": {
+      "actor": "consolidation",
+      "agent": "claude",
+      "changes": [
+        {
+          "action": "created",
+          "after": {
+            "body": "Run `scripts/ci.sh --all`.",
+            "summary": "Test commands and sandbox flags",
+            "title": "Testing & CI"
+          },
+          "slug": "testing-ci"
+        }
+      ],
+      "created_at": 1700000002000,
+      "revision_id": "mrev_1",
+      "source_session_ids": [
+        "ses_1"
+      ],
+      "summary": "Consolidated 2 sessions",
+      "workspace_id": "ws_1"
+    },
+    "note": {
+      "created_at": 1700000000000,
+      "note_id": "note_1",
+      "session_ids": [
+        "ses_1"
+      ],
+      "text": "Improve architecture\nSplit large files",
+      "updated_at": 1700000001000,
+      "workspace_id": "ws_1"
+    },
+    "note_changed": {
+      "note": {
+        "created_at": 1700000000000,
+        "note_id": "note_1",
+        "session_ids": [
+          "ses_1"
+        ],
+        "text": "Improve architecture\nSplit large files",
+        "updated_at": 1700000001000,
+        "workspace_id": "ws_1"
+      },
+      "note_id": "note_1"
+    },
+    "pending_approval": {
+      "approval_id": "apr_1",
+      "arguments": {
+        "branch": "main",
+        "desktop_only": false
+      },
+      "connector_id": "agenthost",
+      "connector_name": "AgentOS",
+      "expires_at": 1700000600200,
+      "requested_at": 1700000000200,
+      "session_id": "ses_1",
+      "summary": "Push main to origin",
+      "tool": "git_push"
+    },
+    "project_browse": {
+      "folders": [
+        {
+          "name": "AgentOS",
+          "path": "/home/user/code/AgentOS",
+          "workspace_id": "ws_1"
+        }
+      ],
+      "path": "/home/user/code",
+      "roots": [
+        "/home/user/code"
+      ]
+    },
+    "prompt_result": {
+      "accepted": true,
+      "seq": 5
+    },
+    "push_status": {
+      "configured": true,
+      "devices": [
+        {
+          "device_id": "dev_1",
+          "environment": "production",
+          "gateway": "https://relay.example.com",
+          "name": "iPhone",
+          "prefs": {
+            "approvals": true,
+            "automations": true,
+            "failed": false,
+            "turn_done": false
+          },
+          "registered_at": 1700000000000
+        }
+      ],
+      "key_id": "ABC1234567",
+      "team_id": "TEAM123456",
+      "this_device": {
+        "device_id": "dev_1",
+        "environment": "production",
+        "gateway": "https://relay.example.com",
+        "name": "iPhone",
+        "prefs": {
+          "approvals": true,
+          "automations": true,
+          "failed": false,
+          "turn_done": false
+        },
+        "registered_at": 1700000000000
+      }
+    },
+    "push_test_result": {
+      "sent": 1
+    },
+    "schedule_check": {
+      "next": [
+        1700086400000
+      ],
+      "text": "Weekdays at 09:00"
+    },
+    "screen_start_result": {
+      "control": false,
+      "expires_in_ms": 30000,
+      "mode": "desktop",
+      "output": "DP-1",
+      "ticket": "tkt_123"
+    },
+    "screen_status": {
+      "installed": true,
+      "modes": [
+        {
+          "available": true,
+          "detail": "Ready",
+          "mode": "desktop"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "DELL U2720Q",
+          "focused": true,
+          "height": 2160,
+          "name": "DP-1",
+          "width": 3840
+        }
+      ],
+      "policy": {
+        "allow_control": false,
+        "enabled": true
+      },
+      "running": {
+        "control": false,
+        "mode": "desktop",
+        "output": "DP-1",
+        "started_at": 1700000000000,
+        "started_by": "iPhone",
+        "viewers": 1
+      }
+    },
+    "session": {
+      "acp_session_id": "acp_1",
+      "agent": "claude",
+      "allowed_hosts": [
+        "api.example.com"
+      ],
+      "approval_mode": "ask_less",
+      "automation_id": "auto_1",
+      "commands": [
+        {
+          "description": "Review changes",
+          "hint": "branch",
+          "name": "review"
+        }
+      ],
+      "config_options": [
+        {
+          "category": "model",
+          "current_value": "claude-sonnet",
+          "description": "Model to run",
+          "id": "model",
+          "name": "Model",
+          "options": [
+            {
+              "description": "Balanced",
+              "name": "Sonnet",
+              "value": "claude-sonnet"
+            }
+          ]
+        }
+      ],
+      "created_at": 1700000000000,
+      "last_seq": 4,
+      "pinned_at": 1700000000500,
+      "profile_id": "claude",
+      "pull_request": {
+        "number": 42,
+        "state": "open",
+        "url": "https://github.com/org/repo/pull/42"
+      },
+      "session_id": "ses_1",
+      "side_questions": true,
+      "state": "idle",
+      "title": "Refactor protocol",
+      "updated_at": 1700000001000,
+      "workspace_id": "ws_1",
+      "worktree": {
+        "branch": "agenthost/ses_1",
+        "path": "/tmp/wt"
+      }
+    },
+    "session_delta": {
+      "kind": "agent.message",
+      "session_id": "ses_1",
+      "side_id": "side_1",
+      "text": "Hello"
+    },
+    "side_ask_result": {
+      "side_id": "side_1"
+    },
+    "subscribe_result": {
+      "replayed": 4,
+      "subscription_id": "sub_1"
+    },
+    "workspace": {
+      "connectors": [
+        "conn_1"
+      ],
+      "created_at": 1700000000000,
+      "default_agent": "claude",
+      "default_profile_id": "claude",
+      "kind": "repo",
+      "memory": {
+        "auto_consolidate": true,
+        "enabled": true
+      },
+      "name": "AgentOS",
+      "network": {
+        "custom_hosts": [
+          "api.example.com"
+        ],
+        "presets": [
+          "packages"
+        ]
+      },
+      "path": "/home/user/AgentOS",
+      "skills": {
+        "enabled": [],
+        "project": true
+      },
+      "workspace_id": "ws_1"
+    }
+  }
+}

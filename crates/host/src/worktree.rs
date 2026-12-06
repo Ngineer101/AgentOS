@@ -856,8 +856,9 @@ mod tests {
             (ran, out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
         };
 
+        type AskPassCase<'a> = (&'a str, String, String, Option<&'a str>, Option<&'a str>, &'a [&'a str]);
         let set = |program: &str| format!("[core]\n\taskPass = {program}\n");
-        let cases: &[(&str, String, String, Option<&str>, Option<&str>, &[&str])] = &[
+        let cases: &[AskPassCase<'_>] = &[
             ("nothing of yours", String::new(), String::new(), None, None, &[]),
             ("your core.askPass", set(&yours), String::new(), None, None, &["yours"]),
             ("the system's core.askPass", String::new(), set(&system), None, None, &["system"]),

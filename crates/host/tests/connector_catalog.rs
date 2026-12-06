@@ -123,7 +123,7 @@ async fn search_is_off_without_a_catalog() {
     assert_eq!(e.code, codes::UNAVAILABLE);
 }
 
-async fn icon_of(c: &agenthost_cli::Client, id: &str) -> Option<String> {
+async fn icon_of(c: &agenthost_client::Client, id: &str) -> Option<String> {
     let deadline = tokio::time::Instant::now() + T;
     loop {
         let list: Vec<Connector> = c.call(m::CONNECTOR_LIST, json!({})).await.unwrap();

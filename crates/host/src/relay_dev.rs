@@ -106,6 +106,7 @@ impl DevRelay {
 
     async fn serve(&self, s: tokio::net::TcpStream) -> Result<()> {
         let mut path = String::new();
+        #[allow(clippy::result_large_err)]
         let ws = tokio_tungstenite::accept_hdr_async(s, |req: &Request, resp: Response| {
             path = req.uri().path().to_string();
             Ok(resp)

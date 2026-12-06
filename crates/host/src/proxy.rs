@@ -88,13 +88,15 @@ impl Drop for EgressProxy {
     }
 }
 
+type PendingAsks = HashMap<(String, u16), Arc<watch::Sender<Option<Asked>>>>;
+
 struct Shared {
     hooks: Arc<dyn ProxyHooks>,
     recent: Mutex<HashMap<(String, u16), Instant>>,
     listen: [SocketAddr; 2],
     /// Questions waiting for an answer: every connection to the same host
     /// waits on the one question.
-    asking: Mutex<HashMap<(String, u16), Arc<watch::Sender<Option<Asked>>>>>,
+    asking: Mutex<PendingAsks>,
     /// Hosts you said no to: refused from then on without asking again.
     refused: Mutex<HashSet<(String, u16)>>,
 }

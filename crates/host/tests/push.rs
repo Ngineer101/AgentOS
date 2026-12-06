@@ -4,7 +4,7 @@
 
 mod common;
 
-use agenthost_cli::remote::{self, DeviceState};
+use agenthost_client::remote::{self, DeviceState};
 use agenthost_host::push;
 use agenthost_host::relay_dev::DevRelay;
 use agenthost_proto::jsonrpc::codes;

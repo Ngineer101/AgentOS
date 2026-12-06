@@ -7,7 +7,7 @@ import Security
 // content with, and the code that opens it.
 
 /// The decrypted content of a notification: `PushContent` in
-/// `crates/proto/src/types.rs`.
+/// `crates/proto/src/types/push.rs`.
 struct PushContent: Codable, Equatable {
     /// `approval`, `turn_done`, `failed`, `automation` (title: the
     /// automation's name; opens the run's session like the others) or `test`.

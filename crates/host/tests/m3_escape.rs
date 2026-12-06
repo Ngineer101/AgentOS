@@ -8,7 +8,7 @@
 
 mod common;
 
-use agenthost_cli::Client;
+use agenthost_client::Client;
 use agenthost_proto::methods as m;
 use agenthost_proto::*;
 use common::*;

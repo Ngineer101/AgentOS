@@ -59,13 +59,26 @@ dependencies = [
 name = "agenthost-cli"
 version = "0.1.0"
 dependencies = [
+ "agenthost-client",
+ "agenthost-proto",
+ "anyhow",
+ "clap",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "agenthost-client"
+version = "0.1.0"
+dependencies = [
  "agenthost-proto",
  "anyhow",
  "base64 0.22.1",
- "clap",
  "futures-util",
  "hex",
- "qrcode",
  "rustls",
  "serde",
  "serde_json",
@@ -89,7 +102,7 @@ dependencies = [
 name = "agenthost-ffi"
 version = "0.1.0"
 dependencies = [
- "agenthost-cli",
+ "agenthost-client",
  "agenthost-host",
  "agenthost-proto",
  "anyhow",
@@ -104,7 +117,7 @@ dependencies = [
 name = "agenthost-host"
 version = "0.1.0"
 dependencies = [
- "agenthost-cli",
+ "agenthost-client",
  "agenthost-proto",
  "anyhow",
  "async-trait",

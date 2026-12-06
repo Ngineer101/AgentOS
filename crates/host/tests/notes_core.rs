@@ -133,7 +133,7 @@ async fn sessions_from_notes() {
     let mut rx = host.ctx.bus.subscribe();
     let s1 = host.sessions.create(start(Some(&note.note_id), "ws_a"), None).await.unwrap();
     let n = notes::get(&host.ctx, &note.note_id).unwrap();
-    assert_eq!(n.session_ids, [s1.session_id.clone()]);
+    assert_eq!(n.session_ids, std::slice::from_ref(&s1.session_id));
     assert!(n.done_at.is_none());
     assert!(changes(&mut rx).iter().any(|c| c.note.as_ref() == Some(&n)));
 

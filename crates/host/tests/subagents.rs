@@ -70,7 +70,7 @@ async fn subagent_steps_and_words_are_attributed_to_their_call() {
     assert_eq!(pb["subagent"]["agent_type"], "Explore");
 
     // Each child call names its subagent, and comes after the subagent's call.
-    let pos = |pred: &dyn Fn(&Event) -> bool| events.iter().position(|e| pred(e)).unwrap();
+    let pos = |pred: &dyn Fn(&Event) -> bool| events.iter().position(pred).unwrap();
     for (child, parent) in [
         ("toolu_a1", a),
         ("toolu_a2", a),

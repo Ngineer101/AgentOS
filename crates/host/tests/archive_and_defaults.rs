@@ -10,13 +10,13 @@ use std::time::Duration;
 
 const T: Duration = Duration::from_secs(20);
 
-async fn list(c: &agenthost_cli::Client, archived: bool) -> Vec<Session> {
+async fn list(c: &agenthost_client::Client, archived: bool) -> Vec<Session> {
     c.call(m::SESSION_LIST, json!({"archived": archived}))
         .await
         .unwrap()
 }
 
-async fn workspace(c: &agenthost_cli::Client, id: &str) -> Workspace {
+async fn workspace(c: &agenthost_client::Client, id: &str) -> Workspace {
     let l: Vec<Workspace> = c.call(m::WORKSPACE_LIST, json!({})).await.unwrap();
     l.into_iter().find(|w| w.workspace_id == id).unwrap()
 }

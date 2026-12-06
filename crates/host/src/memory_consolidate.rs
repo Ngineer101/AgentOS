@@ -734,7 +734,7 @@ mod tests {
     #[test]
     fn substantive_filter_ignores_trivial_sessions() {
         let p = ev(1, EventType::Prompt, json!({"text": "hi"}));
-        assert!(!worth_consolidating(&[p.clone()], false));
+        assert!(!worth_consolidating(std::slice::from_ref(&p), false));
         // 1 prompt + 2 tools is too trivial
         assert!(!worth_consolidating(
             &[p.clone(), ev(2, EventType::ToolCall, json!({"name": "Read"})), ev(3, EventType::ToolCall, json!({"name": "Read"}))],

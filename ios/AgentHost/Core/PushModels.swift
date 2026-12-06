@@ -1,7 +1,7 @@
 import Foundation
 
 // Push notifications (`push.*`, protocol 4). Mirrors `PushStatus` and
-// friends in `crates/proto/src/types.rs`.
+// friends in `crates/proto/src/types/push.rs`.
 
 extension RPC {
     static let pushStatus = "push.status"

@@ -165,7 +165,7 @@ async fn a_phone_can_create_projects_but_not_choose_where() {
         label: "test phone".into(),
     };
     tokio::spawn(async move { serve_connection(host, phone, rx, otx).await });
-    let (c, _n) = agenthost_cli::Client::over(tx, orx, "phone-test").await.unwrap();
+    let (c, _n) = agenthost_client::Client::over(tx, orx, "phone-test").await.unwrap();
     let code = th.host.ctx.cfg.home_dir.join("Code");
     let w: Workspace = c
         .call(m::PROJECT_CREATE, json!({"parent": code, "name": "from-phone"}))

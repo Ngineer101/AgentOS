@@ -3,7 +3,7 @@
 
 mod common;
 
-use agenthost_cli::{as_event, Client};
+use agenthost_client::{as_event, Client};
 use agenthost_host::api::{serve_connection, Principal};
 use agenthost_proto::jsonrpc::codes;
 use agenthost_proto::methods::{self as m, Capability};
@@ -670,7 +670,7 @@ async fn attachments_reach_the_agent() {
     assert_eq!(a.mime, "text/plain");
     assert_eq!(a.size, body.len() as u64);
     let r = c
-        .prompt_with_attachments(&sid, "p1", "look", &[a.attachment_id.clone()])
+        .prompt_with_attachments(&sid, "p1", "look", std::slice::from_ref(&a.attachment_id))
         .await
         .unwrap();
     assert!(r.accepted);
@@ -696,7 +696,7 @@ async fn attachments_reach_the_agent() {
     // The host's copy is handed over; a retry of the same prompt is a no-op.
     assert!(th.host.ctx.uploads.get(&a.attachment_id).is_err());
     let again = c
-        .prompt_with_attachments(&sid, "p1", "look", &[a.attachment_id.clone()])
+        .prompt_with_attachments(&sid, "p1", "look", std::slice::from_ref(&a.attachment_id))
         .await
         .unwrap();
     assert!(!again.accepted);
@@ -774,7 +774,7 @@ async fn voice_streams_live_dictation() {
         let b: Vec<u8> = s.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
         base64::engine::general_purpose::STANDARD.encode(b)
     };
-    async fn begin(c: &agenthost_cli::Client, rate: u32) -> String {
+    async fn begin(c: &agenthost_client::Client, rate: u32) -> String {
         let v: VoiceStreamBeginResult = c.call(methods::VOICE_STREAM_BEGIN, serde_json::json!({"sample_rate": rate})).await.unwrap();
         v.stream_id
     }
