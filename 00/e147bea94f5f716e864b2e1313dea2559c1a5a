@@ -1,0 +1,37 @@
+desktop/Cargo.lock
+  s_0ba4da66d5677f::t_c797de80c3615d 171,178,437,1556,1959,2894,3426,3925,4318-4328,4571,5038-5039,5287,6312
+desktop/Cargo.toml
+  s_0ba4da66d5677f::t_45f6988b8bb3a6 25-28,48-56
+desktop/README.md
+  s_0ba4da66d5677f::t_d2e801846913bf 50-58
+desktop/src/liquid.rs
+  s_0ba4da66d5677f::t_6b5a3d43723588 1-234
+desktop/src/main.rs
+  s_0ba4da66d5677f::t_b6b2d53fa062f4 13,52,188-189
+desktop/src/model.rs
+  s_0ba4da66d5677f::t_7aeb6dafe269c6 986-987,1201,1682-1691
+desktop/src/prefs.rs
+  s_0ba4da66d5677f::t_b7969dd06814fe 35-37,84,88
+desktop/src/settings.rs
+  s_0ba4da66d5677f::t_a6a2776e2cfbac 581-588
+desktop/src/tests.rs
+  s_0ba4da66d5677f::t_d4da16b2d33aea 7253-7291
+desktop/src/view.rs
+  s_0ba4da66d5677f::t_ad7b24661f9a71 931-932
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "00e147bea94f5f716e864b2e1313dea2559c1a5a",
+  "prompts": {},
+  "sessions": {
+    "s_0ba4da66d5677f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "106c5ed4-6188-45f7-8646-3114df5c6308",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
