@@ -1,0 +1,14 @@
+crates/ffi/tests/ffi_remote.rs
+  h_7320bc3eb8eb87 526-527,536
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "18c2f148c3a3017891a44571f8b3ee8023b6ae34",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
