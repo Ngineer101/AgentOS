@@ -1,0 +1,32 @@
+desktop/Cargo.lock
+  h_7320bc3eb8eb87 169,176,435,1554,1957,2892,3424,3923,4316-4326,4569,5036-5037,5285,6310
+desktop/Cargo.toml
+  h_7320bc3eb8eb87 26-29,49-57
+desktop/README.md
+  h_7320bc3eb8eb87 50-58
+desktop/src/liquid.rs
+  h_7320bc3eb8eb87 1-234
+desktop/src/main.rs
+  h_7320bc3eb8eb87 13,52,202-203
+desktop/src/model.rs
+  h_7320bc3eb8eb87 984-985,1199,1680-1689
+desktop/src/prefs.rs
+  h_7320bc3eb8eb87 35-37,84,88
+desktop/src/settings/general.rs
+  h_7320bc3eb8eb87 55-62
+desktop/src/tests/login_and_palette.rs
+  h_7320bc3eb8eb87 1164-1206
+desktop/src/view.rs
+  h_7320bc3eb8eb87 927-928
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9dcfab68361e133051c28650879a8cf4d40de1c2",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
