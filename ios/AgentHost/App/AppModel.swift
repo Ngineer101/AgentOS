@@ -836,7 +836,7 @@ final class AppModel: ObservableObject {
         if notes != nil {
             await refreshNotes()
         }
-        if !memories.isEmpty {
+        if !memoryPages.isEmpty {
             await refreshMemories()
         }
         if let list: [ConnectorInfo] = try? await call(RPC.connectorList, [:]) {
