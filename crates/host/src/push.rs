@@ -192,6 +192,246 @@ fn shorten(s: &str, max: usize) -> String {
     t
 }
 
+/// A piece of a line of Markdown: text to keep, or a run of emphasis marks
+/// (`*`, `_`, `~`) that is dropped once it has found its partner.
+enum Piece {
+    Text(String),
+    Marks { ch: char, len: usize, opens: bool, closes: bool, drop: bool },
+}
+
+/// The index just past the bracket that closes the one at `open`.
+fn closing(chars: &[char], open: usize, l: char, r: char) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 1,
+            c if c == l => depth += 1,
+            c if c == r => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// One line without its inline Markdown: emphasis marks and code ticks go,
+/// a link keeps its text. What is inside code ticks is kept as written, and
+/// so is a mark with no partner (`snake_case`, `2 * 3`).
+fn plain_inline(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut text = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '\\' if chars.get(i + 1).is_some_and(|n| n.is_ascii_punctuation()) => {
+                text.push(chars[i + 1]);
+                i += 2;
+            }
+            '`' => {
+                let n = chars[i..].iter().take_while(|c| **c == '`').count();
+                let body = i + n;
+                let mut j = body;
+                let mut end = None;
+                while j < chars.len() {
+                    if chars[j] == '`' {
+                        let m = chars[j..].iter().take_while(|c| **c == '`').count();
+                        if m == n {
+                            end = Some(j);
+                            break;
+                        }
+                        j += m;
+                    } else {
+                        j += 1;
+                    }
+                }
+                match end {
+                    Some(j) => {
+                        text.push_str(chars[body..j].iter().collect::<String>().trim());
+                        i = j + n;
+                    }
+                    None => {
+                        text.extend(&chars[i..body]);
+                        i = body;
+                    }
+                }
+            }
+            '[' | '!' => {
+                let open = if c == '!' { i + 1 } else { i };
+                let link = (chars.get(open) == Some(&'['))
+                    .then(|| closing(&chars, open, '[', ']'))
+                    .flatten()
+                    .filter(|after| chars.get(*after) == Some(&'('))
+                    .and_then(|after| Some((after, closing(&chars, after, '(', ')')?)));
+                match link {
+                    Some((after, end)) => {
+                        let label: String = chars[open + 1..after - 1].iter().collect();
+                        text.push_str(&plain_inline(&label));
+                        i = end;
+                    }
+                    None => {
+                        text.push(c);
+                        i += 1;
+                    }
+                }
+            }
+            '<' => {
+                // <https://example.com>
+                let end = chars[i..].iter().position(|c| *c == '>').map(|n| i + n);
+                let url = end.map(|e| chars[i + 1..e].iter().collect::<String>()).filter(|u| {
+                    (u.starts_with("http://") || u.starts_with("https://"))
+                        && !u.contains(char::is_whitespace)
+                });
+                match (url, end) {
+                    (Some(u), Some(e)) => {
+                        text.push_str(&u);
+                        i = e + 1;
+                    }
+                    _ => {
+                        text.push(c);
+                        i += 1;
+                    }
+                }
+            }
+            '*' | '_' | '~' => {
+                let len = chars[i..].iter().take_while(|x| **x == c).count();
+                let before = i.checked_sub(1).map(|b| chars[b]);
+                let after = chars.get(i + len).copied();
+                let space = |x: Option<char>| x.is_none_or(char::is_whitespace);
+                let word = |x: Option<char>| x.is_some_and(char::is_alphanumeric);
+                // `_` inside a word is part of a name; `~` only counts doubled.
+                let ok = match c {
+                    '_' => (!word(before), !word(after)),
+                    '~' => (len == 2, len == 2),
+                    _ => (true, true),
+                };
+                if !text.is_empty() {
+                    pieces.push(Piece::Text(std::mem::take(&mut text)));
+                }
+                pieces.push(Piece::Marks {
+                    ch: c,
+                    len,
+                    opens: ok.0 && !space(after),
+                    closes: ok.1 && !space(before),
+                    drop: false,
+                });
+                i += len;
+            }
+            _ => {
+                text.push(c);
+                i += 1;
+            }
+        }
+    }
+    if !text.is_empty() {
+        pieces.push(Piece::Text(text));
+    }
+    // Pair each closing run with the nearest open run of the same marks.
+    let mut open: Vec<usize> = Vec::new();
+    for k in 0..pieces.len() {
+        let Piece::Marks { ch, len, opens, closes, .. } = pieces[k] else { continue };
+        let partner = closes
+            .then(|| {
+                open.iter().rposition(|o| {
+                    matches!(pieces[*o], Piece::Marks { ch: c, len: l, .. } if c == ch && l == len)
+                })
+            })
+            .flatten();
+        match partner {
+            Some(at) => {
+                let o = open[at];
+                open.truncate(at);
+                for x in [o, k] {
+                    if let Piece::Marks { drop, .. } = &mut pieces[x] {
+                        *drop = true;
+                    }
+                }
+            }
+            None if opens => open.push(k),
+            None => {}
+        }
+    }
+    let mut out = String::new();
+    for p in pieces {
+        match p {
+            Piece::Text(t) => out.push_str(&t),
+            Piece::Marks { drop: true, .. } => {}
+            Piece::Marks { ch, len, .. } => out.extend(std::iter::repeat_n(ch, len)),
+        }
+    }
+    out
+}
+
+/// An agent's Markdown as the plain text a notification shows: a phone's
+/// notification draws no Markdown, so the marks would show as they are.
+/// Headings, quotes, rules, code fences and table borders lose their marks,
+/// list items get a bullet, and each line loses its inline marks
+/// ([`plain_inline`]). Code keeps its text.
+fn plain(md: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut fence: Option<&str> = None;
+    for line in md.lines() {
+        let mut l = line.trim();
+        if let Some(f) = fence {
+            if l.starts_with(f) {
+                fence = None;
+            } else if !l.is_empty() {
+                out.push(l.to_string());
+            }
+            continue;
+        }
+        if let Some(f) = ["```", "~~~"].into_iter().find(|f| l.starts_with(f)) {
+            fence = Some(f);
+            continue;
+        }
+        while let Some(rest) = l.strip_prefix('>') {
+            l = rest.trim_start();
+        }
+        let only = |set: &[char]| l.chars().all(|c| set.contains(&c) || c == ' ');
+        let count = |ch: char| l.chars().filter(|c| *c == ch).count();
+        // Rules (---, ***, ___), a heading's underline (===), a table's |---|.
+        if ['-', '*', '_', '='].iter().any(|ch| only(&[*ch]) && count(*ch) >= 3)
+            || (l.contains('|') && l.contains('-') && only(&['|', '-', ':']))
+        {
+            continue;
+        }
+        let hashes = l.chars().take_while(|c| *c == '#').count();
+        if (1..=6).contains(&hashes) && l[hashes..].starts_with(' ') {
+            l = l[hashes..].trim().trim_end_matches('#').trim_end();
+        }
+        let mut bullet = false;
+        if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|m| l.strip_prefix(m)) {
+            bullet = true;
+            l = rest.trim_start();
+            if let Some(rest) = ["[ ] ", "[x] ", "[X] "].iter().find_map(|m| l.strip_prefix(m)) {
+                l = rest.trim_start();
+            }
+        }
+        let text = if l.len() > 1 && l.starts_with('|') && l.ends_with('|') {
+            l[1..l.len() - 1]
+                .split('|')
+                .map(|cell| plain_inline(cell.trim()))
+                .filter(|cell| !cell.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        } else {
+            plain_inline(l)
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        out.push(if bullet { format!("• {text}") } else { text });
+    }
+    out.join("\n")
+}
+
 impl Push {
     pub fn new(ctx: Arc<Ctx>, secrets: Arc<dyn SecretStore>) -> Arc<Self> {
         let mut b = reqwest::Client::builder()
@@ -559,6 +799,7 @@ impl Push {
     }
 
     /// The agent's last reply in a turn.
+    /// The agent's last message of a turn, as plain text ([`plain`]).
     fn last_reply(&self, session_id: &str, after_seq: i64, before_seq: i64) -> Option<String> {
         let evs = self
             .ctx
@@ -568,7 +809,7 @@ impl Push {
         evs.iter()
             .rev()
             .filter(|e| e.seq < before_seq && e.kind == EventType::AgentMessage)
-            .find_map(|e| e.payload["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string))
+            .find_map(|e| e.payload["text"].as_str().map(plain).filter(|t| !t.is_empty()))
     }
 
     async fn notify(&self, wants: fn(&PushPrefs) -> bool, content: PushContent, collapse: String) {
@@ -870,6 +1111,42 @@ mod tests {
     fn shortens_on_one_line() {
         assert_eq!(shorten("a\n b", 10), "a b");
         assert_eq!(shorten("abcdefghijk", 5), "abcd…");
+    }
+
+    #[test]
+    fn markdown_becomes_plain_text() {
+        let md = "## Done\n\nI fixed **the bug** in `push.rs` and *tested* it.\n\n- [x] one\n- two with [a link](https://example.com/a_(b))\n\n---\n> ~~old~~ __new__";
+        assert_eq!(
+            plain(md),
+            "Done\nI fixed the bug in push.rs and tested it.\n• one\n• two with a link\nold new"
+        );
+        assert_eq!(
+            shorten(&plain("**All set.**\n\n1. First\n2. Second"), BODY_MAX),
+            "All set. 1. First 2. Second"
+        );
+    }
+
+    #[test]
+    fn plain_keeps_what_is_not_markdown() {
+        // Names, arithmetic, globs in code, lone marks, escaped marks.
+        assert_eq!(plain("set max_body_len to 2 * 3"), "set max_body_len to 2 * 3");
+        assert_eq!(plain("run `ls *.rs` in `__init__`"), "run ls *.rs in __init__");
+        assert_eq!(plain("a * b and c*"), "a * b and c*");
+        assert_eq!(plain(r"\*not bold\* and a_b_c"), "*not bold* and a_b_c");
+        assert_eq!(plain("see <https://example.com> or a < b"), "see https://example.com or a < b");
+        assert_eq!(plain("an open `tick and [bracket"), "an open `tick and [bracket");
+        assert_eq!(plain("***both*** and **outer *inner* outer**"), "both and outer inner outer");
+    }
+
+    #[test]
+    fn plain_reads_code_blocks_and_tables() {
+        assert_eq!(plain("Run:\n```sh\ncargo test **\n```\ndone"), "Run:\ncargo test **\ndone");
+        assert_eq!(
+            plain("| Name | State |\n|:---|---:|\n| `a` | **ok** |"),
+            "Name · State\na · ok"
+        );
+        assert_eq!(plain("Title\n=====\n\n***\n"), "Title");
+        assert_eq!(plain("![shot](x.png) #1 is not a heading"), "shot #1 is not a heading");
     }
 
     /// The notifier against an APNs stand-in (HTTP/2 without TLS), with a
