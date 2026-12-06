@@ -1,0 +1,24 @@
+.github/workflows/ci.yml
+  h_7320bc3eb8eb87 101
+desktop/src/tests/host_sessions.rs
+  h_7320bc3eb8eb87 29
+desktop/src/tests/mod.rs
+  h_7320bc3eb8eb87 130
+desktop/src/tests/panels.rs
+  h_7320bc3eb8eb87 1107-1117
+desktop/src/tests/remote_pairing.rs
+  h_7320bc3eb8eb87 205-214
+scripts/ci.sh
+  h_7320bc3eb8eb87 124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e960e4c0251de2a0cf7c939cb8bd4e5ee59e2645",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
