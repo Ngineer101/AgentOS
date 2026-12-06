@@ -1,167 +1,108 @@
 import Foundation
 
-/// Workspace memory (protocol 19): short facts about a project that every
-/// session in the workspace can use, and the suggestions sessions leave when
-/// they end. A phone may do everything with them, as with notes: a memory
-/// only reaches an agent as text at the start of a session or from a search.
+/// Workspace memory notebook (protocol 27): Brief + Topic Pages, background
+/// consolidation, and a reversible changelog.
 extension AppModel {
     var hostSupportsMemory: Bool {
         (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.memoryProtocolVersion
     }
 
-    /// A loaded memory, in any workspace.
-    func memory(_ id: String) -> MemoryModel? {
-        for list in memories.values {
-            if let m = list.first(where: { $0.memoryId == id }) { return m }
-        }
-        return nil
-    }
-
-    /// `memory.list` (old ones too; the screen hides them unless asked) and
-    /// `memory.proposals`. Throws, for the screen to show why.
-    func loadMemories(_ workspaceId: String) async throws {
+    func loadMemoryPages(_ workspaceId: String) async throws {
         guard hostSupportsMemory else {
-            memories[workspaceId] = nil
-            memoryProposals[workspaceId] = nil
+            memoryPages[workspaceId] = nil
+            memoryRevisions[workspaceId] = nil
             return
         }
-        let list: [MemoryModel] = try await call(RPC.memoryList, ["workspace_id": workspaceId, "include_old": true])
-        memories[workspaceId] = MemoryModel.sorted(list)
-        try await loadMemoryProposals(workspaceId)
+        let res: MemoryPagesResultModel = try await call(RPC.memoryPages, ["workspace_id": workspaceId])
+        memoryPages[workspaceId] = res
     }
 
-    func loadMemoryProposals(_ workspaceId: String) async throws {
-        let list: [MemoryProposalModel] = try await call(RPC.memoryProposals, ["workspace_id": workspaceId])
-        memoryProposals[workspaceId] = list.sorted { $0.createdAt > $1.createdAt }
+    func loadMemoryRevisions(_ workspaceId: String, limit: Int = 50) async throws {
+        guard hostSupportsMemory else { return }
+        let list: [MemoryRevisionModel] = try await call(
+            RPC.memoryRevisions,
+            ["workspace_id": workspaceId, "limit": limit]
+        )
+        memoryRevisions[workspaceId] = list
     }
 
-    /// Every loaded workspace's memories, quietly (after reconnecting).
     func refreshMemories() async {
-        for id in Array(memories.keys) {
-            try? await loadMemories(id)
+        for id in Array(memoryPages.keys) {
+            try? await loadMemoryPages(id)
+            if memoryRevisions[id] != nil {
+                try? await loadMemoryRevisions(id)
+            }
         }
     }
 
-    /// `memory.list` with a query: the host's best matches, best first.
-    func searchMemories(_ workspaceId: String, query: String, includeOld: Bool) async throws -> [MemoryModel] {
-        var params: [String: Any] = ["workspace_id": workspaceId, "query": query]
-        if includeOld { params["include_old"] = true }
-        let list: [MemoryModel] = try await call(RPC.memoryList, params)
-        for m in list { upsertMemory(m) }
-        return list
+    func searchMemoryPages(_ workspaceId: String, query: String) async throws -> MemoryPagesResultModel {
+        try await call(RPC.memoryPages, ["workspace_id": workspaceId, "query": query])
     }
 
-    /// `memory.changed`. Ignored for workspaces not loaded.
     func applyMemoryChanged(_ data: Data) {
         guard let c = try? JSONDecoder().decode(MemoryChangedModel.self, from: data),
-              memories[c.workspaceId] != nil else { return }
-        if c.removed == true, let id = c.memoryId {
-            memories[c.workspaceId]?.removeAll { $0.memoryId == id }
-        } else if let m = c.memory {
-            upsertMemory(m)
+              memoryPages[c.workspaceId] != nil else { return }
+        if let consolidating = c.consolidating {
+            memoryPages[c.workspaceId]?.consolidating = consolidating
         }
-        if c.proposalsChanged == true {
-            Task { try? await loadMemoryProposals(c.workspaceId) }
+        Task {
+            try? await loadMemoryPages(c.workspaceId)
+            if memoryRevisions[c.workspaceId] != nil || c.revisionId != nil {
+                try? await loadMemoryRevisions(c.workspaceId)
+            }
         }
     }
 
-    func upsertMemory(_ m: MemoryModel) {
-        guard var list = memories[m.workspaceId] else { return }
-        if let i = list.firstIndex(where: { $0.memoryId == m.memoryId }) {
-            list[i] = m
-        } else {
-            list.append(m)
-        }
-        memories[m.workspaceId] = MemoryModel.sorted(list)
-    }
-
-    /// A field as the host stores it: trimmed and not too long.
-    func checkMemoryField(_ text: String, name: String, required: Bool) throws -> String {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if required && t.isEmpty {
-            throw ComposerError(message: "A memory needs some text.")
-        }
-        if t.count > RPC.maxMemoryText {
-            throw ComposerError(message: "\(name) has at most \(RPC.maxMemoryText) characters. Keep a memory to one fact.")
-        }
-        return t
-    }
-
-    /// `memory.create`.
     @discardableResult
-    func createMemory(workspaceId: String, text: String, why: String, kind: MemoryKind, pinned: Bool) async throws -> MemoryModel {
-        let t = try checkMemoryField(text, name: "A memory", required: true)
-        let w = try checkMemoryField(why, name: "Why", required: false)
-        let m: MemoryModel = try await call(RPC.memoryCreate, [
-            "workspace_id": workspaceId, "text": t, "why": w, "kind": kind.rawValue, "pinned": pinned,
-        ])
-        upsertMemory(m)
-        return m
+    func saveMemoryPage(
+        workspaceId: String,
+        slug: String,
+        title: String,
+        summary: String,
+        body: String,
+        expectedVersion: Int64? = nil
+    ) async throws -> MemoryPageSaveResultModel {
+        var params: [String: Any] = [
+            "workspace_id": workspaceId,
+            "slug": slug,
+            "title": title,
+            "summary": summary,
+            "body": body,
+        ]
+        if let expectedVersion {
+            params["expected_version"] = expectedVersion
+        }
+        let saved: MemoryPageSaveResultModel = try await call(RPC.memoryPageSave, params)
+        try? await loadMemoryPages(workspaceId)
+        if memoryRevisions[workspaceId] != nil {
+            try? await loadMemoryRevisions(workspaceId)
+        }
+        return saved
     }
 
-    /// `memory.update`: an edit in place.
+    func deleteMemoryPage(workspaceId: String, slug: String) async throws {
+        let _: MemoryRevisionModel = try await call(
+            RPC.memoryPageDelete,
+            ["workspace_id": workspaceId, "slug": slug]
+        )
+        try? await loadMemoryPages(workspaceId)
+        if memoryRevisions[workspaceId] != nil {
+            try? await loadMemoryRevisions(workspaceId)
+        }
+    }
+
+    func revertMemoryRevision(_ revisionId: String, workspaceId: String) async throws {
+        let _: MemoryRevisionModel = try await call(RPC.memoryRevert, ["revision_id": revisionId])
+        try? await loadMemoryPages(workspaceId)
+        try? await loadMemoryRevisions(workspaceId)
+    }
+
     @discardableResult
-    func updateMemory(_ id: String, text: String, why: String, kind: MemoryKind, pinned: Bool) async throws -> MemoryModel {
-        let t = try checkMemoryField(text, name: "A memory", required: true)
-        let w = try checkMemoryField(why, name: "Why", required: false)
-        let m: MemoryModel = try await call(RPC.memoryUpdate, [
-            "memory_id": id, "text": t, "why": w, "kind": kind.rawValue, "pinned": pinned,
-        ])
-        upsertMemory(m)
-        return m
-    }
-
-    /// Pin or unpin. Shown at once; put back if the host refuses.
-    func setMemoryPinned(_ id: String, _ pinned: Bool) async throws {
-        guard let before = memory(id) else { return }
-        var m = before
-        m.pinned = pinned
-        upsertMemory(m)
-        do {
-            let saved: MemoryModel = try await call(RPC.memoryUpdate, ["memory_id": id, "pinned": pinned])
-            upsertMemory(saved)
-        } catch {
-            upsertMemory(before)
-            throw error
+    func consolidateMemory(_ workspaceId: String) async throws -> MemoryConsolidateResultModel {
+        let res: MemoryConsolidateResultModel = try await call(RPC.memoryConsolidate, ["workspace_id": workspaceId])
+        if res.started {
+            memoryPages[workspaceId]?.consolidating = true
         }
-    }
-
-    /// Retire a memory (no longer true), or bring it back. Shown at once;
-    /// put back if the host refuses.
-    func setMemoryRetired(_ id: String, _ retired: Bool) async throws {
-        guard let before = memory(id) else { return }
-        var m = before
-        m.retiredAt = retired ? (m.retiredAt ?? Int64(Date().timeIntervalSince1970 * 1000)) : nil
-        upsertMemory(m)
-        do {
-            let saved: MemoryModel = try await call(RPC.memoryRetire, ["memory_id": id, "retired": retired])
-            upsertMemory(saved)
-        } catch {
-            upsertMemory(before)
-            throw error
-        }
-    }
-
-    /// `memory.delete`, for good. What it replaced comes back (the host
-    /// sends those in `memory.changed`).
-    func deleteMemory(_ id: String) async throws {
-        guard let m = memory(id) else { return }
-        try await send(RPC.memoryDelete, ["memory_id": id])
-        memories[m.workspaceId]?.removeAll { $0.memoryId == id }
-    }
-
-    /// `memory.resolve`: accept a suggestion (with edits: only the fields
-    /// given change), or reject it.
-    func resolveProposal(_ p: MemoryProposalModel, accept: Bool,
-                         text: String? = nil, why: String? = nil, kind: MemoryKind? = nil) async throws {
-        var params: [String: Any] = ["proposal_id": p.proposalId, "accept": accept]
-        if accept {
-            if let text { params["text"] = try checkMemoryField(text, name: "A memory", required: !p.isRetire) }
-            if let why { params["why"] = try checkMemoryField(why, name: "Why", required: false) }
-            if let kind { params["kind"] = kind.rawValue }
-        }
-        let made: MemoryModel? = try await call(RPC.memoryResolve, params)
-        memoryProposals[p.workspaceId]?.removeAll { $0.proposalId == p.proposalId }
-        if let made { upsertMemory(made) }
+        return res
     }
 }

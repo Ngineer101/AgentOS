@@ -23,7 +23,7 @@ pub mod installer;
 pub mod login;
 pub mod mcp;
 pub mod memories;
-pub mod memory_review;
+pub mod memory_consolidate;
 pub mod model_gateways;
 pub mod mp4;
 pub mod notes;

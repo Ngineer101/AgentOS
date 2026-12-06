@@ -12,7 +12,7 @@ enum Route: Hashable {
     /// Notes, and one note (protocol 9 hosts).
     case notes
     case note(String)
-    /// A workspace's memories and suggestions (protocol 19 hosts).
+    /// A workspace's memory notebook (protocol 27 hosts).
     case memory(String)
 }
 

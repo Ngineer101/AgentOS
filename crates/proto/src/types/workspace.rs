@@ -206,9 +206,9 @@ pub struct WorkspaceUpdateParams {
     /// Workspace memory on or off for sessions here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<bool>,
-    /// Whether ending sessions here suggest memories.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_suggest: Option<bool>,
+    /// Whether substantive ended sessions auto-consolidate into workspace memory.
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "memory_suggest")]
+    pub memory_auto_consolidate: Option<bool>,
     /// Convenience: add one host to the custom profile.
     #[serde(default)]
     pub add_custom_host: Option<String>,

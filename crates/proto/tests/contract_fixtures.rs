@@ -329,44 +329,79 @@ fn build_contract() -> Value {
         error: None,
     };
 
-    let memory = Memory {
-        memory_id: "mem_1".into(),
+    let memory_brief = MemoryPage {
+        page_id: "mp_brief".into(),
         workspace_id: "ws_1".into(),
-        text: "Use cargo nextest for host tests".into(),
-        why: "Faster and isolates processes".into(),
-        kind: MemoryKind::Convention,
-        pinned: true,
-        source: MemorySource::User,
-        session_id: Some("ses_1".into()),
-        agent: Some("claude".into()),
-        superseded_by: None,
-        retired_at: None,
-        last_used_at: Some(1_700_000_001_000),
-        use_count: 2,
+        slug: BRIEF_SLUG.into(),
+        title: "Brief".into(),
+        summary: String::new(),
+        body: "- Use cargo nextest for host tests".into(),
+        version: 2,
+        updated_by: MemoryActor::User,
+        agent: None,
         created_at: 1_700_000_000_000,
         updated_at: 1_700_000_001_000,
     };
 
-    let memory_proposal = MemoryProposal {
-        proposal_id: "prop_1".into(),
+    let memory_topic = MemoryPage {
+        page_id: "mp_ci".into(),
         workspace_id: "ws_1".into(),
-        session_id: "ses_1".into(),
-        session_title: Some("Refactor".into()),
-        action: ProposalAction::Add,
-        target_memory_id: None,
-        text: "Keep protocol types modular".into(),
-        why: "Reduces compile times".into(),
-        kind: MemoryKind::Decision,
+        slug: "testing-ci".into(),
+        title: "Testing & CI".into(),
+        summary: "Test commands and sandbox flags".into(),
+        body: "Run `scripts/ci.sh --all`.".into(),
+        version: 1,
+        updated_by: MemoryActor::Agent,
         agent: Some("claude".into()),
+        created_at: 1_700_000_000_000,
+        updated_at: 1_700_000_001_500,
+    };
+
+    let memory_pages_result = MemoryPagesResult {
+        brief: Some(memory_brief.clone()),
+        topics: vec![memory_topic.clone()],
+        pending_sessions: 2,
+        consolidating: false,
+        last_consolidated_at: Some(1_700_000_000_500),
+        last_error: None,
+    };
+
+    let memory_revision = MemoryRevision {
+        revision_id: "mrev_1".into(),
+        workspace_id: "ws_1".into(),
+        actor: MemoryActor::Consolidation,
+        agent: Some("claude".into()),
+        summary: "Consolidated 2 sessions".into(),
+        source_session_ids: vec!["ses_1".into()],
+        changes: vec![MemoryPageChange {
+            slug: "testing-ci".into(),
+            action: MemoryPageChangeKind::Created,
+            before: None,
+            after: Some(MemoryPageSnapshot {
+                title: "Testing & CI".into(),
+                summary: "Test commands and sandbox flags".into(),
+                body: "Run `scripts/ci.sh --all`.".into(),
+            }),
+        }],
+        reverted_by: None,
+        reverts: None,
         created_at: 1_700_000_002_000,
+    };
+
+    let memory_page_save_result = MemoryPageSaveResult {
+        page: memory_topic,
+        revision: memory_revision.clone(),
+    };
+
+    let memory_consolidate_result = MemoryConsolidateResult {
+        started: true,
+        pending_sessions: 2,
     };
 
     let memory_changed = MemoryChanged {
         workspace_id: "ws_1".into(),
-        memory_id: Some("mem_1".into()),
-        memory: Some(memory.clone()),
-        removed: false,
-        proposals_changed: true,
+        revision_id: Some("mrev_1".into()),
+        consolidating: false,
     };
 
     let note = Note {
@@ -486,13 +521,12 @@ fn build_contract() -> Value {
         ("automation_run_now", m::AUTOMATION_RUN_NOW),
         ("automation_runs", m::AUTOMATION_RUNS),
         ("automation_check_schedule", m::AUTOMATION_CHECK_SCHEDULE),
-        ("memory_list", m::MEMORY_LIST),
-        ("memory_create", m::MEMORY_CREATE),
-        ("memory_update", m::MEMORY_UPDATE),
-        ("memory_retire", m::MEMORY_RETIRE),
-        ("memory_delete", m::MEMORY_DELETE),
-        ("memory_proposals", m::MEMORY_PROPOSALS),
-        ("memory_resolve", m::MEMORY_RESOLVE),
+        ("memory_pages", m::MEMORY_PAGES),
+        ("memory_page_save", m::MEMORY_PAGE_SAVE),
+        ("memory_page_delete", m::MEMORY_PAGE_DELETE),
+        ("memory_revisions", m::MEMORY_REVISIONS),
+        ("memory_revert", m::MEMORY_REVERT),
+        ("memory_consolidate", m::MEMORY_CONSOLIDATE),
         ("note_list", m::NOTE_LIST),
         ("note_create", m::NOTE_CREATE),
         ("note_update", m::NOTE_UPDATE),
@@ -558,7 +592,13 @@ fn build_contract() -> Value {
         "max_attachments": MAX_ATTACHMENTS_PER_PROMPT,
         "max_upload_bytes": MAX_ATTACHMENT_BYTES,
         "max_note_text": MAX_NOTE_TEXT,
-        "max_memory_text": MAX_MEMORY_TEXT,
+        "brief_slug": BRIEF_SLUG,
+        "max_brief_text": MAX_BRIEF_TEXT,
+        "max_topic_text": MAX_TOPIC_TEXT,
+        "max_page_title": MAX_PAGE_TITLE,
+        "max_page_summary": MAX_PAGE_SUMMARY,
+        "max_topics_per_workspace": MAX_TOPICS_PER_WORKSPACE,
+        "consolidate_threshold": CONSOLIDATE_THRESHOLD,
         "max_login_code": MAX_LOGIN_CODE,
         "max_automation_prompt": MAX_AUTOMATION_PROMPT,
         "methods": methods,
@@ -589,8 +629,11 @@ fn build_contract() -> Value {
         "automation_run": automation_run,
         "automation_changed": automation_changed,
         "schedule_check": schedule_check,
-        "memory": memory,
-        "memory_proposal": memory_proposal,
+        "memory_page": memory_brief,
+        "memory_pages_result": memory_pages_result,
+        "memory_revision": memory_revision,
+        "memory_page_save_result": memory_page_save_result,
+        "memory_consolidate_result": memory_consolidate_result,
         "memory_changed": memory_changed,
         "note": note,
         "note_changed": note_changed,

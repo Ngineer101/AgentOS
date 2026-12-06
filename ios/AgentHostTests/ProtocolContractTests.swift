@@ -18,7 +18,13 @@ final class ProtocolContractTests: XCTestCase {
             let maxAttachments: Int
             let maxUploadBytes: Int64
             let maxNoteText: Int
-            let maxMemoryText: Int
+            let briefSlug: String
+            let maxBriefText: Int
+            let maxTopicText: Int
+            let maxPageTitle: Int
+            let maxPageSummary: Int
+            let maxTopicsPerWorkspace: Int
+            let consolidateThreshold: Int
             let maxLoginCode: Int
             let maxAutomationPrompt: Int
             let methods: [String: String]
@@ -33,7 +39,13 @@ final class ProtocolContractTests: XCTestCase {
                 case maxAttachments = "max_attachments"
                 case maxUploadBytes = "max_upload_bytes"
                 case maxNoteText = "max_note_text"
-                case maxMemoryText = "max_memory_text"
+                case briefSlug = "brief_slug"
+                case maxBriefText = "max_brief_text"
+                case maxTopicText = "max_topic_text"
+                case maxPageTitle = "max_page_title"
+                case maxPageSummary = "max_page_summary"
+                case maxTopicsPerWorkspace = "max_topics_per_workspace"
+                case consolidateThreshold = "consolidate_threshold"
                 case maxLoginCode = "max_login_code"
                 case maxAutomationPrompt = "max_automation_prompt"
                 case methods, notifications
@@ -64,8 +76,11 @@ final class ProtocolContractTests: XCTestCase {
             let automationRun: AutomationRunModel
             let automationChanged: AutomationChangedModel
             let scheduleCheck: ScheduleCheckModel
-            let memory: MemoryModel
-            let memoryProposal: MemoryProposalModel
+            let memoryPage: MemoryPageModel
+            let memoryPagesResult: MemoryPagesResultModel
+            let memoryRevision: MemoryRevisionModel
+            let memoryPageSaveResult: MemoryPageSaveResultModel
+            let memoryConsolidateResult: MemoryConsolidateResultModel
             let memoryChanged: MemoryChangedModel
             let note: NoteModel
             let noteChanged: NoteChangedModel
@@ -94,8 +109,11 @@ final class ProtocolContractTests: XCTestCase {
                 case automationRun = "automation_run"
                 case automationChanged = "automation_changed"
                 case scheduleCheck = "schedule_check"
-                case memory
-                case memoryProposal = "memory_proposal"
+                case memoryPage = "memory_page"
+                case memoryPagesResult = "memory_pages_result"
+                case memoryRevision = "memory_revision"
+                case memoryPageSaveResult = "memory_page_save_result"
+                case memoryConsolidateResult = "memory_consolidate_result"
                 case memoryChanged = "memory_changed"
                 case note
                 case noteChanged = "note_changed"
@@ -154,9 +172,12 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(m.automationRun.outcome, RunOutcomeName.succeeded)
         XCTAssertEqual(m.automationChanged.automationId, "auto_1")
         XCTAssertEqual(m.scheduleCheck.text, "Weekdays at 09:00")
-        XCTAssertEqual(m.memory.kind, .convention)
-        XCTAssertEqual(m.memoryProposal.proposalId, "prop_1")
-        XCTAssertEqual(m.memoryChanged.proposalsChanged, true)
+        XCTAssertEqual(m.memoryPage.isBrief, true)
+        XCTAssertEqual(m.memoryPagesResult.topics.first?.slug, "testing-ci")
+        XCTAssertEqual(m.memoryRevision.actor, .consolidation)
+        XCTAssertEqual(m.memoryPageSaveResult.page.slug, "testing-ci")
+        XCTAssertEqual(m.memoryConsolidateResult.started, true)
+        XCTAssertEqual(m.memoryChanged.revisionId, "mrev_1")
         XCTAssertEqual(m.note.noteId, "note_1")
         XCTAssertEqual(m.noteChanged.noteId, "note_1")
         XCTAssertEqual(m.pushStatus.viaRelay, true)
@@ -173,7 +194,13 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(RPC.maxAttachments, c.maxAttachments)
         XCTAssertEqual(RPC.maxUploadBytes, c.maxUploadBytes)
         XCTAssertEqual(RPC.maxNoteText, c.maxNoteText)
-        XCTAssertEqual(RPC.maxMemoryText, c.maxMemoryText)
+        XCTAssertEqual(RPC.briefSlug, c.briefSlug)
+        XCTAssertEqual(RPC.maxBriefText, c.maxBriefText)
+        XCTAssertEqual(RPC.maxTopicText, c.maxTopicText)
+        XCTAssertEqual(RPC.maxPageTitle, c.maxPageTitle)
+        XCTAssertEqual(RPC.maxPageSummary, c.maxPageSummary)
+        XCTAssertEqual(RPC.maxTopicsPerWorkspace, c.maxTopicsPerWorkspace)
+        XCTAssertEqual(RPC.consolidateThreshold, c.consolidateThreshold)
         XCTAssertEqual(RPC.maxLoginCode, c.maxLoginCode)
         XCTAssertEqual(RPC.maxAutomationPrompt, c.maxAutomationPrompt)
 
@@ -217,13 +244,12 @@ final class ProtocolContractTests: XCTestCase {
             "automation_run_now": RPC.automationRunNow,
             "automation_runs": RPC.automationRuns,
             "automation_check_schedule": RPC.automationCheckSchedule,
-            "memory_list": RPC.memoryList,
-            "memory_create": RPC.memoryCreate,
-            "memory_update": RPC.memoryUpdate,
-            "memory_retire": RPC.memoryRetire,
-            "memory_delete": RPC.memoryDelete,
-            "memory_proposals": RPC.memoryProposals,
-            "memory_resolve": RPC.memoryResolve,
+            "memory_pages": RPC.memoryPages,
+            "memory_page_save": RPC.memoryPageSave,
+            "memory_page_delete": RPC.memoryPageDelete,
+            "memory_revisions": RPC.memoryRevisions,
+            "memory_revert": RPC.memoryRevert,
+            "memory_consolidate": RPC.memoryConsolidate,
             "note_list": RPC.noteList,
             "note_create": RPC.noteCreate,
             "note_update": RPC.noteUpdate,

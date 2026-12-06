@@ -1,5 +1,7 @@
 {
   "constants": {
+    "brief_slug": "brief",
+    "consolidate_threshold": 5,
     "error_confirmation_required": -32007,
     "event_types": {
       "agent_file": "agent.file",
@@ -21,10 +23,14 @@
     },
     "max_attachments": 10,
     "max_automation_prompt": 20000,
+    "max_brief_text": 3500,
     "max_login_code": 4096,
-    "max_memory_text": 1000,
     "max_note_text": 20000,
+    "max_page_summary": 160,
+    "max_page_title": 120,
     "max_session_title": 120,
+    "max_topic_text": 6000,
+    "max_topics_per_workspace": 15,
     "max_upload_bytes": 26214400,
     "methods": {
       "agent_login_cancel": "agent.login_cancel",
@@ -46,13 +52,12 @@
       "events_subscribe": "events.subscribe",
       "events_unsubscribe": "events.unsubscribe",
       "host_info": "host.info",
-      "memory_create": "memory.create",
-      "memory_delete": "memory.delete",
-      "memory_list": "memory.list",
-      "memory_proposals": "memory.proposals",
-      "memory_resolve": "memory.resolve",
-      "memory_retire": "memory.retire",
-      "memory_update": "memory.update",
+      "memory_consolidate": "memory.consolidate",
+      "memory_page_delete": "memory.page_delete",
+      "memory_page_save": "memory.page_save",
+      "memory_pages": "memory.pages",
+      "memory_revert": "memory.revert",
+      "memory_revisions": "memory.revisions",
       "note_create": "note.create",
       "note_delete": "note.delete",
       "note_list": "note.list",
@@ -98,7 +103,7 @@
       "session_changed": "session.changed",
       "session_delta": "session.delta"
     },
-    "protocol_version": 26,
+    "protocol_version": 27,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -375,7 +380,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 26,
+      "protocol_version": 27,
       "relay": {
         "configured": true,
         "connected": true,
@@ -394,51 +399,115 @@
       },
       "version": "0.1.0"
     },
-    "memory": {
-      "agent": "claude",
-      "created_at": 1700000000000,
-      "kind": "convention",
-      "last_used_at": 1700000001000,
-      "memory_id": "mem_1",
-      "pinned": true,
-      "session_id": "ses_1",
-      "source": "user",
-      "text": "Use cargo nextest for host tests",
-      "updated_at": 1700000001000,
-      "use_count": 2,
-      "why": "Faster and isolates processes",
+    "memory_changed": {
+      "revision_id": "mrev_1",
       "workspace_id": "ws_1"
     },
-    "memory_changed": {
-      "memory": {
+    "memory_consolidate_result": {
+      "pending_sessions": 2,
+      "started": true
+    },
+    "memory_page": {
+      "body": "- Use cargo nextest for host tests",
+      "created_at": 1700000000000,
+      "page_id": "mp_brief",
+      "slug": "brief",
+      "summary": "",
+      "title": "Brief",
+      "updated_at": 1700000001000,
+      "updated_by": "user",
+      "version": 2,
+      "workspace_id": "ws_1"
+    },
+    "memory_page_save_result": {
+      "page": {
         "agent": "claude",
+        "body": "Run `scripts/ci.sh --all`.",
         "created_at": 1700000000000,
-        "kind": "convention",
-        "last_used_at": 1700000001000,
-        "memory_id": "mem_1",
-        "pinned": true,
-        "session_id": "ses_1",
-        "source": "user",
-        "text": "Use cargo nextest for host tests",
-        "updated_at": 1700000001000,
-        "use_count": 2,
-        "why": "Faster and isolates processes",
+        "page_id": "mp_ci",
+        "slug": "testing-ci",
+        "summary": "Test commands and sandbox flags",
+        "title": "Testing & CI",
+        "updated_at": 1700000001500,
+        "updated_by": "agent",
+        "version": 1,
         "workspace_id": "ws_1"
       },
-      "memory_id": "mem_1",
-      "proposals_changed": true,
-      "workspace_id": "ws_1"
+      "revision": {
+        "actor": "consolidation",
+        "agent": "claude",
+        "changes": [
+          {
+            "action": "created",
+            "after": {
+              "body": "Run `scripts/ci.sh --all`.",
+              "summary": "Test commands and sandbox flags",
+              "title": "Testing & CI"
+            },
+            "slug": "testing-ci"
+          }
+        ],
+        "created_at": 1700000002000,
+        "revision_id": "mrev_1",
+        "source_session_ids": [
+          "ses_1"
+        ],
+        "summary": "Consolidated 2 sessions",
+        "workspace_id": "ws_1"
+      }
     },
-    "memory_proposal": {
-      "action": "add",
+    "memory_pages_result": {
+      "brief": {
+        "body": "- Use cargo nextest for host tests",
+        "created_at": 1700000000000,
+        "page_id": "mp_brief",
+        "slug": "brief",
+        "summary": "",
+        "title": "Brief",
+        "updated_at": 1700000001000,
+        "updated_by": "user",
+        "version": 2,
+        "workspace_id": "ws_1"
+      },
+      "consolidating": false,
+      "last_consolidated_at": 1700000000500,
+      "pending_sessions": 2,
+      "topics": [
+        {
+          "agent": "claude",
+          "body": "Run `scripts/ci.sh --all`.",
+          "created_at": 1700000000000,
+          "page_id": "mp_ci",
+          "slug": "testing-ci",
+          "summary": "Test commands and sandbox flags",
+          "title": "Testing & CI",
+          "updated_at": 1700000001500,
+          "updated_by": "agent",
+          "version": 1,
+          "workspace_id": "ws_1"
+        }
+      ]
+    },
+    "memory_revision": {
+      "actor": "consolidation",
       "agent": "claude",
+      "changes": [
+        {
+          "action": "created",
+          "after": {
+            "body": "Run `scripts/ci.sh --all`.",
+            "summary": "Test commands and sandbox flags",
+            "title": "Testing & CI"
+          },
+          "slug": "testing-ci"
+        }
+      ],
       "created_at": 1700000002000,
-      "kind": "decision",
-      "proposal_id": "prop_1",
-      "session_id": "ses_1",
-      "session_title": "Refactor",
-      "text": "Keep protocol types modular",
-      "why": "Reduces compile times",
+      "revision_id": "mrev_1",
+      "source_session_ids": [
+        "ses_1"
+      ],
+      "summary": "Consolidated 2 sessions",
       "workspace_id": "ws_1"
     },
     "note": {
@@ -648,8 +717,8 @@
       "default_profile_id": "claude",
       "kind": "repo",
       "memory": {
-        "enabled": true,
-        "suggest": true
+        "auto_consolidate": true,
+        "enabled": true
       },
       "name": "AgentOS",
       "network": {

@@ -260,8 +260,8 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
             continue;
         }
         let next_ts = events.get(i + 1).map(|n| n.ts);
-        // A memory save keeps its own card, with its Undo in view.
-        if matches!(e.kind, EventType::ToolCall | EventType::AgentThought) && !crate::memory::is_save_call(e) {
+        // A memory write keeps its own card, with its Undo in view.
+        if matches!(e.kind, EventType::ToolCall | EventType::AgentThought) && !crate::memory::is_write_call(e) {
             flush(&mut rows, &mut agents, &agents_key);
             run.push((i, next_ts, result_of(e)));
             continue;
@@ -2135,7 +2135,7 @@ fn tool_call(s: &App, e: &Event, results: &HashMap<&str, &Event>, t: &Theme) -> 
             .child(icon(if open { &ic::CHEVRON_UP } else { &ic::CHEVRON_DOWN }, 11.0).color(t.text3));
     }
     let mut c = col().w_full().radius(t.card_radius).clip_rounded(t.card_radius).child(head);
-    let saved = crate::memory::saved_memory(p, res.copied());
+    let saved = crate::memory::saved_revision(p, res.copied());
     // A card with a surface of its own in both looks: a step you can open, not a line of text.
     c = c.fill(Color::WHITE.alpha(0.05)).border(if mac { 0.5 } else { 1.0 }, Color::WHITE.alpha(0.08));
     c = t.elevate(c, 1);

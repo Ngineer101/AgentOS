@@ -4,152 +4,189 @@ use agenthost_proto::methods as m;
 use agenthost_proto::*;
 use anyhow::{anyhow, Result};
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::json;
 
 #[derive(Subcommand)]
 pub enum MemoryCmd {
-    /// A workspace's memories, newest first; with a query, the best matches.
+    /// A workspace's memory notebook (Brief + Topic Pages); with a query, matching pages.
     Ls {
         /// Workspace id, name or folder.
         #[arg(long, short)]
         workspace: String,
         /// Words to look for.
         query: Option<String>,
-        /// Also replaced and retired ones.
-        #[arg(long)]
-        all: bool,
     },
-    /// Add a memory.
-    Add {
-        text: String,
+    /// Show the full Markdown of one page (`brief` or a topic slug).
+    Read {
+        slug: String,
         /// Workspace id, name or folder.
         #[arg(long, short)]
         workspace: String,
-        /// Why it holds.
+    },
+    /// Create or update the brief or a topic page.
+    Save {
+        slug: String,
+        /// Workspace id, name or folder.
+        #[arg(long, short)]
+        workspace: String,
+        /// Human-readable page title (defaults to `Brief` for `brief`).
         #[arg(long, default_value = "")]
-        why: String,
-        /// decision, convention, gotcha or fact.
-        #[arg(long, default_value = "fact")]
-        kind: String,
-        /// Give it to every new session.
+        title: String,
+        /// One-line summary shown in the Topic Index.
+        #[arg(long, default_value = "")]
+        summary: String,
+        /// Markdown body.
         #[arg(long)]
-        pin: bool,
+        body: String,
     },
-    /// Mark a memory no longer true.
-    Retire { id: String },
-    /// Delete a memory (what it replaced is live again).
-    Rm { id: String },
-    /// Suggestions from ended sessions, waiting for you.
-    Suggestions {
+    /// Delete a page.
+    Rm {
+        slug: String,
         /// Workspace id, name or folder.
         #[arg(long, short)]
         workspace: String,
     },
-    /// Accept a suggestion.
-    Accept { id: String },
-    /// Reject a suggestion.
-    Reject { id: String },
+    /// Changelog of memory revisions for a workspace.
+    History {
+        /// Workspace id, name or folder.
+        #[arg(long, short)]
+        workspace: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Revert a memory revision.
+    Revert { revision_id: String },
+    /// Trigger memory consolidation now.
+    Consolidate {
+        /// Workspace id, name or folder.
+        #[arg(long, short)]
+        workspace: String,
+    },
 }
 
-
 pub async fn run(c: &Client, cmd: MemoryCmd, json_out: bool) -> Result<()> {
-    let show = |m: &Memory| -> Result<()> {
-        if json_out {
-            print_json(&serde_json::to_value(m)?);
-        } else {
-            print_memory(m);
-        }
-        Ok(())
-    };
     match cmd {
-        MemoryCmd::Ls { workspace, query, all } => {
+        MemoryCmd::Ls { workspace, query } => {
             let ws = resolve_workspace(c, &workspace).await?;
-            let list: Vec<Memory> =
-                c.call(m::MEMORY_LIST, json!({"workspace_id": ws.workspace_id, "query": query, "include_old": all})).await?;
+            let res: MemoryPagesResult =
+                c.call(m::MEMORY_PAGES, json!({"workspace_id": ws.workspace_id, "query": query})).await?;
+            if json_out {
+                print_json(&serde_json::to_value(&res)?);
+                return Ok(());
+            }
+            if res.brief.is_none() && res.topics.is_empty() {
+                println!(
+                    "No memory pages yet ({} pending session{}). Run `agenthost memory save brief -w <workspace> --body \"…\"` or `agenthost memory consolidate -w <workspace>`.",
+                    res.pending_sessions,
+                    if res.pending_sessions == 1 { "" } else { "s" }
+                );
+                return Ok(());
+            }
+            if let Some(b) = &res.brief {
+                println!("Brief (v{}):", b.version);
+                for line in b.body.lines() {
+                    println!("  {line}");
+                }
+            }
+            if !res.topics.is_empty() {
+                println!("Topics:");
+                for t in &res.topics {
+                    println!("  {}  {} (v{}) — {}", t.slug, t.title, t.version, t.summary);
+                }
+            }
+            if res.consolidating {
+                println!("Status: consolidating…");
+            } else if res.pending_sessions > 0 {
+                println!(
+                    "Pending sessions since last consolidation: {}",
+                    res.pending_sessions
+                );
+            }
+        }
+        MemoryCmd::Read { slug, workspace } => {
+            let ws = resolve_workspace(c, &workspace).await?;
+            let res: MemoryPagesResult = c.call(m::MEMORY_PAGES, json!({"workspace_id": ws.workspace_id})).await?;
+            let page = res
+                .brief
+                .into_iter()
+                .chain(res.topics)
+                .find(|p| p.slug == slug)
+                .ok_or_else(|| anyhow!("no memory page `{slug}`"))?;
+            if json_out {
+                print_json(&serde_json::to_value(&page)?);
+            } else {
+                println!("# {} (`{}`, v{})", page.title, page.slug, page.version);
+                if !page.summary.is_empty() {
+                    println!("{}\n", page.summary);
+                }
+                println!("{}", page.body);
+            }
+        }
+        MemoryCmd::Save { slug, workspace, title, summary, body } => {
+            let ws = resolve_workspace(c, &workspace).await?;
+            let saved: MemoryPageSaveResult = c
+                .call(
+                    m::MEMORY_PAGE_SAVE,
+                    json!({"workspace_id": ws.workspace_id, "slug": slug, "title": title, "summary": summary, "body": body}),
+                )
+                .await?;
+            if json_out {
+                print_json(&serde_json::to_value(&saved)?);
+            } else {
+                println!(
+                    "Saved {} (v{}, revision {})",
+                    saved.page.slug, saved.page.version, saved.revision.revision_id
+                );
+            }
+        }
+        MemoryCmd::Rm { slug, workspace } => {
+            let ws = resolve_workspace(c, &workspace).await?;
+            let rev: MemoryRevision = c
+                .call(m::MEMORY_PAGE_DELETE, json!({"workspace_id": ws.workspace_id, "slug": slug}))
+                .await?;
+            if json_out {
+                print_json(&serde_json::to_value(&rev)?);
+            } else {
+                println!("Deleted `{slug}` (revision {})", rev.revision_id);
+            }
+        }
+        MemoryCmd::History { workspace, limit } => {
+            let ws = resolve_workspace(c, &workspace).await?;
+            let list: Vec<MemoryRevision> = c
+                .call(m::MEMORY_REVISIONS, json!({"workspace_id": ws.workspace_id, "limit": limit}))
+                .await?;
             if json_out {
                 print_json(&serde_json::to_value(&list)?);
                 return Ok(());
             }
             if list.is_empty() {
-                println!("No memories. Agents save them as they work, or add one with `agenthost memory add \"…\" -w <workspace>`.");
+                println!("No memory revisions yet.");
             }
-            for m in &list {
-                print_memory(m);
-            }
-        }
-        MemoryCmd::Add { text, workspace, why, kind, pin } => {
-            let ws = resolve_workspace(c, &workspace).await?;
-            let kind = MemoryKind::parse(&kind).ok_or_else(|| anyhow!("--kind is decision, convention, gotcha or fact"))?;
-            show(
-                &c.call(m::MEMORY_CREATE, json!({"workspace_id": ws.workspace_id, "text": text, "why": why, "kind": kind, "pinned": pin}))
-                    .await?,
-            )?
-        }
-        MemoryCmd::Retire { id } => show(&c.call(m::MEMORY_RETIRE, json!({"memory_id": id, "retired": true})).await?)?,
-        MemoryCmd::Rm { id } => {
-            let _: Value = c.call(m::MEMORY_DELETE, json!({"memory_id": id})).await?;
-            if !json_out {
-                println!("Deleted {id}");
+            for r in &list {
+                let reverted = if r.reverted_by.is_some() { " [reverted]" } else { "" };
+                println!("  {}  [{}] {}{}", r.revision_id, r.actor.as_str(), r.summary, reverted);
             }
         }
-        MemoryCmd::Suggestions { workspace } => {
-            let ws = resolve_workspace(c, &workspace).await?;
-            let list: Vec<MemoryProposal> = c.call(m::MEMORY_PROPOSALS, json!({"workspace_id": ws.workspace_id})).await?;
+        MemoryCmd::Revert { revision_id } => {
+            let rev: MemoryRevision = c.call(m::MEMORY_REVERT, json!({"revision_id": revision_id})).await?;
             if json_out {
-                print_json(&serde_json::to_value(&list)?);
-                return Ok(());
-            }
-            if list.is_empty() {
-                println!("No suggestions waiting.");
-            }
-            for p in &list {
-                let what = match (p.action, &p.target_memory_id) {
-                    (ProposalAction::Add, _) => "add".to_string(),
-                    (ProposalAction::Supersede, Some(t)) => format!("replace {t}"),
-                    (ProposalAction::Retire, Some(t)) => format!("retire {t}"),
-                    (a, _) => a.as_str().to_string(),
-                };
-                println!("  {}  ({what}, {})", p.text, p.proposal_id);
-                if !p.why.is_empty() {
-                    println!("      why: {}", p.why);
-                }
-                if let Some(t) = &p.session_title {
-                    println!("      from: {t}");
-                }
+                print_json(&serde_json::to_value(&rev)?);
+            } else {
+                println!("Reverted {revision_id} -> {}", rev.revision_id);
             }
         }
-        MemoryCmd::Accept { id } => {
-            let made: Option<Memory> = c.call(m::MEMORY_RESOLVE, json!({"proposal_id": id, "accept": true})).await?;
-            match made {
-                Some(m) => show(&m)?,
-                None if !json_out => println!("Accepted {id}"),
-                None => {}
-            }
-        }
-        MemoryCmd::Reject { id } => {
-            let _: Value = c.call(m::MEMORY_RESOLVE, json!({"proposal_id": id, "accept": false})).await?;
-            if !json_out {
-                println!("Rejected {id}");
+        MemoryCmd::Consolidate { workspace } => {
+            let ws = resolve_workspace(c, &workspace).await?;
+            let res: MemoryConsolidateResult =
+                c.call(m::MEMORY_CONSOLIDATE, json!({"workspace_id": ws.workspace_id})).await?;
+            if json_out {
+                print_json(&serde_json::to_value(&res)?);
+            } else if res.started {
+                println!("Consolidation started ({} pending session(s)).", res.pending_sessions);
+            } else {
+                println!("Consolidation not started (already running or nothing to consolidate).");
             }
         }
     }
     Ok(())
 }
-
-/// "  [decision] text  (mem_…, pinned)" and why under it.
-fn print_memory(m: &Memory) {
-    let mut tags = vec![m.memory_id.clone()];
-    if m.pinned {
-        tags.push("pinned".into());
-    }
-    if m.superseded_by.is_some() {
-        tags.push("replaced".into());
-    } else if m.retired_at.is_some() {
-        tags.push("retired".into());
-    }
-    println!("  [{}] {}  ({})", m.kind.as_str(), m.text, tags.join(", "));
-    if !m.why.is_empty() {
-        println!("      why: {}", m.why);
-    }
-}
-
