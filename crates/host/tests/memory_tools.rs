@@ -1,7 +1,7 @@
-//! The memory tools agents get through the gateway
-//! (`agenthost__memory_save`, `_search`, `_retire`): saves go live, a save
-//! like an existing memory is held, and a workspace with memory off has no
-//! tools.
+//! The memory tools agents get through the gateway (`agenthost__memory_read`,
+//! `_search`, `_write`): writes apply immediately with a reversible revision,
+//! updating an existing page requires `expected_version`, secrets are refused,
+//! and a workspace with memory off has no memory tools.
 
 mod common;
 
@@ -29,7 +29,7 @@ fn said(ev: &[Event]) -> String {
 }
 
 #[tokio::test]
-async fn agents_save_search_and_retire_memories() {
+async fn agents_read_search_and_write_memory_pages() {
     let th = TestHost::start().await;
     let (c, mut n) = th.client().await;
     let ws = th.workspace_id(&c).await;
@@ -37,57 +37,94 @@ async fn agents_save_search_and_retire_memories() {
     wait_state(&c, &sid, SessionState::Idle, T).await;
     c.subscribe(&sid, 0).await.unwrap();
 
-    let save = |args: Value| format!("mcp agenthost__memory_save {args}");
-    c.prompt(&sid, &save(json!({"text": "Push notifications go through the relay, which holds the APNs key", "why": "The host never holds it", "kind": "decision"})))
-        .await
-        .unwrap();
+    let write = |args: Value| format!("mcp agenthost__memory_write {args}");
+
+    // Create a topic page immediately.
+    c.prompt(
+        &sid,
+        &write(json!({
+            "slug": "relay-push",
+            "title": "Relay & Push",
+            "summary": "Push notifications go through the relay",
+            "body": "Push notifications go through the relay, which holds the APNs key.",
+            "reason": "Documented APNs ownership"
+        })),
+    )
+    .await
+    .unwrap();
     let (ev, _) = collect_until(&mut n, T, turn_end).await;
-    let r = result(&ev, "memory_save");
+    let r = result(&ev, "memory_write");
     assert_eq!(r.payload["status"], "completed", "{r:?}");
-    let id = r.payload["memory_id"].as_str().expect("the saved id, for Undo").to_string();
-    let saved: Vec<Memory> = c.call(m::MEMORY_LIST, json!({"workspace_id": ws})).await.unwrap();
-    assert_eq!(saved.len(), 1);
-    assert_eq!((saved[0].memory_id.as_str(), saved[0].source, saved[0].agent.as_deref()), (id.as_str(), MemorySource::Agent, Some("fake")));
-    assert_eq!(saved[0].session_id.as_deref(), Some(sid.as_str()));
+    let rev_id = r.payload["revision_id"].as_str().expect("revision_id for Undo").to_string();
 
-    // Saying it again is held, with the similar one shown.
-    c.prompt(&sid, &save(json!({"text": "The relay holds the APNs key and sends push notifications", "why": "", "kind": "fact"})))
-        .await
-        .unwrap();
+    let res: MemoryPagesResult = c.call(m::MEMORY_PAGES, json!({"workspace_id": ws})).await.unwrap();
+    assert_eq!(res.topics.len(), 1);
+    assert_eq!(res.topics[0].slug, "relay-push");
+    assert_eq!(res.topics[0].version, 1);
+    assert_eq!(res.topics[0].updated_by, MemoryActor::Agent);
+    assert_eq!(res.topics[0].agent.as_deref(), Some("fake"));
+
+    // Updating an existing page without expected_version is refused.
+    c.prompt(
+        &sid,
+        &write(json!({
+            "slug": "relay-push",
+            "body": "Overwritten blindly",
+            "reason": "Forgot to read first"
+        })),
+    )
+    .await
+    .unwrap();
     let (ev, _) = collect_until(&mut n, T, turn_end).await;
-    assert!(result(&ev, "memory_save").payload.get("memory_id").is_none());
-    assert!(said(&ev).contains(&id), "{}", said(&ev));
-    let list: Vec<Memory> = c.call(m::MEMORY_LIST, json!({"workspace_id": ws})).await.unwrap();
-    assert_eq!(list.len(), 1);
+    assert_eq!(result(&ev, "memory_write").payload["status"], "failed");
 
-    // Replacing it works.
-    c.prompt(&sid, &save(json!({"text": "Push goes through the relay; it holds the APNs key", "why": "Protocol 6", "kind": "decision", "replaces": [id]})))
-        .await
-        .unwrap();
+    // Read the page, then update with matching expected_version.
+    c.prompt(&sid, r#"mcp agenthost__memory_read {"slug":"relay-push"}"#).await.unwrap();
     let (ev, _) = collect_until(&mut n, T, turn_end).await;
-    let newer = result(&ev, "memory_save").payload["memory_id"].as_str().unwrap().to_string();
-    let all: Vec<Memory> = c.call(m::MEMORY_LIST, json!({"workspace_id": ws, "include_old": true})).await.unwrap();
-    let old = all.iter().find(|m| m.memory_id == id).unwrap();
-    assert_eq!(old.superseded_by.as_deref(), Some(newer.as_str()));
+    assert!(said(&ev).contains("APNs key") && said(&ev).contains("v1"), "{}", said(&ev));
 
-    // A secret is refused.
-    c.prompt(&sid, &save(json!({"text": "Deploy with ghp_abcdefghijklmnopqrstuvwxyz0123", "why": "", "kind": "fact"})))
-        .await
-        .unwrap();
+    c.prompt(
+        &sid,
+        &write(json!({
+            "slug": "relay-push",
+            "body": "Push notifications go through the relay (protocol 6); the host never holds the APNs key.",
+            "reason": "Clarified protocol 6",
+            "expected_version": 1
+        })),
+    )
+    .await
+    .unwrap();
     let (ev, _) = collect_until(&mut n, T, turn_end).await;
-    assert_eq!(result(&ev, "memory_save").payload["status"], "failed");
+    assert_eq!(result(&ev, "memory_write").payload["status"], "completed");
 
-    // Search, then retire.
+    // Search finds the page.
     c.prompt(&sid, r#"mcp agenthost__memory_search {"query":"APNs relay"}"#).await.unwrap();
     let (ev, _) = collect_until(&mut n, T, turn_end).await;
-    assert!(said(&ev).contains(&newer), "{}", said(&ev));
-    c.prompt(&sid, &format!("mcp agenthost__memory_retire {}", json!({"memory_id": newer, "reason": "push moved"}))).await.unwrap();
-    let (ev, _) = collect_until(&mut n, T, turn_end).await;
-    assert_eq!(result(&ev, "memory_retire").payload["status"], "completed");
-    let live: Vec<Memory> = c.call(m::MEMORY_LIST, json!({"workspace_id": ws})).await.unwrap();
-    assert!(live.is_empty(), "{live:#?}");
+    assert!(said(&ev).contains("relay-push"), "{}", said(&ev));
 
-    // With memory off, sessions here don't get the tools.
+    // A secret is refused.
+    c.prompt(
+        &sid,
+        &write(json!({
+            "slug": "brief",
+            "body": "Deploy with ghp_abcdefghijklmnopqrstuvwxyz0123",
+            "reason": "bad"
+        })),
+    )
+    .await
+    .unwrap();
+    let (ev, _) = collect_until(&mut n, T, turn_end).await;
+    assert_eq!(result(&ev, "memory_write").payload["status"], "failed");
+
+    // Undo via memory.revert removes the first creation's revision cleanly (after reverting the update or directly).
+    let revs: Vec<MemoryRevision> = c.call(m::MEMORY_REVISIONS, json!({"workspace_id": ws})).await.unwrap();
+    assert_eq!(revs.len(), 2);
+    assert_eq!(revs[1].revision_id, rev_id);
+    let _: MemoryRevision = c.call(m::MEMORY_REVERT, json!({"revision_id": revs[0].revision_id})).await.unwrap();
+    let res: MemoryPagesResult = c.call(m::MEMORY_PAGES, json!({"workspace_id": ws})).await.unwrap();
+    assert!(res.topics[0].body.contains("Push notifications go through the relay, which holds the APNs key."));
+
+    // With memory off, sessions here don't get the memory tools.
     let _: Workspace = c.call(m::WORKSPACE_UPDATE, json!({"workspace_id": ws, "memory": false})).await.unwrap();
     let sid2 = c.create_session(&ws, AgentKind::Fake).await.unwrap().session_id;
     wait_state(&c, &sid2, SessionState::Idle, T).await;

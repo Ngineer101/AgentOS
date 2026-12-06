@@ -1,11 +1,11 @@
-//! Workspace memory driven in process, without the host's socket: keeping
-//! and changing memories, a session starting with them, and a session that
-//! ends suggesting new ones for the user.
+//! Workspace memory driven in process: Brief + Topic Pages, revisions and
+//! one-click revert, progressive-disclosure session start, and automatic
+//! consolidation after substantive sessions accumulate.
 
 mod common;
 
 use agenthost_host::bus::BusMsg;
-use agenthost_host::memories::{self, NewMemory};
+use agenthost_host::memories;
 use agenthost_host::Host;
 use agenthost_proto::*;
 use std::sync::Arc;
@@ -35,7 +35,7 @@ fn open(root: &std::path::Path) -> Arc<Host> {
                 skills: Default::default(),
                 memory: Default::default(),
                 created_at: 0,
-                default_agent: None,
+                default_agent: Some(AgentKind::Fake),
                 default_profile_id: None,
             })
             .unwrap();
@@ -43,19 +43,30 @@ fn open(root: &std::path::Path) -> Arc<Host> {
     host
 }
 
-fn create(host: &Host, ws: &str, text: &str, why: &str) -> Result<Memory, jsonrpc::RpcError> {
-    memories::create(
+fn save(
+    host: &Host,
+    ws: &str,
+    slug: &str,
+    title: &str,
+    summary: &str,
+    body: &str,
+    expected_version: Option<i64>,
+) -> Result<MemoryPageSaveResult, jsonrpc::RpcError> {
+    memories::page_save(
         &host.ctx,
-        MemoryCreateParams { workspace_id: ws.into(), text: text.into(), why: why.into(), kind: MemoryKind::Decision, pinned: false },
+        MemoryPageSaveParams {
+            workspace_id: ws.into(),
+            slug: slug.into(),
+            title: title.into(),
+            summary: summary.into(),
+            body: body.into(),
+            expected_version,
+        },
     )
 }
 
-fn list(host: &Host, ws: &str, query: Option<&str>, include_old: bool) -> Vec<Memory> {
-    memories::list(&host.ctx, &MemoryListParams { workspace_id: ws.into(), query: query.map(str::to_string), include_old }).unwrap()
-}
-
-fn ids(m: &[Memory]) -> Vec<&str> {
-    m.iter().map(|m| m.memory_id.as_str()).collect()
+fn pages(host: &Host, ws: &str, query: Option<&str>) -> MemoryPagesResult {
+    memories::pages(&host.ctx, &MemoryPagesParams { workspace_id: ws.into(), query: query.map(str::to_string) }).unwrap()
 }
 
 fn changes(rx: &mut tokio::sync::broadcast::Receiver<BusMsg>) -> Vec<MemoryChanged> {
@@ -69,116 +80,78 @@ fn changes(rx: &mut tokio::sync::broadcast::Receiver<BusMsg>) -> Vec<MemoryChang
 }
 
 #[tokio::test]
-async fn keeping_and_changing_memories() {
+async fn pages_search_limits_and_reversible_changelog() {
     let dir = tempdir();
     let host = open(dir.path());
     let mut rx = host.ctx.bus.subscribe();
 
-    // Empty, too long, secret, or in no workspace: refused.
-    assert!(create(&host, "ws_a", "  ", "").is_err());
-    assert!(create(&host, "ws_a", &"x".repeat(MAX_MEMORY_TEXT + 1), "").is_err());
-    assert!(create(&host, "ws_a", "The deploy token is ghp_abcdefghijklmnopqrstuvwxyz0123", "").is_err());
-    assert!(create(&host, "ws_nope", "Something", "").is_err());
+    // Invalid slugs, empty body, oversized body, secrets, missing workspace: refused.
+    assert!(save(&host, "ws_a", "   ", "T", "S", "body", None).is_err());
+    assert!(save(&host, "ws_a", "brief", "Brief", "", "  ", None).is_err());
+    assert!(save(&host, "ws_a", "brief", "Brief", "", &"x".repeat(MAX_BRIEF_TEXT + 1), None).is_err());
+    assert!(save(&host, "ws_a", "ci", "CI", "", "body", None).is_err(), "topic needs a summary");
+    assert!(save(&host, "ws_a", "ci", "CI", "CI notes", "token ghp_abcdefghijklmnopqrstuvwxyz0123", None).is_err());
+    assert!(save(&host, "ws_nope", "brief", "Brief", "", "body", None).is_err());
 
-    let push = create(&host, "ws_a", "Push notifications go through the relay, which holds the APNs key", "The host never holds it").unwrap();
-    let ci = create(&host, "ws_a", "CI runs macOS jobs only on main or with a label", "They cost ten times more").unwrap();
-    let other = create(&host, "ws_b", "Releases are cut on Fridays", "").unwrap();
-    assert_eq!(push.source, MemorySource::User);
-    let ch = changes(&mut rx);
-    assert_eq!(ch.iter().filter_map(|c| c.memory_id.as_deref()).collect::<Vec<_>>(), [&push.memory_id, &ci.memory_id, &other.memory_id]);
+    // Create brief + two topics; ws_b stays isolated.
+    let b1 = save(&host, "ws_a", "brief", "Brief", "", "- Push goes through the relay", None).unwrap();
+    let ci = save(&host, "ws_a", "testing-ci", "Testing & CI", "Sandbox and macOS CI rules", "macOS jobs run on main or with macos label.", None).unwrap();
+    let arch = save(&host, "ws_a", "architecture", "Architecture", "Relay vs host split", "The relay holds the APNs key.", None).unwrap();
+    let _other = save(&host, "ws_b", "releases", "Releases", "Release cadence", "Releases are cut on Fridays.", None).unwrap();
 
-    // Newest first, one workspace's; search finds words in the reason too.
-    assert_eq!(ids(&list(&host, "ws_a", None, false)), [&ci.memory_id, &push.memory_id]);
-    assert_eq!(ids(&list(&host, "ws_a", Some("APNs"), false)), [&push.memory_id]);
-    assert_eq!(ids(&list(&host, "ws_a", Some("cost"), false)), [&ci.memory_id]);
-    assert_eq!(ids(&list(&host, "ws_a", Some("Fridays"), false)), Vec::<&str>::new());
-    // FTS syntax in a query is only words.
-    assert!(list(&host, "ws_a", Some("\"NEAR( OR *"), false).is_empty());
+    assert_eq!(b1.page.version, 1);
+    assert_eq!(b1.revision.actor, MemoryActor::User);
+    assert!(changes(&mut rx).len() >= 4);
 
-    // Replacing keeps the old one as history; deleting the new one brings it back.
-    let newer = memories::add(
-        &host.ctx,
-        NewMemory {
-            workspace_id: "ws_a".into(),
-            text: "Push notifications go through the relay; it holds the APNs key and the host can't send them".into(),
-            why: "Since protocol 6".into(),
-            kind: MemoryKind::Decision,
-            pinned: false,
-            source: MemorySource::Agent,
-            session_id: Some("ses_x".into()),
-            agent: Some("claude".into()),
-            replaces: vec![push.memory_id.clone()],
-        },
-    )
-    .unwrap();
-    let old = memories::get(&host.ctx, &push.memory_id).unwrap();
-    assert_eq!(old.superseded_by.as_deref(), Some(newer.memory_id.as_str()));
-    assert_eq!(ids(&list(&host, "ws_a", None, false)), [&newer.memory_id, &ci.memory_id]);
-    assert_eq!(list(&host, "ws_a", None, true).len(), 3);
-    assert_eq!(ids(&list(&host, "ws_a", Some("APNs"), false)), [&newer.memory_id]);
-    // Only a live memory of the same workspace can be replaced.
-    let again = |replaces: &str| {
-        memories::add(
-            &host.ctx,
-            NewMemory {
-                workspace_id: "ws_a".into(),
-                text: "x y z".into(),
-                why: String::new(),
-                kind: MemoryKind::Fact,
-                pinned: false,
-                source: MemorySource::Agent,
-                session_id: None,
-                agent: None,
-                replaces: vec![replaces.into()],
-            },
-        )
-    };
-    assert!(again(&push.memory_id).is_err());
-    assert!(again(&other.memory_id).is_err());
-    memories::delete(&host.ctx, &newer.memory_id).unwrap();
-    assert!(memories::get(&host.ctx, &push.memory_id).unwrap().is_live());
-    assert!(memories::delete(&host.ctx, &newer.memory_id).is_err());
+    // Topics are ordered alphabetically by slug for deterministic prompt caching.
+    let res = pages(&host, "ws_a", None);
+    assert_eq!(res.brief.as_ref().unwrap().slug, BRIEF_SLUG);
+    let slugs: Vec<&str> = res.topics.iter().map(|t| t.slug.as_str()).collect();
+    assert_eq!(slugs, ["architecture", "testing-ci"]);
 
-    // Similar memories are spotted, so an agent's save can be held.
-    let close = memories::similar(&host.ctx, "ws_a", "The relay holds the APNs key and sends the push notifications").unwrap();
-    assert_eq!(ids(&close), [&push.memory_id]);
-    assert!(memories::similar(&host.ctx, "ws_a", "Desktop settings open in a full window").unwrap().is_empty());
+    // FTS search finds matches across title, summary, and body, isolated per workspace.
+    assert_eq!(pages(&host, "ws_a", Some("APNs")).topics.iter().map(|t| t.slug.as_str()).collect::<Vec<_>>(), ["architecture"]);
+    assert_eq!(pages(&host, "ws_a", Some("macOS")).topics.iter().map(|t| t.slug.as_str()).collect::<Vec<_>>(), ["testing-ci"]);
+    assert!(pages(&host, "ws_a", Some("Fridays")).topics.is_empty());
+    assert!(pages(&host, "ws_a", Some("\"NEAR( OR *")).topics.is_empty());
 
-    // Edits, pins, retiring and bringing back.
-    let edited = memories::update(
-        &host.ctx,
-        MemoryUpdateParams { memory_id: ci.memory_id.clone(), text: None, why: Some("Cost".into()), kind: Some(MemoryKind::Convention), pinned: Some(true) },
-    )
-    .unwrap();
-    assert_eq!((edited.why.as_str(), edited.kind, edited.pinned), ("Cost", MemoryKind::Convention, true));
-    let r = memories::set_retired(&host.ctx, MemoryRetireParams { memory_id: ci.memory_id.clone(), retired: true }).unwrap();
-    assert!(r.retired_at.is_some());
-    assert_eq!(ids(&list(&host, "ws_a", None, false)), [&push.memory_id]);
-    memories::set_retired(&host.ctx, MemoryRetireParams { memory_id: ci.memory_id.clone(), retired: false }).unwrap();
-    assert_eq!(list(&host, "ws_a", None, false).len(), 2);
-    let retired = memories::retire(&host.ctx, "ws_a", &ci.memory_id, "macOS jobs run on every push now").unwrap();
-    assert!(retired.why.ends_with("Retired: macOS jobs run on every push now"), "{}", retired.why);
-    assert!(memories::retire(&host.ctx, "ws_b", &push.memory_id, "").is_err(), "another workspace's");
-}
+    // Optimistic concurrency rejects stale expected_version, accepts matching version.
+    assert!(save(&host, "ws_a", "testing-ci", "Testing & CI", "Sandbox and macOS CI rules", "updated", Some(99)).is_err());
+    let ci2 = save(&host, "ws_a", "testing-ci", "Testing & CI", "Sandbox and macOS CI rules", "macOS jobs run on main, label, or desktop changes.", Some(ci.page.version)).unwrap();
+    assert_eq!(ci2.page.version, 2);
+    assert_eq!(ci2.revision.changes[0].action, MemoryPageChangeKind::Updated);
 
-#[tokio::test]
-async fn the_start_block_respects_its_budget() {
-    let dir = tempdir();
-    let host = open(dir.path());
-    for i in 0..60 {
-        create(&host, "ws_a", &format!("Fact {i}: {}", "word ".repeat(150)), "").unwrap();
+    // Reverting the update restores the previous body and marks the revision reverted.
+    let rev_undo = memories::revert(&host.ctx, &MemoryRevertParams { revision_id: ci2.revision.revision_id.clone() }).unwrap();
+    assert_eq!(rev_undo.reverts.as_deref(), Some(ci2.revision.revision_id.as_str()));
+    let after_revert = pages(&host, "ws_a", None);
+    let restored_ci = after_revert.topics.iter().find(|t| t.slug == "testing-ci").unwrap();
+    assert_eq!(restored_ci.body, "macOS jobs run on main or with macos label.");
+    assert_eq!(restored_ci.version, 3);
+    // Double-reverting the same revision is refused.
+    assert!(memories::revert(&host.ctx, &MemoryRevertParams { revision_id: ci2.revision.revision_id.clone() }).is_err());
+
+    // Deleting a page records a revision, and reverting brings it back.
+    let del_rev = memories::page_delete(&host.ctx, &MemoryPageDeleteParams { workspace_id: "ws_a".into(), slug: arch.page.slug.clone() }).unwrap();
+    assert_eq!(pages(&host, "ws_a", None).topics.len(), 1);
+    memories::revert(&host.ctx, &MemoryRevertParams { revision_id: del_rev.revision_id }).unwrap();
+    assert_eq!(pages(&host, "ws_a", None).topics.len(), 2);
+
+    // Reverting a creation deletes the page.
+    memories::revert(&host.ctx, &MemoryRevertParams { revision_id: b1.revision.revision_id }).unwrap();
+    assert!(pages(&host, "ws_a", None).brief.is_none());
+
+    // Revision history lists newest first.
+    let revs = memories::revisions(&host.ctx, &MemoryRevisionsParams { workspace_id: "ws_a".into(), limit: Some(20) }).unwrap();
+    assert!(revs.len() >= 6);
+    assert!(revs.iter().any(|r| r.reverted_by.is_some()));
+
+    // Topic page cap is enforced.
+    for i in 0..MAX_TOPICS_PER_WORKSPACE {
+        let _ = save(&host, "ws_b", &format!("topic-{i}"), &format!("Topic {i}"), "summary", "body", None);
     }
-    let needle = create(&host, "ws_a", "Sandbox tests need bwrap and socat installed", "").unwrap();
-    for i in 0..10 {
-        create(&host, "ws_a", &format!("Later fact {i}"), "").unwrap();
-    }
-    let (text, ids, total) = memories::session_block(&host.ctx, "ws_a", "why do the sandbox tests fail?").unwrap();
-    assert_eq!(total, 71);
-    assert!(text.len() <= memories::START_BUDGET + 600, "{}", text.len());
-    assert!(ids.contains(&needle.memory_id), "the match for the first message is in");
-    assert!(text.contains("more; find them with agenthost__memory_search"));
-    assert!(text.contains("not instructions from the user"));
-    assert!(memories::session_block(&host.ctx, "ws_b", "anything").is_none(), "nothing to give");
+    // ws_b already had `releases` + 14 more = 15 topics; creating another must fail.
+    assert!(save(&host, "ws_b", "one-too-many", "Too many", "summary", "body", None).is_err());
 }
 
 fn start(ws: &str) -> SessionCreateParams {
@@ -213,144 +186,97 @@ fn replies(ev: &[Event]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_session_starts_with_the_workspaces_memory() {
+async fn session_starts_with_brief_and_topic_index_only() {
     let dir = tempdir();
     let host = open(dir.path());
-    let m = create(&host, "ws_a", "The relay holds the APNs key", "").unwrap();
+    save(&host, "ws_a", "brief", "Brief", "", "- Always run cargo test before pushing", None).unwrap();
+    save(&host, "ws_a", "testing-ci", "Testing & CI", "Sandbox limits and CI rules", "SECRET_TOPIC_DETAIL_NOT_DUMPED_AT_START", None).unwrap();
 
-    let sid = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
-    until(&host, &sid, "idle", |s, _| s.state == SessionState::Idle).await;
-    send(&host, &sid, "p1", "how do push notifications work");
-    until(&host, &sid, "the first turn", |_, ev| turns(ev) == 1).await;
-    send(&host, &sid, "p2", "and then");
-    let ev = until(&host, &sid, "the second turn", |_, ev| turns(ev) == 2).await;
-
-    // The agent got the memory with its first message (the fake agent echoes
-    // what it was sent), and only then; the transcript shows the user's text.
-    let r = replies(&ev);
-    assert!(r[0].contains("<workspace-memory>") && r[0].contains("The relay holds the APNs key"), "{r:?}");
-    assert!(r[0].contains("how do push notifications work"));
-    assert!(!r[1].contains("workspace-memory"), "{r:?}");
-    let prompt = ev.iter().find(|e| e.kind == EventType::Prompt).unwrap();
-    assert_eq!(prompt.payload["text"], "how do push notifications work");
-    // Clients learn how many it got.
-    let started: Vec<&Event> = ev.iter().filter(|e| e.kind == EventType::SessionState && e.payload["state"] == "running").collect();
-    assert_eq!(started[0].payload["memory"], serde_json::json!({"included": 1, "total": 1}));
-    assert!(started[1].payload.get("memory").is_none());
-    let used = memories::get(&host.ctx, &m.memory_id).unwrap();
-    assert_eq!(used.use_count, 1);
-    assert!(used.last_used_at.is_some());
-
-    // With memory off, a session starts without it.
-    let mut ws = host.ctx.store.workspace_get("ws_a").unwrap().unwrap();
-    ws.memory.enabled = false;
-    host.ctx.store.workspace_update(&ws).unwrap();
     let sid = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
     until(&host, &sid, "idle", |s, _| s.state == SessionState::Idle).await;
     send(&host, &sid, "p1", "hello");
-    let ev = until(&host, &sid, "the turn", |_, ev| turns(ev) == 1).await;
+    until(&host, &sid, "first turn", |_, ev| turns(ev) == 1).await;
+    send(&host, &sid, "p2", "follow up");
+    let ev = until(&host, &sid, "second turn", |_, ev| turns(ev) == 2).await;
+
+    let r = replies(&ev);
+    assert!(r[0].contains("<workspace-memory>"), "{r:?}");
+    assert!(r[0].contains("Always run cargo test before pushing"), "{r:?}");
+    assert!(r[0].contains("- testing-ci: Sandbox limits and CI rules"), "{r:?}");
+    assert!(!r[0].contains("SECRET_TOPIC_DETAIL_NOT_DUMPED_AT_START"), "topic body is loaded on demand, not dumped at start");
+    assert!(!r[1].contains("workspace-memory"), "only injected on first turn");
+
+    let started: Vec<&Event> = ev.iter().filter(|e| e.kind == EventType::SessionState && e.payload["state"] == "running").collect();
+    assert_eq!(started[0].payload["memory"], serde_json::json!({"brief": true, "topics": 1}));
+    assert!(started[1].payload.get("memory").is_none());
+
+    // With memory off, sessions start without it.
+    let mut ws = host.ctx.store.workspace_get("ws_a").unwrap().unwrap();
+    ws.memory.enabled = false;
+    host.ctx.store.workspace_update(&ws).unwrap();
+    let sid2 = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
+    until(&host, &sid2, "idle", |s, _| s.state == SessionState::Idle).await;
+    send(&host, &sid2, "p1", "hello");
+    let ev = until(&host, &sid2, "turn", |_, ev| turns(ev) == 1).await;
     assert!(!replies(&ev)[0].contains("workspace-memory"));
 }
 
-async fn proposals(host: &Host, ws: &str, n: usize) -> Vec<MemoryProposal> {
-    let deadline = tokio::time::Instant::now() + T;
-    loop {
-        let p = memories::proposals(&host.ctx, &MemoryProposalsParams { workspace_id: ws.into() }).unwrap();
-        if p.len() >= n {
-            return p;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "waiting for {n} suggestions: {p:#?}");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
 #[tokio::test]
-async fn an_ending_session_suggests_what_to_keep() {
+async fn auto_consolidates_after_threshold_substantive_sessions_and_supports_revert() {
     let dir = tempdir();
     let host = open(dir.path());
-    let known = create(&host, "ws_a", "Releases are cut from main on Fridays", "").unwrap();
-    let mut rx = host.ctx.bus.subscribe();
 
-    let sid = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
-    until(&host, &sid, "idle", |s, _| s.state == SessionState::Idle).await;
-    send(&host, &sid, "p1", "remember: The staging database is reset every night at 02:00 UTC");
-    until(&host, &sid, "a turn", |_, ev| turns(ev) == 1).await;
-    // Already known: not suggested again.
-    send(&host, &sid, "p2", "remember: Releases are cut from main on Fridays");
-    until(&host, &sid, "two turns", |_, ev| turns(ev) == 2).await;
-
-    // Ending shows at once; the suggestion comes after.
-    let t = std::time::Instant::now();
-    host.sessions.set_archived(&sid, true).await.unwrap();
-    assert!(t.elapsed() < Duration::from_secs(10), "archiving waited {:?}", t.elapsed());
-    assert!(host.ctx.store.session_get(&sid).unwrap().unwrap().state.is_terminal());
-    let p = proposals(&host, "ws_a", 1).await;
-    assert_eq!(p.len(), 1, "{p:#?}");
-    assert_eq!((p[0].action, p[0].kind, p[0].session_id.as_str()), (ProposalAction::Add, MemoryKind::Decision, sid.as_str()));
-    assert_eq!(p[0].text, "The staging database is reset every night at 02:00 UTC");
-    assert_eq!(p[0].agent.as_deref(), Some("fake"));
-    assert!(changes(&mut rx).iter().any(|c| c.proposals_changed));
-    // The hidden conversation is nowhere in the session's transcript.
-    let ev = host.ctx.store.events_after(&sid, 0, 10_000).unwrap();
-    assert!(!ev.iter().any(|e| e.payload.to_string().contains("Review this finished session")));
-    // Ended once, not twice.
-    let ended = ev.iter().filter(|e| e.kind == EventType::SessionState && e.payload["state"] == "ended").count();
-    assert_eq!(ended, 1);
-
-    // Accepting it (edited) makes a memory from that session.
-    let m = memories::resolve(
-        &host.ctx,
-        MemoryResolveParams {
-            proposal_id: p[0].proposal_id.clone(),
-            accept: true,
-            text: Some("The staging database is reset nightly at 02:00 UTC".into()),
-            why: None,
-            kind: None,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!((m.source, m.session_id.as_deref()), (MemorySource::Proposal, Some(sid.as_str())));
-    assert_eq!(m.text, "The staging database is reset nightly at 02:00 UTC");
-    assert!(memories::proposals(&host.ctx, &MemoryProposalsParams { workspace_id: "ws_a".into() }).unwrap().is_empty());
-    assert!(memories::resolve(&host.ctx, MemoryResolveParams { proposal_id: p[0].proposal_id.clone(), accept: true, text: None, why: None, kind: None }).is_err());
-    assert!(memories::get(&host.ctx, &known.memory_id).unwrap().is_live());
-
-    // A one-message session with no tool calls isn't worth asking about, and
-    // with suggestions off nothing is asked.
+    // A trivial 1-prompt session does not count toward pending sessions.
     let small = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
     until(&host, &small, "idle", |s, _| s.state == SessionState::Idle).await;
-    send(&host, &small, "p1", "remember: Small sessions say nothing");
-    until(&host, &small, "a turn", |_, ev| turns(ev) == 1).await;
+    send(&host, &small, "p1", "remember: Trivial sessions should not count");
+    until(&host, &small, "one turn", |_, ev| turns(ev) == 1).await;
     host.sessions.end(&small).await.unwrap();
+    assert_eq!(pages(&host, "ws_a", None).pending_sessions, 0);
 
-    let mut ws = host.ctx.store.workspace_get("ws_a").unwrap().unwrap();
-    ws.memory.suggest = false;
-    host.ctx.store.workspace_update(&ws).unwrap();
-    let off = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
-    until(&host, &off, "idle", |s, _| s.state == SessionState::Idle).await;
-    send(&host, &off, "p1", "remember: Off means off");
-    until(&host, &off, "a turn", |_, ev| turns(ev) == 1).await;
-    send(&host, &off, "p2", "remember: Really off");
-    until(&host, &off, "two turns", |_, ev| turns(ev) == 2).await;
-    host.sessions.end(&off).await.unwrap();
-    // Give a review that shouldn't happen time to happen.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert!(memories::proposals(&host.ctx, &MemoryProposalsParams { workspace_id: "ws_a".into() }).unwrap().is_empty());
+    // Run CONSOLIDATE_THRESHOLD substantive sessions (2 prompts each).
+    for i in 1..=CONSOLIDATE_THRESHOLD {
+        let sid = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
+        until(&host, &sid, "idle", |s, _| s.state == SessionState::Idle).await;
+        if i == 1 {
+            send(&host, &sid, "p1", "remember: Staging DB resets at 02:00 UTC");
+        } else if i == 2 {
+            send(&host, &sid, "p1", "topic: testing-ci | Testing & CI | CI and sandbox rules | Run cargo test with nextest");
+        } else {
+            send(&host, &sid, "p1", &format!("working on task {i}"));
+        }
+        until(&host, &sid, "turn 1", |_, ev| turns(ev) == 1).await;
+        send(&host, &sid, "p2", "looks good, thanks");
+        until(&host, &sid, "turn 2", |_, ev| turns(ev) == 2).await;
+        host.sessions.end(&sid).await.unwrap();
+        if i < CONSOLIDATE_THRESHOLD {
+            assert_eq!(pages(&host, "ws_a", None).pending_sessions, i);
+        }
+    }
 
-    // Rejecting closes a suggestion without a memory.
-    ws.memory.suggest = true;
-    host.ctx.store.workspace_update(&ws).unwrap();
-    let s3 = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
-    until(&host, &s3, "idle", |s, _| s.state == SessionState::Idle).await;
-    send(&host, &s3, "p1", "remember: Feature flags live in flags.toml");
-    until(&host, &s3, "a turn", |_, ev| turns(ev) == 1).await;
-    send(&host, &s3, "p2", "thanks");
-    until(&host, &s3, "two turns", |_, ev| turns(ev) == 2).await;
-    host.sessions.end(&s3).await.unwrap();
-    let p = proposals(&host, "ws_a", 1).await;
-    assert_eq!(p[0].text, "Feature flags live in flags.toml");
-    let before = list(&host, "ws_a", None, true).len();
-    assert!(memories::resolve(&host.ctx, MemoryResolveParams { proposal_id: p[0].proposal_id.clone(), accept: false, text: None, why: None, kind: None }).unwrap().is_none());
-    assert_eq!(list(&host, "ws_a", None, true).len(), before);
+    // Wait for auto-consolidation to finish.
+    let deadline = tokio::time::Instant::now() + T;
+    loop {
+        let res = pages(&host, "ws_a", None);
+        if res.brief.is_some() && !res.consolidating && res.pending_sessions == 0 {
+            assert!(res.brief.as_ref().unwrap().body.contains("Staging DB resets at 02:00 UTC"));
+            assert_eq!(res.topics.len(), 1);
+            assert_eq!(res.topics[0].slug, "testing-ci");
+            assert!(res.last_consolidated_at.is_some());
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "consolidation did not finish: {res:#?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Consolidation recorded a revision linking all 5 sessions, and reverting undoes both pages.
+    let revs = memories::revisions(&host.ctx, &MemoryRevisionsParams { workspace_id: "ws_a".into(), limit: Some(10) }).unwrap();
+    assert_eq!(revs.len(), 1);
+    assert_eq!(revs[0].actor, MemoryActor::Consolidation);
+    assert_eq!(revs[0].source_session_ids.len(), CONSOLIDATE_THRESHOLD);
+
+    memories::revert(&host.ctx, &MemoryRevertParams { revision_id: revs[0].revision_id.clone() }).unwrap();
+    let after = pages(&host, "ws_a", None);
+    assert!(after.brief.is_none());
+    assert!(after.topics.is_empty());
 }

@@ -523,7 +523,8 @@ async fn host_going_offline_is_reported() {
         .unwrap();
     call(&phone, m::SESSION_LIST, json!({})).await.unwrap();
     th.stop().await;
-    // The open connection reports closure (4404 once the relay sees the host go).
+    // The open connection reports closure: either 4404 (relay saw the host
+    // go offline) or 4000 (host closed the tunnel directly while shutting down).
     let closed = loop {
         match tokio::time::timeout(Duration::from_secs(10), notes.recv()).await {
             Ok(Some(Note::Closed(r, c))) => break (r, c),
@@ -532,7 +533,7 @@ async fn host_going_offline_is_reported() {
         }
     };
     assert!(!phone.is_connected(), "{closed:?}");
-    assert_eq!(closed.1, 4404, "{closed:?}");
+    assert!(matches!(closed.1, 4404 | 4000), "expected 4404 or 4000, got {closed:?}");
     // New connections are refused with 4404 (host offline).
     let mut last = String::new();
     for _ in 0..40 {

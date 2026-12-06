@@ -299,6 +299,27 @@ pub fn policy_for(
     }
 }
 
+/// Read-only sandbox policy for background workspace tasks (such as memory
+/// consolidation): the workspace is readable, never writable, and only the
+/// agent's own model hosts are allowed on the network.
+pub fn policy_for_readonly(
+    cfg: &HostConfig,
+    agent: &AgentSpec,
+    workspace: &Path,
+    temp_dir: &Path,
+) -> SandboxPolicy {
+    let mut p = policy_for(cfg, agent, workspace, temp_dir, &NetworkProfile::default());
+    p.write.retain(|w| w != workspace);
+    // If the workspace lives inside a denied parent (such as scratch), keep it readable.
+    if p.deny_read.iter().any(|d| workspace.starts_with(d)) && !p.allow_read.iter().any(|r| r == workspace) {
+        p.allow_read.push(workspace.to_path_buf());
+    }
+    p.allowed_hosts = agent.hosts.clone();
+    p.allowed_hosts.sort();
+    p.allowed_hosts.dedup();
+    p
+}
+
 /// The policy of a session working in its own git worktree, with `cwd` the
 /// workspace's folder inside it. The worktree is writable instead of the
 /// workspace (which stays readable), and so is the repository's `.git`,

@@ -424,15 +424,51 @@ async fn handle_request(
                 say(agent, &sid, &format!("Title: About {words}")).await;
                 return Ok(json!({"stopReason": "end_turn"}));
             }
-            if text.starts_with("Review this finished session for workspace memory.") {
-                let session = text.split_once("<transcript>").map(|(_, t)| t).unwrap_or_default();
-                let items: Vec<Value> = session
-                    .lines()
-                    .filter(|l| l.starts_with("USER: "))
-                    .filter_map(|l| l.split_once("remember: ").map(|(_, f)| f.trim().to_string()))
-                    .map(|f| json!({"action": "add", "kind": "decision", "text": f, "why": "the user said so"}))
-                    .collect();
-                say(agent, &sid, &format!("Here is what to keep:\n{}", Value::Array(items))).await;
+            if text.starts_with("Consolidate workspace memory from these recent sessions.") {
+                let sessions_part = text.split_once("## Recent ended sessions").map(|(_, t)| t).unwrap_or_default();
+                let mut brief_lines: Vec<String> = vec![];
+                let mut topic_ops: Vec<Value> = vec![];
+                for line in sessions_part.lines() {
+                    if let Some(rest) = line.strip_prefix("USER: ") {
+                        if let Some((_, note)) = rest.split_once("remember: ") {
+                            let note = note.trim();
+                            if !note.is_empty() {
+                                brief_lines.push(format!("- {note}"));
+                            }
+                        }
+                        if let Some((_, spec)) = rest.split_once("topic: ") {
+                            // Format: `topic: <slug> | <title> | <summary> | <body>`
+                            let parts: Vec<&str> = spec.splitn(4, '|').map(str::trim).collect();
+                            if parts.len() == 4 {
+                                topic_ops.push(json!({
+                                    "action": "upsert",
+                                    "slug": parts[0],
+                                    "title": parts[1],
+                                    "summary": parts[2],
+                                    "body": parts[3]
+                                }));
+                            }
+                        }
+                    }
+                }
+                let mut ops: Vec<Value> = vec![];
+                if !brief_lines.is_empty() {
+                    ops.push(json!({
+                        "action": "upsert",
+                        "slug": "brief",
+                        "title": "Brief",
+                        "summary": "",
+                        "body": brief_lines.join("\n")
+                    }));
+                }
+                ops.extend(topic_ops);
+                let summary = if ops.is_empty() {
+                    "No changes needed".to_string()
+                } else {
+                    format!("Updated {} memory page(s)", ops.len())
+                };
+                let resp = json!({"summary": summary, "operations": ops});
+                say(agent, &sid, &format!("```json\n{resp}\n```")).await;
                 return Ok(json!({"stopReason": "end_turn"}));
             }
             if fork {

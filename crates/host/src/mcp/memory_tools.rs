@@ -1,86 +1,86 @@
-//! Workspace memory for agents: `agenthost__memory_search`,
-//! `agenthost__memory_save` and `agenthost__memory_retire` (see
+//! Workspace memory tools for agents: `agenthost__memory_read`,
+//! `agenthost__memory_search`, and `agenthost__memory_write` (see
 //! [`crate::memories`]).
 //!
-//! They need no approval: a memory only reaches later sessions of the same
-//! workspace, every save shows in the conversation, and the user can undo
-//! it. The workspace is always the session's own, never an argument, so an
-//! agent can't reach another workspace's memory.
+//! No approval prompt is required: memory stays inside the workspace, every
+//! write shows as a visible tool card with Undo (reverting the revision), and
+//! the workspace id always comes from the session's gateway registration.
 
 use super::*;
-use crate::memories::{self, NewMemory};
+use crate::memories;
+use crate::store::{MemoryPageOp, MemoryStoreError};
 
 pub const MEMORY_TOOL_PREFIX: &str = "agenthost__memory_";
+pub const MEMORY_READ_TOOL: &str = "agenthost__memory_read";
 pub const MEMORY_SEARCH_TOOL: &str = "agenthost__memory_search";
-pub const MEMORY_SAVE_TOOL: &str = "agenthost__memory_save";
-pub const MEMORY_RETIRE_TOOL: &str = "agenthost__memory_retire";
+pub const MEMORY_WRITE_TOOL: &str = "agenthost__memory_write";
 
-/// What the gateway's instructions say about memory.
-pub const INSTRUCTIONS: &str = " Workspace memory (agenthost__memory_*) is shared by every session and agent in this workspace: \
-     search it before deciding something that may already be settled, and save decisions, conventions and gotchas \
-     future sessions should know, with why. Keep using your own memory, if you have one, for what you know about the user.";
+/// What the gateway's instructions say about workspace memory.
+pub const INSTRUCTIONS: &str = " Workspace memory (agenthost__memory_*) is a shared notebook of timeless project knowledge \
+     (a short Brief plus Topic Pages) used by every agent in this workspace. Read relevant topic pages with \
+     agenthost__memory_read or search with agenthost__memory_search before making decisions that may already be settled. \
+     Update pages immediately with agenthost__memory_write when the user asks you to remember something, states a standing \
+     rule or correction, or you hit a major non-obvious project trap. Do not save routine task summaries or things already \
+     obvious from the code. Keep using your own memory, if you have one, for preferences about the user.";
 
 pub(super) fn memory_tool_defs() -> Vec<Value> {
-    let kinds = json!(["decision", "convention", "gotcha", "fact"]);
     vec![
         json!({
-            "name": MEMORY_SEARCH_TOOL,
-            "description": "[AgentOS] Search this workspace's memory: decisions, conventions, gotchas and facts that earlier sessions \
-                (by any agent) saved, each with why. Search before deciding something that may already be settled, or when \
-                something about the project surprises you. Matches words, so try the names of things (files, tools, services).",
+            "name": MEMORY_READ_TOOL,
+            "description": "[AgentOS] Read a workspace memory page (the `brief` or a topic page listed in the Topic Index) \
+                by its slug. Returns its title, summary, current version, and full Markdown body.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Words to look for."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 30, "description": "How many (default 10)."},
-                    "include_old": {"type": "boolean", "description": "Also memories that were replaced or retired, to see what changed (default false)."}
+                    "slug": {"type": "string", "description": "Page slug (e.g. `brief`, `testing-ci`, `architecture-decisions`)."}
+                },
+                "required": ["slug"]
+            },
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false, "title": "Read workspace memory page"}
+        }),
+        json!({
+            "name": MEMORY_SEARCH_TOOL,
+            "description": "[AgentOS] Search across all workspace memory pages (Brief and Topic Pages) by keywords. \
+                Returns matching page slugs, titles, summaries, and snippets; follow up with `agenthost__memory_read` for full content.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Words to look for (files, tools, services, decisions)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 15, "description": "Maximum pages to return (default 8)."}
                 },
                 "required": ["query"]
             },
             "annotations": {"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false, "title": "Search workspace memory"}
         }),
         json!({
-            "name": MEMORY_SAVE_TOOL,
+            "name": MEMORY_WRITE_TOOL,
             "description": format!(
-                "[AgentOS] Save something future sessions in this workspace should know, for every agent: a decision and why, \
-                 a convention, a gotcha (what failed and what works instead), or a fact about the setup or outside services. \
-                 One fact per memory, at most {MAX_MEMORY_TEXT} characters, written to make sense on its own months from now. \
-                 Not for what the code or git history already shows, what only matters to this task, or secrets. \
-                 When it changes an existing memory, pass that memory's id in `replaces`; the old one is kept as history. \
-                 If similar memories exist the save is held and they are returned: then replace them, or pass `confirm_new`."
+                "[AgentOS] Create or update the workspace `brief` (max {MAX_BRIEF_TEXT} chars) or a topic page \
+                 (max {MAX_TOPIC_TEXT} chars; up to {MAX_TOPICS_PER_WORKSPACE} topic pages per workspace). \
+                 Use immediately when the user asks to remember something, states a standing rule or correction, \
+                 or you discover a major non-obvious project trap. Do NOT save one-off task details, commit summaries, \
+                 secrets, or things already obvious from the code. When updating an existing page, read it first and pass \
+                 its `expected_version` so you merge with rather than clobber existing notes."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "text": {"type": "string", "description": "The fact, in a sentence or two."},
-                    "why": {"type": "string", "description": "Why it holds, or the context it came from."},
-                    "kind": {"type": "string", "enum": kinds, "description": "What sort of memory it is."},
-                    "replaces": {"type": "array", "items": {"type": "string"}, "description": "Ids (mem_…) of memories this one replaces."},
-                    "confirm_new": {"type": "boolean", "description": "Save even though similar memories exist."}
+                    "slug": {"type": "string", "description": "Page slug (`brief`, or a lowercase kebab-case topic slug like `testing-ci`)."},
+                    "title": {"type": "string", "description": "Human-readable page title (defaults to `Brief` for `brief`)."},
+                    "summary": {"type": "string", "description": "One-line summary for the Topic Index (required for topic pages, max 160 chars)."},
+                    "body": {"type": "string", "description": "Full Markdown body of the page."},
+                    "reason": {"type": "string", "description": "Short 1-line changelog note explaining what changed and why."},
+                    "expected_version": {"type": "integer", "description": "Current page version when updating an existing page (from memory_read or session start)."}
                 },
-                "required": ["text", "why", "kind"]
+                "required": ["slug", "body", "reason"]
             },
-            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false, "title": "Save to workspace memory"}
-        }),
-        json!({
-            "name": MEMORY_RETIRE_TOOL,
-            "description": "[AgentOS] Mark a workspace memory as no longer true, when nothing replaces it (to change it, save the \
-                new version with `replaces` instead). It is kept as history.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "memory_id": {"type": "string", "description": "The memory's id (mem_…)."},
-                    "reason": {"type": "string", "description": "Why it no longer holds."}
-                },
-                "required": ["memory_id", "reason"]
-            },
-            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false, "title": "Retire a workspace memory"}
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false, "title": "Update workspace memory"}
         }),
     ]
 }
 
 impl Gateway {
-    /// Whether sessions in this workspace have workspace memory.
+    /// Whether sessions in this workspace have workspace memory enabled.
     pub(super) fn memory_on(&self, workspace_id: &str) -> bool {
         matches!(self.ctx.store.workspace_get(workspace_id), Ok(Some(w)) if w.memory.enabled)
     }
@@ -88,29 +88,33 @@ impl Gateway {
     pub(super) async fn memory_tool(self: &Arc<Self>, session_id: &str, workspace_id: &str, name: &str, args: Value) -> Value {
         let call_id = new_id("mcp");
         let tool = name.trim_start_matches("agenthost__");
+        let is_read = name == MEMORY_READ_TOOL || name == MEMORY_SEARCH_TOOL;
         let _ = self.ctx.append(
             session_id,
             EventType::ToolCall,
             json!({
                 "tool_call_id": call_id, "name": tool, "exposed_name": name, "arguments": args,
                 "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID, "connector_name": "AgentOS",
-                "tool_kind": if name == MEMORY_SEARCH_TOOL { ToolKind::Read } else { ToolKind::Write },
+                "tool_kind": if is_read { ToolKind::Read } else { ToolKind::Write },
                 "policy": ToolPolicy::Auto
             }),
         );
-        let finish = |status: &str, output: &str, memory: Option<&Memory>| {
+        let finish = |status: &str, output: &str, revision_id: Option<&str>, slug: Option<&str>| {
             let mut payload = json!({
                 "tool_call_id": call_id, "name": tool, "status": status, "output": output,
                 "source": "mcp", "connector_id": BUILTIN_CONNECTOR_ID
             });
-            // What clients need to offer Undo on a save.
-            if let Some(m) = memory {
-                payload["memory_id"] = json!(m.memory_id);
+            // What clients need to offer Undo (revert) on a memory write card.
+            if let Some(rev) = revision_id {
+                payload["revision_id"] = json!(rev);
+            }
+            if let Some(s) = slug {
+                payload["slug"] = json!(s);
             }
             let _ = self.ctx.append(session_id, EventType::ToolResult, payload);
         };
         let fail = |msg: String| {
-            finish("failed", &msg, None);
+            finish("failed", &msg, None, None);
             text_result(&format!("AgentOS: {msg}"), true)
         };
         if self.rate_limited(session_id) {
@@ -126,83 +130,145 @@ impl Gateway {
             .ok()
             .flatten()
             .map(|s| s.agent.as_str().to_string());
+
         match name {
+            MEMORY_READ_TOOL => {
+                let raw_slug = args["slug"].as_str().unwrap_or_default();
+                let slug = match memories::normalize_slug(raw_slug) {
+                    Ok(s) => s,
+                    Err(e) => return fail(e),
+                };
+                match self.ctx.store.memory_page_get(workspace_id, &slug) {
+                    Ok(Some(page)) => {
+                        let out = memories::format_page(&page);
+                        finish("completed", &format!("read {slug} (v{})", page.version), None, Some(&slug));
+                        text_result(&out, false)
+                    }
+                    Ok(None) => {
+                        let pages = self.ctx.store.memory_page_list(workspace_id).unwrap_or_default();
+                        let avail: Vec<String> = pages.iter().map(|p| p.slug.clone()).collect();
+                        let msg = if avail.is_empty() {
+                            format!("No memory page `{slug}` exists yet (this workspace has no memory pages).")
+                        } else {
+                            format!("No memory page `{slug}`. Available pages: {}", avail.join(", "))
+                        };
+                        finish("completed", "not found", None, Some(&slug));
+                        text_result(&msg, false)
+                    }
+                    Err(e) => fail(format!("read failed: {e:#}")),
+                }
+            }
             MEMORY_SEARCH_TOOL => {
                 let Some(query) = args["query"].as_str().filter(|q| !q.trim().is_empty()) else {
                     return fail("give a `query`".into());
                 };
-                let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize;
-                let old = args["include_old"].as_bool().unwrap_or(false);
-                let found = match memories::search(&self.ctx, workspace_id, query, old, limit) {
+                let limit = args["limit"].as_u64().unwrap_or(8).clamp(1, 15) as usize;
+                let found = match memories::search(&self.ctx, workspace_id, query, limit) {
                     Ok(f) => f,
                     Err(e) => return fail(format!("search failed: {e:#}")),
                 };
-                let ids: Vec<String> = found.iter().filter(|m| m.is_live()).map(|m| m.memory_id.clone()).collect();
-                let _ = self.ctx.store.memory_mark_used(&ids);
                 let out = if found.is_empty() {
-                    let total = self.ctx.store.memory_count(workspace_id, true).unwrap_or(0);
-                    format!("No memories match. This workspace has {total} live memories; try other words.")
+                    let pages = self.ctx.store.memory_page_list(workspace_id).unwrap_or_default();
+                    let slugs: Vec<String> = pages.iter().map(|p| p.slug.clone()).collect();
+                    if slugs.is_empty() {
+                        "No memory pages exist in this workspace yet.".into()
+                    } else {
+                        format!("No pages match. Existing pages: {}", slugs.join(", "))
+                    }
                 } else {
-                    found.iter().map(memories::line).collect::<Vec<_>>().join("\n")
+                    found
+                        .iter()
+                        .map(|p| {
+                            format!(
+                                "- **{}** (`{}`, v{}): {}\n  {}",
+                                p.title,
+                                p.slug,
+                                p.version,
+                                if p.summary.is_empty() { "Workspace brief" } else { &p.summary },
+                                memories::snippet(p, query)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 };
-                finish("completed", &format!("{} found", found.len()), None);
+                finish("completed", &format!("{} found", found.len()), None, None);
                 text_result(&out, false)
             }
-            MEMORY_SAVE_TOOL => {
-                let text = args["text"].as_str().unwrap_or_default();
-                let why = args["why"].as_str().unwrap_or_default();
-                let kind = args["kind"].as_str().and_then(MemoryKind::parse).unwrap_or_default();
-                let replaces: Vec<String> = args["replaces"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                    .unwrap_or_default();
-                if replaces.is_empty() && !args["confirm_new"].as_bool().unwrap_or(false) {
-                    let close = memories::similar(&self.ctx, workspace_id, text).unwrap_or_default();
-                    if !close.is_empty() {
-                        let list = close.iter().map(memories::line).collect::<Vec<_>>().join("\n");
-                        finish("completed", "held: similar memories exist", None);
-                        return text_result(
-                            &format!(
-                                "Not saved yet: these memories look similar.\n{list}\n\
-                                 If yours changes one, save again with its id in `replaces`. If it is something new, save again with `confirm_new: true`. \
-                                 If one already says it, there is nothing to do."
-                            ),
+            MEMORY_WRITE_TOOL => {
+                let raw_slug = args["slug"].as_str().unwrap_or_default();
+                let slug_check = match memories::normalize_slug(raw_slug) {
+                    Ok(s) => s,
+                    Err(e) => return fail(e),
+                };
+                let existing = match self.ctx.store.memory_page_get(workspace_id, &slug_check) {
+                    Ok(p) => p,
+                    Err(e) => return fail(format!("read failed: {e:#}")),
+                };
+                let expected_version = args["expected_version"].as_i64();
+                if let Some(old) = &existing {
+                    if expected_version.is_none() {
+                        return fail(format!(
+                            "page `{slug_check}` already exists (v{}). Call `agenthost__memory_read` first and pass `expected_version: {}` so existing notes are preserved.",
+                            old.version, old.version
+                        ));
+                    }
+                }
+                let title_in = args["title"]
+                    .as_str()
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| existing.as_ref().map(|p| p.title.as_str()))
+                    .unwrap_or(if slug_check == BRIEF_SLUG { "Brief" } else { "" });
+                let summary_in = args["summary"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| existing.as_ref().map(|p| p.summary.as_str()))
+                    .unwrap_or("");
+                let body_in = args["body"].as_str().unwrap_or_default();
+                let reason = match memories::clean("reason", args["reason"].as_str().unwrap_or_default(), 200, true) {
+                    Ok(r) => r,
+                    Err(e) => return fail(e),
+                };
+                let (slug, title, summary, body) = match memories::clean_page(&slug_check, title_in, summary_in, body_in) {
+                    Ok(v) => v,
+                    Err(e) => return fail(e),
+                };
+                let op = MemoryPageOp::Upsert {
+                    slug: slug.clone(),
+                    title: title.clone(),
+                    summary,
+                    body,
+                    expected_version,
+                };
+                let session_ids = vec![session_id.to_string()];
+                match self.ctx.store.memory_apply(
+                    workspace_id,
+                    MemoryActor::Agent,
+                    agent.as_deref(),
+                    &reason,
+                    &session_ids,
+                    &[op],
+                    None,
+                ) {
+                    Ok((touched, Some(rev))) => {
+                        let ver = touched.first().map(|p| p.version).unwrap_or(1);
+                        memories::publish(&self.ctx, workspace_id, Some(rev.revision_id.clone()));
+                        let msg = format!("Updated `{slug}` (v{ver}): {reason}");
+                        finish("completed", &msg, Some(&rev.revision_id), Some(&slug));
+                        text_result(
+                            &format!("{msg}\nRevision {} recorded; every later session in this workspace will see it.", rev.revision_id),
                             false,
-                        );
+                        )
                     }
-                }
-                let n = NewMemory {
-                    workspace_id: workspace_id.to_string(),
-                    text: text.to_string(),
-                    why: why.to_string(),
-                    kind,
-                    pinned: false,
-                    source: MemorySource::Agent,
-                    session_id: Some(session_id.to_string()),
-                    agent,
-                    replaces,
-                };
-                match memories::add(&self.ctx, n) {
-                    Ok(m) => {
-                        let msg = format!("Saved {} to workspace memory: {}", m.memory_id, m.text);
-                        finish("completed", &msg, Some(&m));
-                        text_result(&format!("{msg}\nEvery later session in this workspace can find it."), false)
-                    }
-                    Err(e) => fail(e),
-                }
-            }
-            MEMORY_RETIRE_TOOL => {
-                let Some(id) = args["memory_id"].as_str().filter(|i| !i.trim().is_empty()) else {
-                    return fail("give the memory's `memory_id`".into());
-                };
-                let reason = args["reason"].as_str().unwrap_or_default();
-                match memories::retire(&self.ctx, workspace_id, id.trim(), reason) {
-                    Ok(m) => {
-                        let msg = format!("Retired {}: {}", m.memory_id, m.text);
-                        finish("completed", &msg, None);
+                    Ok((_, None)) => {
+                        let msg = format!("No changes to `{slug}` (content was identical).");
+                        finish("completed", &msg, None, Some(&slug));
                         text_result(&msg, false)
                     }
-                    Err(e) => fail(e),
+                    Err(MemoryStoreError::Conflict(m))
+                    | Err(MemoryStoreError::Limit(m))
+                    | Err(MemoryStoreError::Invalid(m))
+                    | Err(MemoryStoreError::NotFound(m)) => fail(m),
+                    Err(MemoryStoreError::Db(e)) => fail(format!("save failed: {e:#}")),
                 }
             }
             _ => fail(format!("unknown tool {name}")),
