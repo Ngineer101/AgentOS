@@ -1,0 +1,19 @@
+desktop/src/tests/login_and_palette.rs
+  s_0ba4da66d5677f::t_a9d5ee81e1449b 1175-1178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a38ccd9fae9931a2ebe2e4912e5256b2daaf3c9c",
+  "prompts": {},
+  "sessions": {
+    "s_0ba4da66d5677f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "106c5ed4-6188-45f7-8646-3114df5c6308",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
