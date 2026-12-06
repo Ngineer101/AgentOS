@@ -1,0 +1,82 @@
+crates/cli/src/main.rs
+  h_7320bc3eb8eb87 304-307,335-337,685-691,705-708,758-759,806,810,821
+crates/host/src/automations.rs
+  h_7320bc3eb8eb87 10-13,33-34,94-125,157,194-196,320-333,376-383,385-410,421-424,429,446-447,454,458-463,466,471,517-519,531-533,572-577,580,597,621-636,638-639,653-770,1025-1037
+crates/host/src/check.rs
+  h_7320bc3eb8eb87 1-142
+crates/host/src/lib.rs
+  h_7320bc3eb8eb87 12,64
+crates/host/src/mcp.rs
+  h_7320bc3eb8eb87 72-74,146-147,327,448-452,479,809-811,982,1025-1027,2547-2555,2704,2740-2899
+crates/host/src/mcp/automation_tools.rs
+  h_7320bc3eb8eb87 1-211
+crates/host/src/store.rs
+  h_7320bc3eb8eb87 477-481,1808-1810,1831-1832,1949,1954,1971-1972,1978-2000,2004,2011,2017
+crates/host/tests/automations.rs
+  h_7320bc3eb8eb87 143
+crates/host/tests/automations_core.rs
+  h_7320bc3eb8eb87 61,283,309-315,347,351-490
+crates/host/tests/common/mod.rs
+  h_7320bc3eb8eb87 82-83,85,88
+crates/proto/src/automation.rs
+  h_7320bc3eb8eb87 11-18,50-95,225-230,255-256,289-290,310-311,344-346
+crates/proto/src/lib.rs
+  h_7320bc3eb8eb87 83-88,92
+crates/proto/src/memory.rs
+  h_7320bc3eb8eb87 1
+crates/proto/src/methods.rs
+  h_7320bc3eb8eb87 224
+desktop/README.md
+  h_7320bc3eb8eb87 136-140,197
+desktop/src/automations.rs
+  h_7320bc3eb8eb87 66-69,76-135,300-302,411-412,587-592,661-706,728-759,763
+desktop/src/bridge.rs
+  h_7320bc3eb8eb87 106-107
+desktop/src/commands.rs
+  h_7320bc3eb8eb87 580
+desktop/src/demo.rs
+  h_7320bc3eb8eb87 366-367,394-437,469,474,1258-1268,1653-1654,2165,2179-2190
+desktop/src/memory.rs
+  h_7320bc3eb8eb87 1,201,203
+desktop/src/model.rs
+  h_7320bc3eb8eb87 624-634,865-866,1131,2732-2733,2738,2758,2766-2779,2790,2792,2794,2810,2842-2844,2848,2850,2852,2869-2870,2874,2886,2888-2889,2906-2908,2917-2918,3237-3250,3537,4552-4558,4590-4593,4629-4633,4677-4686,4698,4702-4712,4746-4749,4791-4835,4893-4897
+desktop/src/session.rs
+  h_7320bc3eb8eb87 1320,2259-2266,2274,2290,2320-2323
+desktop/src/tests.rs
+  h_7320bc3eb8eb87 1379,1513-1559,1855-1858,7159-7196
+docs/security.md
+  h_7320bc3eb8eb87 110-124
+docs/usage.md
+  h_7320bc3eb8eb87 310-311,331-379
+docs/workspace-memory.md
+  h_7320bc3eb8eb87 289
+ios/AgentHost/App/AppModel+Memory.swift
+  h_7320bc3eb8eb87 3
+ios/AgentHost/App/AppModel.swift
+  h_7320bc3eb8eb87 162
+ios/AgentHost/Core/AutomationModels.swift
+  h_7320bc3eb8eb87 217-260,315-317,348-349
+ios/AgentHost/Core/MemoryModels.swift
+  h_7320bc3eb8eb87 3,18
+ios/AgentHost/Core/ProtocolModels.swift
+  h_7320bc3eb8eb87 611,618-629
+ios/AgentHost/Views/ApprovalView.swift
+  h_7320bc3eb8eb87 45-71,101-106,137
+ios/AgentHost/Views/AutomationEditorView.swift
+  h_7320bc3eb8eb87 177
+ios/AgentHost/Views/AutomationsView.swift
+  h_7320bc3eb8eb87 283-285,365-397
+ios/AgentHost/Views/MemoryView.swift
+  h_7320bc3eb8eb87 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "392fdd79329d496ab9fceaa6ca8ea392d406c059",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
