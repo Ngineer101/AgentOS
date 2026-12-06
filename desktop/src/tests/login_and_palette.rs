@@ -1172,6 +1172,10 @@ fn the_liquid_background_lies_under_sessions_and_home() {
         let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
         ui.update(move |s, _| {
             s.bridge = None;
+            // Not this computer's prefs: the switch below must not write them, nor an
+            // earlier write decide what shows here.
+            s.save_prefs = false;
+            s.liquid = true;
             f(s);
             s.look = look;
         });
