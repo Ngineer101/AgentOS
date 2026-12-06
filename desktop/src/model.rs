@@ -983,6 +983,8 @@ pub struct App {
     pub(crate) seen_saved: Option<std::time::Instant>,
     /// The sidebar's width as dragged by its edge; `None` is the look's own.
     pub sidebar_w: Option<f32>,
+    /// The liquid background behind sessions and Home is on (Settings › General; `liquid.rs`).
+    pub liquid: bool,
     /// Per session, the newest event seen while it was open (see [`App::unread`]). `None`
     /// until the first session list, which marks every session seen so nothing starts unread.
     pub seen: Option<HashMap<String, i64>>,
@@ -1196,6 +1198,7 @@ pub fn init() -> App {
         seen_dirty: false,
         seen_saved: None,
         sidebar_w: None,
+        liquid: true,
         seen: None,
     }
 }
@@ -1672,6 +1675,16 @@ impl App {
             // connect to) survive this one.
             let mut p = crate::prefs::load();
             p.collapsed = self.collapsed.clone();
+            crate::prefs::save(&p);
+        }
+    }
+
+    /// Turn the liquid background on or off, remembered between launches.
+    pub fn set_liquid(&mut self, on: bool) {
+        self.liquid = on;
+        if self.save_prefs {
+            let mut p = crate::prefs::load();
+            p.liquid = Some(on);
             crate::prefs::save(&p);
         }
     }

@@ -22,6 +22,10 @@ agenthost-cli = { path = "../crates/cli" }
 # fix for drops a compositor reports as "move" (Hyprland <= 0.53); back to upstream once merged.
 rune = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3", features = ["markdown"] }
+# The liquid background behind sessions and Home (`liquid.rs`): Rune's effect layers, drawn by a
+# compositor. wgpu is Rune's own (same version, its backends), named here for the types.
+rune-fx = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
+wgpu = { version = "~30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -40,6 +44,15 @@ zune-core = "0.5"
 libc = "0.2"
 # Microphone capture for voice input.
 cpal = "0.16"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "~30.0.1", default-features = false, features = ["metal"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wgpu = { version = "~30.0.1", default-features = false, features = ["dx12"] }
+
+[target.'cfg(all(not(target_vendor = "apple"), not(target_os = "windows")))'.dependencies]
+wgpu = { version = "~30.0.1", default-features = false, features = ["vulkan"] }
 
 [dev-dependencies]
 agenthost-host = { path = "../crates/host" }
