@@ -1,0 +1,71 @@
+crates/cli/src/main.rs
+  s_374ea4eeda4a53::t_e9e044b5c2878c 304-307,335-337,646-652,666-669,719-720,767,771,782
+crates/host/src/automations.rs
+  s_374ea4eeda4a53::t_57d58724e328ad 10-13,33-34,94-125,157,194-196,320-333,376-383,385-410,421-424,429,446-447,454,458-463,466,471,517-519,531-533,572-577,580,597,621-636,638-639,653-770,1025-1037
+crates/host/src/check.rs
+  s_374ea4eeda4a53::t_61c43cd7844948 1-142
+crates/host/src/lib.rs
+  s_374ea4eeda4a53::t_30987330d22f31 12,64
+crates/host/src/mcp.rs
+  s_374ea4eeda4a53::t_70e8699b089da9 72-74,146-147,327,448-452,479,809-811,982,1025-1027,2547-2555,2704,2740-2899
+crates/host/src/mcp/automation_tools.rs
+  s_374ea4eeda4a53::t_b997a55922bb50 1-211
+crates/host/src/store.rs
+  s_374ea4eeda4a53::t_128d8a410e806d 471-475,1802-1804,1825-1826,1914,1919,1936-1937,1943-1965,1969,1976,1982
+crates/host/tests/automations.rs
+  s_374ea4eeda4a53::t_6f5595f3bf8763 143
+crates/host/tests/automations_core.rs
+  s_374ea4eeda4a53::t_cb09e234cb09aa 61,283,309-315,347,351-490
+crates/host/tests/common/mod.rs
+  s_374ea4eeda4a53::t_43934513f70760 82-83,85,88
+crates/proto/src/automation.rs
+  s_374ea4eeda4a53::t_bb9a8a331a1596 11-18,50-95,225-230,255-256,289-290,310-311,344-346
+crates/proto/src/lib.rs
+  s_374ea4eeda4a53::t_4ae9c83e92443b 83-88
+desktop/README.md
+  s_374ea4eeda4a53::t_65e7f0e17d93fa 136-140,197
+desktop/src/automations.rs
+  s_374ea4eeda4a53::t_d3c0c410a4cb01 66-69,76-135,300-302,411-412,587-592,661-706,728-759,763
+desktop/src/bridge.rs
+  s_374ea4eeda4a53::t_72908d41c192bc 106-107
+desktop/src/commands.rs
+  s_374ea4eeda4a53::t_867c742e53335b 580
+desktop/src/demo.rs
+  s_374ea4eeda4a53::t_9fa528d750600a 366-367,394-437,1211-1221,1606-1607,2131-2142
+desktop/src/model.rs
+  s_374ea4eeda4a53::t_68319425a85740 626-636,867-868,1133,2734-2735,2740,2760,2768-2781,2792,2794,2796,2812,2844-2846,2850,2852,2854,2871-2872,2876,2888,2890-2891,2908-2910,2919-2920,3241-3254,3541,4557-4563,4595-4598,4634-4638,4682-4691,4703,4707-4717,4751-4754,4796-4840,4898-4902
+desktop/src/session.rs
+  s_374ea4eeda4a53::t_c6c4bbc4d2df9c 1320,2259-2266,2274,2290,2320-2323
+desktop/src/tests.rs
+  s_374ea4eeda4a53::t_f4551a902b0cc9 1379,1513-1559,1855-1858,7215-7252
+docs/security.md
+  s_374ea4eeda4a53::t_7fedcf6af08cfd 110-124
+docs/usage.md
+  s_374ea4eeda4a53::t_da123bbd4272b6 306-307,327-375
+ios/AgentHost/Core/AutomationModels.swift
+  s_374ea4eeda4a53::t_4b0acb60768dbb 217-260,315-317,348-349
+ios/AgentHost/Core/ProtocolModels.swift
+  s_374ea4eeda4a53::t_2fcbc9dd7edef7 611,618-629
+ios/AgentHost/Views/ApprovalView.swift
+  s_374ea4eeda4a53::t_8775d3900f697c 45-71,101-106,137
+ios/AgentHost/Views/AutomationEditorView.swift
+  s_374ea4eeda4a53::t_bc631732df6553 177
+ios/AgentHost/Views/AutomationsView.swift
+  s_374ea4eeda4a53::t_7a0934ec02c873 283-285,365-397
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "aec2a36326fa6a013c9e34fb8985ef5ba514cbd9",
+  "prompts": {},
+  "sessions": {
+    "s_374ea4eeda4a53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_374ea4eeda4a53",
+        "model": "unknown"
+      },
+      "human_author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
