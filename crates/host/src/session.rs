@@ -3379,6 +3379,7 @@ struct StartFailure {
 }
 
 impl StartFailure {
+    #[allow(clippy::new_ret_no_self)]
     fn new(reason: impl Into<String>, detail: Value) -> anyhow::Error {
         anyhow::Error::new(StartFailure {
             reason: reason.into(),

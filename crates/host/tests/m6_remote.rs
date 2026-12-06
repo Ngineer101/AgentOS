@@ -3,8 +3,8 @@
 
 mod common;
 
-use agenthost_cli::remote::{self, DeviceState};
-use agenthost_cli::{as_event, Client};
+use agenthost_client::remote::{self, DeviceState};
+use agenthost_client::{as_event, Client};
 use agenthost_host::relay_dev::DevRelay;
 use agenthost_proto::jsonrpc::codes;
 use agenthost_proto::methods as m;

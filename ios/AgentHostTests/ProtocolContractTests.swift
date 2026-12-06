@@ -1,0 +1,287 @@
+import Foundation
+import XCTest
+@testable import AgentHost
+
+/// Verifies that Swift's hand-maintained protocol models and constants stay in
+/// lockstep with `crates/proto` by decoding `Fixtures/ios_contract.json`, which
+/// is generated and asserted by `crates/proto/tests/contract_fixtures.rs`.
+final class ProtocolContractTests: XCTestCase {
+
+    private struct ContractFixture: Decodable {
+        let constants: Constants
+        let models: Models
+
+        struct Constants: Decodable {
+            let protocolVersion: UInt32
+            let errorConfirmationRequired: Int64
+            let maxSessionTitle: Int
+            let maxAttachments: Int
+            let maxUploadBytes: Int64
+            let maxNoteText: Int
+            let maxMemoryText: Int
+            let maxLoginCode: Int
+            let maxAutomationPrompt: Int
+            let methods: [String: String]
+            let notifications: [String: String]
+            let eventTypes: [String: String]
+            let sessionStates: [String: String]
+
+            enum CodingKeys: String, CodingKey {
+                case protocolVersion = "protocol_version"
+                case errorConfirmationRequired = "error_confirmation_required"
+                case maxSessionTitle = "max_session_title"
+                case maxAttachments = "max_attachments"
+                case maxUploadBytes = "max_upload_bytes"
+                case maxNoteText = "max_note_text"
+                case maxMemoryText = "max_memory_text"
+                case maxLoginCode = "max_login_code"
+                case maxAutomationPrompt = "max_automation_prompt"
+                case methods, notifications
+                case eventTypes = "event_types"
+                case sessionStates = "session_states"
+            }
+        }
+
+        struct Models: Decodable {
+            let hostInfo: HostInfoModel
+            let workspace: WorkspaceInfo
+            let session: SessionInfo
+            let event: HostEvent
+            let sessionDelta: SessionDeltaModel
+            let connector: ConnectorInfo
+            let pendingApproval: PendingApprovalModel
+            let device: DeviceModel
+            let promptResult: PromptResultModel
+            let attachment: AttachmentInfo
+            let agentFile: JSONValue
+            let attachmentReadResult: AttachmentReadResult
+            let subscribeResult: SubscribeResultModel
+            let sideAskResult: SideAskResultModel
+            let projectBrowse: ProjectBrowseInfo
+            let agentLogin: AgentLoginModel
+            let automation: AutomationModel
+            let automationWebhook: AutomationModel
+            let automationRun: AutomationRunModel
+            let automationChanged: AutomationChangedModel
+            let scheduleCheck: ScheduleCheckModel
+            let memory: MemoryModel
+            let memoryProposal: MemoryProposalModel
+            let memoryChanged: MemoryChangedModel
+            let note: NoteModel
+            let noteChanged: NoteChangedModel
+            let pushStatus: PushStatusModel
+            let pushTestResult: PushTestResultModel
+            let screenStatus: ScreenStatusModel
+            let screenStartResult: ScreenStartResultModel
+
+            enum CodingKeys: String, CodingKey {
+                case hostInfo = "host_info"
+                case workspace, session, event
+                case sessionDelta = "session_delta"
+                case connector
+                case pendingApproval = "pending_approval"
+                case device
+                case promptResult = "prompt_result"
+                case attachment
+                case agentFile = "agent_file"
+                case attachmentReadResult = "attachment_read_result"
+                case subscribeResult = "subscribe_result"
+                case sideAskResult = "side_ask_result"
+                case projectBrowse = "project_browse"
+                case agentLogin = "agent_login"
+                case automation
+                case automationWebhook = "automation_webhook"
+                case automationRun = "automation_run"
+                case automationChanged = "automation_changed"
+                case scheduleCheck = "schedule_check"
+                case memory
+                case memoryProposal = "memory_proposal"
+                case memoryChanged = "memory_changed"
+                case note
+                case noteChanged = "note_changed"
+                case pushStatus = "push_status"
+                case pushTestResult = "push_test_result"
+                case screenStatus = "screen_status"
+                case screenStartResult = "screen_start_result"
+            }
+        }
+    }
+
+    private func loadFixture() throws -> ContractFixture {
+        let bundle = Bundle(for: Self.self)
+        let url = bundle.url(forResource: "ios_contract", withExtension: "json")
+            ?? bundle.url(forResource: "ios_contract", withExtension: "json", subdirectory: "Fixtures")
+        let fixtureURL = try XCTUnwrap(url, "ios_contract.json missing from AgentHostTests bundle")
+        let data = try Data(contentsOf: fixtureURL)
+        return try JSONDecoder().decode(ContractFixture.self, from: data)
+    }
+
+    func testModelsDecodeFromRustContractFixture() throws {
+        let fixture = try loadFixture()
+        let m = fixture.models
+
+        XCTAssertEqual(m.hostInfo.hostId, "host_1")
+        XCTAssertEqual(m.hostInfo.protocolVersion, fixture.constants.protocolVersion)
+        XCTAssertEqual(m.hostInfo.agents.first?.agent, "claude")
+        XCTAssertEqual(m.workspace.workspaceId, "ws_1")
+        XCTAssertEqual(m.session.sessionId, "ses_1")
+        XCTAssertEqual(m.session.approvalMode, .askLess)
+        XCTAssertEqual(m.session.pullRequest?.number, 42)
+        XCTAssertEqual(m.session.commands?.first?.name, "review")
+        XCTAssertEqual(m.event.type, EventKind.prompt)
+        XCTAssertEqual(m.sessionDelta.sideId, "side_1")
+        XCTAssertEqual(m.connector.connectorId, "conn_1")
+        XCTAssertEqual(m.pendingApproval.approvalId, "apr_1")
+        XCTAssertEqual(m.device.deviceId, "dev_1")
+        XCTAssertEqual(m.promptResult.seq, 5)
+        XCTAssertEqual(m.attachment.attachmentId, "att_1")
+
+        let file = try XCTUnwrap(AgentFileInfo(payload: m.agentFile))
+        XCTAssertEqual(file.kind, .recording)
+        XCTAssertEqual(file.attachment.attachmentId, "att_2")
+        XCTAssertEqual(file.poster?.attachmentId, "att_1")
+        XCTAssertEqual(file.durationMs, 12_500)
+
+        XCTAssertEqual(m.attachmentReadResult.name, "screenshot.png")
+        XCTAssertEqual(m.subscribeResult.subscriptionId, "sub_1")
+        XCTAssertEqual(m.sideAskResult.sideId, "side_1")
+        XCTAssertEqual(m.projectBrowse.folders.first?.name, "AgentOS")
+        XCTAssertEqual(m.agentLogin.wantsKey, true)
+        XCTAssertEqual(m.automation.automationId, "auto_1")
+        XCTAssertEqual(m.automation.check?.command, "gh run list --limit 1")
+        XCTAssertEqual(m.automation.checkStatus?.quietCount, 3)
+        XCTAssertEqual(m.automationWebhook.automationId, "auto_2")
+        XCTAssertEqual(m.automationRun.outcome, RunOutcomeName.succeeded)
+        XCTAssertEqual(m.automationChanged.automationId, "auto_1")
+        XCTAssertEqual(m.scheduleCheck.text, "Weekdays at 09:00")
+        XCTAssertEqual(m.memory.kind, .convention)
+        XCTAssertEqual(m.memoryProposal.proposalId, "prop_1")
+        XCTAssertEqual(m.memoryChanged.proposalsChanged, true)
+        XCTAssertEqual(m.note.noteId, "note_1")
+        XCTAssertEqual(m.noteChanged.noteId, "note_1")
+        XCTAssertEqual(m.pushStatus.viaRelay, true)
+        XCTAssertEqual(m.pushTestResult.sent, 1)
+        XCTAssertEqual(m.screenStatus.outputs?.first?.name, "DP-1")
+        XCTAssertEqual(m.screenStartResult.ticket, "tkt_123")
+    }
+
+    func testConstantsMatchRustProto() throws {
+        let c = try loadFixture().constants
+
+        XCTAssertEqual(RPC.errorConfirmationRequired, c.errorConfirmationRequired)
+        XCTAssertEqual(RPC.maxSessionTitle, c.maxSessionTitle)
+        XCTAssertEqual(RPC.maxAttachments, c.maxAttachments)
+        XCTAssertEqual(RPC.maxUploadBytes, c.maxUploadBytes)
+        XCTAssertEqual(RPC.maxNoteText, c.maxNoteText)
+        XCTAssertEqual(RPC.maxMemoryText, c.maxMemoryText)
+        XCTAssertEqual(RPC.maxLoginCode, c.maxLoginCode)
+        XCTAssertEqual(RPC.maxAutomationPrompt, c.maxAutomationPrompt)
+
+        let expectedMethods: [String: String] = [
+            "host_info": RPC.hostInfo,
+            "workspace_list": RPC.workspaceList,
+            "workspace_set_default_agent": RPC.workspaceSetDefaultAgent,
+            "session_list": RPC.sessionList,
+            "session_get": RPC.sessionGet,
+            "session_create": RPC.sessionCreate,
+            "session_prompt": RPC.sessionPrompt,
+            "session_cancel": RPC.sessionCancel,
+            "session_prompt_remove": RPC.sessionPromptRemove,
+            "session_queue_resume": RPC.sessionQueueResume,
+            "session_end": RPC.sessionEnd,
+            "session_archive": RPC.sessionArchive,
+            "session_unarchive": RPC.sessionUnarchive,
+            "session_resume": RPC.sessionResume,
+            "session_rename": RPC.sessionRename,
+            "session_set_config": RPC.sessionSetConfig,
+            "session_side_ask": RPC.sessionSideAsk,
+            "session_set_approval_mode": RPC.sessionSetApprovalMode,
+            "session_allow_host": RPC.sessionAllowHost,
+            "connector_list": RPC.connectorList,
+            "events_subscribe": RPC.eventsSubscribe,
+            "events_unsubscribe": RPC.eventsUnsubscribe,
+            "approval_list": RPC.approvalList,
+            "approval_respond": RPC.approvalRespond,
+            "device_list": RPC.deviceList,
+            "project_browse": RPC.projectBrowse,
+            "project_create": RPC.projectCreate,
+            "attachment_read": RPC.attachmentRead,
+            "agent_login_start": RPC.agentLoginStart,
+            "agent_login_code": RPC.agentLoginCode,
+            "agent_login_cancel": RPC.agentLoginCancel,
+            "automation_list": RPC.automationList,
+            "automation_get": RPC.automationGet,
+            "automation_create": RPC.automationCreate,
+            "automation_update": RPC.automationUpdate,
+            "automation_delete": RPC.automationDelete,
+            "automation_run_now": RPC.automationRunNow,
+            "automation_runs": RPC.automationRuns,
+            "automation_check_schedule": RPC.automationCheckSchedule,
+            "memory_list": RPC.memoryList,
+            "memory_create": RPC.memoryCreate,
+            "memory_update": RPC.memoryUpdate,
+            "memory_retire": RPC.memoryRetire,
+            "memory_delete": RPC.memoryDelete,
+            "memory_proposals": RPC.memoryProposals,
+            "memory_resolve": RPC.memoryResolve,
+            "note_list": RPC.noteList,
+            "note_create": RPC.noteCreate,
+            "note_update": RPC.noteUpdate,
+            "note_delete": RPC.noteDelete,
+            "push_status": RPC.pushStatus,
+            "push_set_key": RPC.pushSetKey,
+            "push_register": RPC.pushRegister,
+            "push_unregister": RPC.pushUnregister,
+            "push_set_prefs": RPC.pushSetPrefs,
+            "push_test": RPC.pushTest,
+            "screen_status": RPC.screenStatus,
+            "screen_start": RPC.screenStart,
+            "screen_stop": RPC.screenStop,
+        ]
+        XCTAssertEqual(expectedMethods, c.methods)
+
+        let expectedNotifications: [String: String] = [
+            "event": RPC.nEvent,
+            "session_delta": RPC.nSessionDelta,
+            "session_changed": RPC.nSessionChanged,
+            "device_revoked": RPC.nDeviceRevoked,
+            "agent_login_changed": RPC.nAgentLoginChanged,
+            "automation_changed": RPC.nAutomationChanged,
+            "memory_changed": RPC.nMemoryChanged,
+            "note_changed": RPC.nNoteChanged,
+            "screen_changed": RPC.nScreenChanged,
+        ]
+        XCTAssertEqual(expectedNotifications, c.notifications)
+
+        let expectedEvents: [String: String] = [
+            "session_state": EventKind.sessionState,
+            "prompt": EventKind.prompt,
+            "agent_message": EventKind.agentMessage,
+            "agent_thought": EventKind.agentThought,
+            "tool_call": EventKind.toolCall,
+            "tool_result": EventKind.toolResult,
+            "approval_requested": EventKind.approvalRequested,
+            "approval_resolved": EventKind.approvalResolved,
+            "net_denied": EventKind.netDenied,
+            "turn_end": EventKind.turnEnd,
+            "side_question": EventKind.sideQuestion,
+            "side_message": EventKind.sideMessage,
+            "side_end": EventKind.sideEnd,
+            "subagent_message": EventKind.subagentMessage,
+            "agent_file": EventKind.agentFile,
+            "prompt_dropped": EventKind.promptDropped,
+        ]
+        XCTAssertEqual(expectedEvents, c.eventTypes)
+
+        let expectedStates: [String: String] = [
+            "created": SessionStateName.created,
+            "starting": SessionStateName.starting,
+            "idle": SessionStateName.idle,
+            "running": SessionStateName.running,
+            "waiting_approval": SessionStateName.waitingApproval,
+            "ended": SessionStateName.ended,
+            "failed": SessionStateName.failed,
+        ]
+        XCTAssertEqual(expectedStates, c.sessionStates)
+    }
+}

@@ -1893,7 +1893,7 @@ impl App {
 
     /// Pairing finished: keep the keys, and go to the host unless this app is
     /// happily using a local one.
-    fn paired_remotely(&mut self, r: Result<agenthost_cli::remote::DeviceState, String>) {
+    fn paired_remotely(&mut self, r: Result<agenthost_client::remote::DeviceState, String>) {
         match r {
             Ok(st) => {
                 let name = st.host_name.clone();

@@ -249,15 +249,10 @@ async fn a_flood_waits_for_the_client() {
     // Without acknowledgements, only a window's worth arrives.
     let acked = pos;
     let mut got = 0u64;
-    loop {
-        match tokio::time::timeout(Duration::from_millis(300), c.output(&id)).await {
-            Ok((offset, data)) => {
-                assert_eq!(offset, pos);
-                pos += data.len() as u64;
-                got += data.len() as u64;
-            }
-            Err(_) => break,
-        }
+    while let Ok((offset, data)) = tokio::time::timeout(Duration::from_millis(300), c.output(&id)).await {
+        assert_eq!(offset, pos);
+        pos += data.len() as u64;
+        got += data.len() as u64;
     }
     assert!(pos - acked <= TERMINAL_WINDOW_BYTES, "sent {} past the acknowledgement", pos - acked);
     assert!(got >= TERMINAL_WINDOW_BYTES / 2, "a window's worth did arrive ({got})");

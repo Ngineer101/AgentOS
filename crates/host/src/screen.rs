@@ -791,7 +791,7 @@ impl Screen {
                         _ => false,
                     };
                     if allowed {
-                        sink.send(WsMsg::Binary(m.into())).await?;
+                        sink.send(WsMsg::Binary(m)).await?;
                     }
                 }
             }

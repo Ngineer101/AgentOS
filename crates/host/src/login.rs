@@ -198,8 +198,7 @@ fn failure_message(text: &str, prompt: Option<&str>, code: Option<&str>, status:
     let line = tail
         .lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "│┃└┌├◆◇■▪●○◒◐◓◑".contains(c)))
-        .filter(|l| !l.is_empty() && !matches!(*l, "Failed" | "Cancelled" | "Done"))
-        .next_back()
+        .rfind(|l| !l.is_empty() && !matches!(*l, "Failed" | "Cancelled" | "Done"))
         .unwrap_or("");
     let line = line.strip_prefix("Login failed:").map(str::trim).unwrap_or(line);
     if line.is_empty() {

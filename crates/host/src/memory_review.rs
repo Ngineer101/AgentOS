@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn small_sessions_are_not_reviewed() {
         let p = ev(1, EventType::Prompt, json!({"text": "hi"}));
-        assert!(!worth_reviewing(&[p.clone()]));
+        assert!(!worth_reviewing(std::slice::from_ref(&p)));
         assert!(worth_reviewing(&[p.clone(), ev(2, EventType::ToolCall, json!({"name": "Read"}))]));
         assert!(worth_reviewing(&[p.clone(), ev(2, EventType::Prompt, json!({"text": "more"}))]));
     }

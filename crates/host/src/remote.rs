@@ -718,6 +718,7 @@ impl Remote {
 
     /// A screen stream: answer `screen.attach`, then pipe whole screen-relay
     /// messages between the tunnel and the engine.
+    #[allow(clippy::too_many_arguments)]
     async fn serve_screen(
         self: &Arc<Self>,
         conn_id: &str,

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 const T: Duration = Duration::from_secs(20);
 
-async fn wait_title(c: &agenthost_cli::Client, sid: &str, want: &str) -> Session {
+async fn wait_title(c: &agenthost_client::Client, sid: &str, want: &str) -> Session {
     let deadline = tokio::time::Instant::now() + T;
     loop {
         let s = c.get_session(sid).await.unwrap();

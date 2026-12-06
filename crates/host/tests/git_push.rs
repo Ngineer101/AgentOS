@@ -70,8 +70,8 @@ async fn pushes_run_only_after_approval_and_fetches_run_without_asking() {
     assert!(ev.iter().any(|e| e.kind == EventType::ToolResult && e.payload["status"] == "failed"));
 
     // Denied: nothing is pushed.
-    let ask = format!(r#"mcp agenthost__git_push {{"set_upstream":true,"reason":"Publish the fix"}}"#);
-    c.prompt(&sid, &ask).await.unwrap();
+    let ask = r#"mcp agenthost__git_push {"set_upstream":true,"reason":"Publish the fix"}"#;
+    c.prompt(&sid, ask).await.unwrap();
     let (ev, _) = collect_until(&mut n, T, |e| e.kind == EventType::ApprovalRequested).await;
     let req = ev.last().unwrap().payload.clone();
     assert_eq!(req["connector_id"], BUILTIN_CONNECTOR_ID);
@@ -86,7 +86,7 @@ async fn pushes_run_only_after_approval_and_fetches_run_without_asking() {
     assert!(git(&remote, &["branch", "--list", &branch]).is_empty(), "pushed without approval");
 
     // Approved: the branch is on the remote.
-    c.prompt(&sid, &ask).await.unwrap();
+    c.prompt(&sid, ask).await.unwrap();
     let (ev, _) = collect_until(&mut n, T, |e| e.kind == EventType::ApprovalRequested).await;
     let id = ev.last().unwrap().payload["approval_id"].clone();
     c.request(m::APPROVAL_RESPOND, json!({"approval_id": id, "decision": "approve"}))

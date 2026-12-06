@@ -1035,6 +1035,7 @@ impl Browsers {
         Ok(id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn adopt(&self, inst: &Arc<Instance>, target_id: &str, session_id: Option<String>, opener: Option<String>, w: u32, h: u32, scale: f32) -> Result<()> {
         let r = inst.cdp.call("Target.attachToTarget", json!({"targetId": target_id, "flatten": true}), None).await?;
         let s = r["sessionId"].as_str().ok_or_else(|| anyhow!("no session id"))?.to_string();

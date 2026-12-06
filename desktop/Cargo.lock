@@ -132,16 +132,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "agenthost-cli"
+name = "agenthost-client"
 version = "0.1.0"
 dependencies = [
  "agenthost-proto",
  "anyhow",
  "base64 0.22.1",
- "clap",
  "futures-util",
  "hex",
- "qrcode",
  "rustls",
  "serde",
  "serde_json",
@@ -154,7 +152,7 @@ dependencies = [
 name = "agenthost-desktop"
 version = "0.1.0"
 dependencies = [
- "agenthost-cli",
+ "agenthost-client",
  "agenthost-host",
  "agenthost-proto",
  "alacritty_terminal",

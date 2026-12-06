@@ -2,8 +2,8 @@
 //! tokio runtime owns the protocol client. The UI sends [`ToHost`] commands;
 //! replies and notifications come back as [`FromHost`] and wake the window.
 
-use agenthost_cli::remote::{self, Closed, DeviceState};
-use agenthost_cli::Client;
+use agenthost_client::remote::{self, Closed, DeviceState};
+use agenthost_client::Client;
 use agenthost_proto::jsonrpc::{Notification, RpcError};
 use agenthost_proto::methods::{self as m, Capability};
 use serde_json::{json, Value};
@@ -750,6 +750,24 @@ fn frame_decoder(shown: crate::browser::Shown, acks: mpsc::UnboundedSender<ToHos
 }
 
 pub fn start(waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
+    start_inner(socket_path(), true, waker, shown)
+}
+
+/// Start a bridge pinned to an explicit local host socket without consulting
+/// process environment variables or user prefs (used by tests to run in parallel).
+#[cfg(test)]
+pub fn start_at(socket: PathBuf, waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
+    start_inner(socket, false, waker, shown)
+}
+
+/// Like [`start`], but with an explicit local socket path (for tests that still
+/// exercise remote-pairing state discovery without mutating `AGENTHOST_SOCKET`).
+#[cfg(test)]
+pub fn start_with_socket(socket: PathBuf, waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
+    start_inner(socket, true, waker, shown)
+}
+
+fn start_inner(socket: PathBuf, check_remote: bool, waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
     let (tx, cmd_rx) = mpsc::unbounded_channel::<ToHost>();
     let (out_tx, rx) = std_mpsc::channel::<FromHost>();
     let frames = frame_decoder(shown, tx.clone());
@@ -765,7 +783,9 @@ pub fn start(waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
                 // Where to connect: the state file $AGENTHOST_REMOTE names, the
                 // host paired earlier and made the default, or this computer's
                 // own host.
-                let mut mode = if let Some(p) = std::env::var_os("AGENTHOST_REMOTE") {
+                let mut mode = if !check_remote {
+                    Mode::Local
+                } else if let Some(p) = std::env::var_os("AGENTHOST_REMOTE") {
                     Mode::Remote(PathBuf::from(p))
                 } else if crate::prefs::load().prefer_remote && remote_state_path().is_file() {
                     Mode::Remote(remote_state_path())
@@ -775,7 +795,11 @@ pub fn start(waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
                 send(FromHost::Link { remote: matches!(mode, Mode::Remote(_)), switched: false });
                 // Whether a paired host exists at all, whatever we connect to first.
                 send(FromHost::RemotePaired(
-                    DeviceState::load(&remote_state_path()).ok().map(|s| s.host_name),
+                    if check_remote {
+                        DeviceState::load(&remote_state_path()).ok().map(|s| s.host_name)
+                    } else {
+                        None
+                    },
                 ));
                 let mut cmds = Cmds {
                     rx: cmd_rx,
@@ -785,8 +809,7 @@ pub fn start(waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
                     waker: waker.clone(),
                     epoch: Arc::new(Mutex::new(0)),
                 };
-                let socket = socket_path();
-                let mut started = false; // started a host, or saw one running
+                let mut started = !check_remote; // started a host, or saw one running
                 let mut starting = 0u32; // quick tries left for a host we just started
                 loop {
                     // One link, local or through the relay, until it ends or a
