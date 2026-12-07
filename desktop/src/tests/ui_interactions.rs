@@ -86,6 +86,36 @@ fn opening_a_session_focuses_its_composer() {
     }
 }
 
+/// If `session.changed` (`Idle`, higher `last_seq`) arrives before the `session.create`
+/// RPC reply (`Created`, lower `last_seq`), opening the created session must not regress
+/// its state back to `Created`.
+#[test]
+fn late_session_created_reply_does_not_regress_newer_state() {
+    let mut app = demo("session");
+    let mut created = app.sessions[0].clone();
+    created.session_id = "ses_raced".into();
+    created.state = SessionState::Created;
+    created.last_seq = 1;
+    let mut idle = created.clone();
+    idle.state = SessionState::Idle;
+    idle.last_seq = 3;
+
+    app.apply(bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification {
+        jsonrpc: "2.0".into(),
+        method: m::N_SESSION_CHANGED.into(),
+        params: serde_json::to_value(&idle).unwrap(),
+    }));
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::SessionCreated,
+        result: Ok(serde_json::to_value(&created).unwrap()),
+    });
+
+    assert_eq!(app.screen, Screen::Session("ses_raced".into()));
+    let s = app.session("ses_raced").expect("session present");
+    assert_eq!(s.state, SessionState::Idle);
+    assert_eq!(s.last_seq, 3);
+}
+
 /// A passage is quoted line by line, blank lines kept.
 #[test]
 fn a_passage_is_quoted_in_markdown() {
