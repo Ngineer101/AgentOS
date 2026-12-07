@@ -1319,6 +1319,13 @@ fn dont_ask_again_is_offered_only_where_settings_could_allow_it() {
     app.builtins.clear();
     let a = app.approvals[0].clone();
     assert!(!app.can_stop_asking(&a));
+    // A paired (non-admin) desktop cannot change built-in tool policies: no offer.
+    for scene in ["pr-approval", "push-approval", "command-approval"] {
+        let mut app = demo(scene);
+        app.admin = false;
+        let a = app.approvals[0].clone();
+        assert!(!app.can_stop_asking(&a), "{scene}: paired desktop is not admin");
+    }
 }
 
 /// After "Approve and Don't Ask Again": the host's reply sets the policy, a toast says pull

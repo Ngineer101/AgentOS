@@ -1757,7 +1757,7 @@ impl App {
     /// own tools that Settings can let run without asking, but never a force-push; for a
     /// command, the prefix the host offers ("gh pr edit"), never for a shell or a build tool.
     pub fn can_stop_asking(&self, a: &PendingApproval) -> bool {
-        if a.connector_id != BUILTIN_CONNECTOR_ID {
+        if !self.admin || a.connector_id != BUILTIN_CONNECTOR_ID {
             return false;
         }
         if a.tool == "run_command" {

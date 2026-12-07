@@ -582,6 +582,45 @@ fn a_network_question_offers_this_session_or_the_workspace() {
     }
 }
 
+/// A paired (non-admin) desktop may allow a host for this session, or answer an
+/// approval once, but never sees buttons that call admin-only workspace or
+/// built-in policy RPCs.
+#[test]
+fn a_paired_desktop_hides_always_allow_buttons() {
+    use crate::look::Look;
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app_offline().headless_runtime((1280.0, 1000.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "network-approval").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            s.admin = false;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        assert!(ui.find("approve").is_some(), "{look:?}: Allow stays available");
+        assert!(ui.find("deny").is_some(), "{look:?}: Deny stays available");
+        assert!(ui.find("approve-always").is_none(), "{look:?}: Always Allow in workspace is admin-only");
+        assert!(ui.find("allow-session").is_some(), "{look:?}: This Session stays available on blocked rows");
+        let els = ui.elements();
+        assert!(!els.iter().any(|e| e.text.as_deref().is_some_and(|x| x.starts_with("Allow for"))), "{look:?}: Allow for workspace is admin-only");
+
+        for scene in ["pr-approval", "command-approval"] {
+            let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+            ui.update(move |s, _| {
+                f(s);
+                s.look = look;
+                s.admin = false;
+            });
+            ui.frame(0.016);
+            ui.frame(0.016);
+            assert!(ui.find("approve").is_some(), "{look:?} {scene}: approve stays available");
+            assert!(ui.find("deny").is_some(), "{look:?} {scene}: deny stays available");
+            assert!(ui.find("approve-always").is_none(), "{look:?} {scene}: Always Allow is admin-only");
+        }
+    }
+}
+
 /// Settings fill the window: their sidebar in the sessions' place and the page in the rest,
 /// a list page's list in a second sidebar beside the chosen one, narrower in a small window.
 /// Back, Escape and the Settings key give the window back as it was.

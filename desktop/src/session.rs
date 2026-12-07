@@ -1908,10 +1908,14 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
                     })
                     .key("allow-session")
                     .help("Let only this session reach it");
-                r.child(this_session).child(t.small_button(&format!("Allow for {}", clip(&ws_name, 24)), move |s: &mut App| {
-                    s.act("Allow host", m::WORKSPACE_UPDATE, json!({"workspace_id": ws, "add_custom_host": h2}), Refresh::Workspaces);
-                    s.notice = Some(format!("{h2} is now allowed in {ws_name}."));
-                }))
+                r = r.child(this_session);
+                if s.admin {
+                    r = r.child(t.small_button(&format!("Allow for {}", clip(&ws_name, 24)), move |s: &mut App| {
+                        s.act("Allow host", m::WORKSPACE_UPDATE, json!({"workspace_id": ws, "add_custom_host": h2}), Refresh::Workspaces);
+                        s.notice = Some(format!("{h2} is now allowed in {ws_name}."));
+                    }));
+                }
+                r
             }
         }
         EventType::ApprovalRequested => approval_card(s, sess, e, t)?,
@@ -2216,30 +2220,33 @@ fn network_card(s: &App, sess: &Session, agent: &str, pending: &PendingApproval,
             .wrap_anywhere(),
     );
     let mut buttons = row().w_full().gap(if mac { 8.0 } else { 10.0 }).center_y();
-    // Only a desktop may change a workspace's rules.
-    let ws = sess.workspace_id.clone();
-    let label = format!("Always Allow in {}", clip(&ws_name, 24));
-    let always = move |s: &mut App| {
-        s.act("Allow host", m::WORKSPACE_UPDATE, json!({"workspace_id": ws, "add_custom_host": if port == 443 { host.clone() } else { format!("{host}:{port}") }}), Refresh::Workspaces);
-        s.respond(&a3, true);
-    };
-    let b = if mac {
-        t.button(&label, Btn::Default, None, always)
-    } else {
-        row()
-            .h(34.0)
-            .px(14.0)
-            .center_y()
-            .radius(t.btn_radius)
-            .role("button")
-            .label(label.clone())
-            .focusable(true)
-            .hover(Color::WHITE.alpha(0.07))
-            .press(Color::WHITE.alpha(0.12))
-            .on_press(always)
-            .child(text(label).font(TextStyle::new(14.0, MEDIUM)).color(t.text))
-    };
-    buttons = buttons.child(b.key("approve-always").help("Allow it, and add it to this workspace's network rules for every session"));
+    // Only the host's own app (admin) may change a workspace's rules; a paired
+    // desktop can only allow the host for this session.
+    if s.admin {
+        let ws = sess.workspace_id.clone();
+        let label = format!("Always Allow in {}", clip(&ws_name, 24));
+        let always = move |s: &mut App| {
+            s.act("Allow host", m::WORKSPACE_UPDATE, json!({"workspace_id": ws, "add_custom_host": if port == 443 { host.clone() } else { format!("{host}:{port}") }}), Refresh::Workspaces);
+            s.respond(&a3, true);
+        };
+        let b = if mac {
+            t.button(&label, Btn::Default, None, always)
+        } else {
+            row()
+                .h(34.0)
+                .px(14.0)
+                .center_y()
+                .radius(t.btn_radius)
+                .role("button")
+                .label(label.clone())
+                .focusable(true)
+                .hover(Color::WHITE.alpha(0.07))
+                .press(Color::WHITE.alpha(0.12))
+                .on_press(always)
+                .child(text(label).font(TextStyle::new(14.0, MEDIUM)).color(t.text))
+        };
+        buttons = buttons.child(b.key("approve-always").help("Allow it, and add it to this workspace's network rules for every session"));
+    }
     card.child(buttons.child(el().grow(1.0)).child(deny).child(approve))
 }
 
