@@ -1071,7 +1071,7 @@ fn home_shows_what_needs_you_and_the_numbers() {
     let shown = [
         "nav-home", "nav-home-count", "home-new", "home-needs", "need-approval-apr_1", "need-deny-apr_1", "need-approve-apr_1", "need-unread-ses_q",
         "home-range", "home-range-today", "home-range-7-days", "home-range-30-days", "home-range-all",
-        "home-tile-sessions", "home-tile-prs", "home-tile-turn", "home-tile-waited", "home-tile-worked",
+        "home-tile-sessions", "home-tile-prs", "home-tile-worked", "home-tile-waited",
         "home-chart", "home-bars", "home-bar-0", "home-bar-13", "home-agents", "home-agent-claude", "home-agent-opencode", "home-approvals", "home-asked-0", "home-asked-2",
     ];
     for look in [Look::Mac, Look::Gnome] {

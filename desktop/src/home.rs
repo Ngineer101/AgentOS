@@ -38,8 +38,16 @@ impl Range {
             Range::All => "All time",
         }
     }
-    /// What the period before is called, where comparing with it means something. Today
-    /// is still filling up, and everything has nothing before it.
+    /// Short comparison tag next to the section heading ("vs. prior 7d").
+    fn vs_label(self) -> Option<&'static str> {
+        match self {
+            Range::Week => Some("vs. prior 7d"),
+            Range::Month => Some("vs. prior 30d"),
+            Range::Today | Range::All => None,
+        }
+    }
+    /// What the period before is called, for hover tooltips. Today is still filling up,
+    /// and everything has nothing before it.
     fn before(self) -> Option<&'static str> {
         match self {
             Range::Week => Some("the 7 days before"),
@@ -402,98 +410,303 @@ fn numbers(s: &App, t: &Theme) -> El {
         b = if on { t.elevate(b.fill(Color::WHITE.alpha(0.16)), 1) } else { b.hover(Color::WHITE.alpha(0.06)) };
         picker = picker.child(b);
     }
-    let head = row().w_full().gap(8.0).center_y().child(heading(t, range.heading()).grow(1.0)).child(picker);
+    let mut title_group = row().grow(1.0).gap(10.0).center_y().child(heading(t, range.heading()));
+    if let Some(vs) = range.vs_label() {
+        title_group = title_group.child(t.faint(vs));
+    }
+    let head = row().w_full().gap(8.0).center_y().child(title_group).child(picker);
 
     let st = s.stats.as_ref();
     let now = st.map(|x| &x.now);
     let before = st.and_then(|x| x.before.as_ref()).filter(|_| range.before().is_some());
     let than = range.before().unwrap_or_default();
-    let count = |v: Option<u32>| v.map(|n| n.to_string()).unwrap_or_else(|| "–".into());
-    // "↑ 5 on the 7 days before", for a count.
-    let more = |a: u32, b: u32| -> String {
-        match a.cmp(&b) {
-            std::cmp::Ordering::Greater => format!("↑ {} on {than}", a - b),
-            std::cmp::Ordering::Less => format!("↓ {} on {than}", b - a),
-            std::cmp::Ordering::Equal => format!("Same as {than}"),
-        }
-    };
-    // The same for a time; nothing when either period has none to compare.
-    let longer = |a: Option<i64>, b: Option<i64>| -> Option<String> {
-        let (a, b) = (a?, b?);
-        Some(if (a - b).abs() < 1000 { format!("Same as {than}") } else if a > b { format!("↑ {} on {than}", span(a - b)) } else { format!("↓ {} on {than}", span(b - a)) })
-    };
-    let parts = |v: &[(u32, &str)]| -> String { v.iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect::<Vec<_>>().join(" · ") };
 
-    let sessions = tile(
-        t,
-        "sessions",
-        "Sessions",
-        count(now.map(|n| n.sessions)),
-        st.map(|x| parts(&[(x.sessions_ended, "ended"), (x.sessions_failed, "failed"), (x.sessions_live, "live")])).filter(|l| !l.is_empty()).unwrap_or_else(|| "None started".into()),
-        now.zip(before).map(|(n, b)| more(n.sessions, b.sessions)),
-    );
-    let prs = tile(
-        t,
-        "prs",
-        "Pull requests",
-        count(now.map(|n| n.pull_requests)),
-        st.map(|x| parts(&[(x.prs_merged, "merged"), (x.prs_open, "open"), (x.prs_closed, "closed"), (x.prs_unknown, "unchecked")])).filter(|l| !l.is_empty()).unwrap_or_else(|| "None opened".into()),
-        st.filter(|x| x.now.pull_requests > 0).map(|x| format!("{}% merged", (x.prs_merged as f32 * 100.0 / x.now.pull_requests as f32).round() as u32)),
-    );
-    let turn = tile(
-        t,
-        "turn",
-        "Average turn",
-        now.and_then(|n| n.avg_turn_ms()).map(span).unwrap_or_else(|| "–".into()),
-        "From the agent starting on a message to its reply".into(),
-        longer(now.and_then(|n| n.avg_turn_ms()), before.and_then(|b| b.avg_turn_ms())),
-    );
-    let waited = tile(
-        t,
-        "waited",
-        "Waited on you",
-        now.and_then(|n| n.avg_wait_ms()).map(span).unwrap_or_else(|| "–".into()),
-        match now.map(|n| n.approvals_answered) {
-            Some(0) | None => "No approvals answered".into(),
-            Some(1) => "For the 1 approval you answered".into(),
-            Some(n) => format!("On average, for {n} approvals"),
-        },
-        longer(now.and_then(|n| n.avg_wait_ms()), before.and_then(|b| b.avg_wait_ms())),
-    );
-    let worked = tile(
-        t,
-        "worked",
-        "Agents worked",
-        now.filter(|n| n.turns > 0).map(|n| span(n.turn_ms)).unwrap_or_else(|| "–".into()),
-        match now.map(|n| n.turns) {
-            Some(0) | None => "No turns finished".into(),
-            Some(1) => "In 1 turn".into(),
-            Some(n) => format!("Across {n} turns"),
-        },
-        longer(now.filter(|n| n.turns > 0).map(|n| n.turn_ms), before.filter(|b| b.turns > 0).map(|b| b.turn_ms)),
-    );
-    let tiles = row().key("home-tiles").w_full().gap(10.0).flex_wrap().items_stretch().child(sessions).child(prs).child(turn).child(waited).child(worked);
+    let sessions = sessions_tile(t, st, now, before, than);
+    let prs = prs_tile(t, st, now, before, than);
+    let worked = agent_time_tile(t, now, before, than);
+    let waited = waited_tile(t, now, before, than);
+
+    let tiles = row().key("home-tiles").w_full().gap(10.0).flex_wrap().items_stretch().child(sessions).child(prs).child(worked).child(waited);
     col().key("home-numbers").w_full().gap(10.0).child(head).child(tiles)
 }
 
-/// One number: what it is, the number, what it is made of, and how it compares.
-fn tile(t: &Theme, key: &str, title: &str, value: String, detail: String, compare: Option<String>) -> El {
+/// Base shell for a top KPI tile.
+fn tile_card(t: &Theme, key: &str, a11y: String, tip: Option<String>) -> El {
     let mut c = card(t)
         .key(format!("home-tile-{key}"))
         .grow(1.0)
-        .min_w(150.0)
-        .w(150.0)
-        .px(14.0)
-        .py(12.0)
-        .gap(4.0)
-        .label(format!("{title}: {value}. {detail}"))
-        .child(t.small(title))
-        .child(text(value).font(TextStyle::new(26.0, 600.0).lh(30.0)).color(t.text))
-        .child(t.small(detail).wrap_anywhere());
-    if let Some(l) = compare {
-        c = c.child(t.faint(l).wrap_anywhere());
+        .min_w(185.0)
+        .w(185.0)
+        .px(15.0)
+        .py(13.0)
+        .gap(11.0)
+        .justify_between()
+        .label(a11y);
+    if let Some(h) = tip {
+        c = c.help(h);
     }
     c
+}
+
+/// Hero number inside a KPI tile.
+fn hero_value(t: &Theme, value: String) -> El {
+    text(value).font(TextStyle::new(26.0, 600.0).lh(28.0)).color(t.text)
+}
+
+/// Compact rounded pill badge (e.g. "5 live", "76% merged", "100% ok").
+fn badge_pill(label: String, fg: Color, bg: Color, dot: Option<Color>) -> El {
+    let mut p = row().px(7.0).py(2.0).gap(5.0).center_y().radius(999.0).fill(bg);
+    if let Some(c) = dot {
+        p = p.child(el().size(6.0, 6.0).radius(3.0).fill(c));
+    }
+    p.child(text(label).font(TextStyle::new(11.0, MEDIUM).lh(14.0)).color(fg))
+}
+
+/// Compact directional delta chip ("↑ 1", "↑ 5h 37m", "↓ 13s").
+fn delta_chip(label: String, fg: Color, bg: Color, tip: String) -> El {
+    row()
+        .px(6.0)
+        .py(2.0)
+        .center_y()
+        .radius(5.0)
+        .fill(bg)
+        .help(tip)
+        .child(text(label).font(TextStyle::new(11.0, MEDIUM).lh(14.0)).color(fg))
+}
+
+/// Thin proportional segmented bar (e.g. ended/live/failed or merged/open/closed).
+fn segmented_bar(segments: &[(u32, Color)]) -> El {
+    let total: u32 = segments.iter().map(|(n, _)| *n).sum();
+    let mut bar = row().w_full().h(5.0).gap(2.0).radius(3.0).clip_rounded(3.0);
+    if total == 0 {
+        return bar.fill(Color::WHITE.alpha(0.08));
+    }
+    for (n, color) in segments {
+        if *n > 0 {
+            bar = bar.child(el().grow(*n as f32).min_w(3.0).h_full().fill(*color));
+        }
+    }
+    bar
+}
+
+/// Small colored dot + label pair for compact legends.
+fn dot_item(t: &Theme, color: Color, label: String, ink: Option<Color>) -> El {
+    row()
+        .gap(4.0)
+        .center_y()
+        .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+        .child(text(label).font(t.font_small()).color(ink.unwrap_or(t.text2)))
+}
+
+fn sessions_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, before: Option<&StatsPeriod>, than: &str) -> El {
+    let val = now.map(|n| n.sessions.to_string()).unwrap_or_else(|| "–".into());
+    let live = st.map(|x| x.sessions_live).unwrap_or(0);
+    let ended = st.map(|x| x.sessions_ended).unwrap_or(0);
+    let failed = st.map(|x| x.sessions_failed).unwrap_or(0);
+
+    let mut head = row().w_full().gap(6.0).center_y().justify_between().child(t.small("Sessions"));
+    if live > 0 {
+        head = head.child(badge_pill(format!("{live} live"), t.ok, t.ok.alpha(0.13), Some(t.ok)));
+    }
+
+    let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
+    if let (Some(n), Some(b)) = (now, before) {
+        let (chip, tip) = match n.sessions.cmp(&b.sessions) {
+            std::cmp::Ordering::Greater => (format!("↑ {}", n.sessions - b.sessions), format!("Up {} from {than} ({})", n.sessions - b.sessions, b.sessions)),
+            std::cmp::Ordering::Less => (format!("↓ {}", b.sessions - n.sessions), format!("Down {} from {than} ({})", b.sessions - n.sessions, b.sessions)),
+            std::cmp::Ordering::Equal => ("=".into(), format!("Same as {than} ({})", b.sessions)),
+        };
+        hero = hero.child(delta_chip(chip, t.text2, Color::WHITE.alpha(0.07), tip));
+    }
+
+    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(ended, t.accent), (live, t.ok), (failed, t.danger)]));
+    let sub = if st.is_none() {
+        t.small("Counting…")
+    } else if ended + live + failed == 0 {
+        t.small("None started")
+    } else if failed > 0 {
+        row()
+            .gap(6.0)
+            .center_y()
+            .child(t.small(format!("{ended} ended")))
+            .child(t.faint("·"))
+            .child(text(format!("{failed} failed")).font(t.font_small()).color(t.danger))
+    } else {
+        t.small(format!("{ended} ended · 0 failed"))
+    };
+    foot = foot.child(sub);
+
+    let tip = st.map(|x| format!("{} sessions: {} ended, {} live, {} failed", x.now.sessions, x.sessions_ended, x.sessions_live, x.sessions_failed));
+    tile_card(t, "sessions", format!("Sessions: {val}. {ended} ended, {live} live, {failed} failed"), tip).child(head).child(hero).child(foot)
+}
+
+fn prs_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, before: Option<&StatsPeriod>, than: &str) -> El {
+    let total = now.map(|n| n.pull_requests).unwrap_or(0);
+    let val = now.map(|n| n.pull_requests.to_string()).unwrap_or_else(|| "–".into());
+    let merged = st.map(|x| x.prs_merged).unwrap_or(0);
+    let open = st.map(|x| x.prs_open).unwrap_or(0);
+    let closed = st.map(|x| x.prs_closed).unwrap_or(0);
+    let unknown = st.map(|x| x.prs_unknown).unwrap_or(0);
+    let pct = if total > 0 { Some((merged as f32 * 100.0 / total as f32).round() as u32) } else { None };
+
+    let mut head = row().w_full().gap(6.0).center_y().justify_between().child(t.small("Pull requests"));
+    if let Some(p) = pct {
+        head = head.child(badge_pill(format!("{p}% merged"), t.accent_text, t.accent.alpha(0.16), None));
+    }
+
+    let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
+    if let (Some(n), Some(b)) = (now, before) {
+        if n.pull_requests != b.pull_requests {
+            let (chip, fg, bg, tip) = if n.pull_requests > b.pull_requests {
+                let d = n.pull_requests - b.pull_requests;
+                (format!("↑ {d}"), t.accent_text, t.accent.alpha(0.16), format!("Up {d} from {than} ({})", b.pull_requests))
+            } else {
+                let d = b.pull_requests - n.pull_requests;
+                (format!("↓ {d}"), t.text2, Color::WHITE.alpha(0.07), format!("Down {d} from {than} ({})", b.pull_requests))
+            };
+            hero = hero.child(delta_chip(chip, fg, bg, tip));
+        }
+    }
+
+    let closed_ink = Color::WHITE.alpha(0.32);
+    let unknown_ink = Color::WHITE.alpha(0.18);
+    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(merged, t.accent), (open, t.ok), (closed, closed_ink), (unknown, unknown_ink)]));
+    let legend = if st.is_none() {
+        t.small("Counting…")
+    } else if total == 0 {
+        t.small("None opened")
+    } else {
+        let mut r = row().w_full().gap(10.0).center_y().flex_wrap();
+        if merged > 0 {
+            r = r.child(dot_item(t, t.accent, merged.to_string(), None));
+        }
+        if open > 0 {
+            r = r.child(dot_item(t, t.ok, format!("{open} open"), None));
+        }
+        if closed > 0 {
+            r = r.child(dot_item(t, closed_ink, closed.to_string(), None));
+        }
+        if unknown > 0 {
+            r = r.child(dot_item(t, unknown_ink, format!("{unknown}?"), None));
+        }
+        r
+    };
+    foot = foot.child(legend);
+
+    let tip = st.map(|_| {
+        let mut parts = vec![format!("{merged} merged"), format!("{open} open"), format!("{closed} closed")];
+        if unknown > 0 {
+            parts.push(format!("{unknown} unchecked"));
+        }
+        format!("{total} pull requests: {}", parts.join(" · "))
+    });
+    tile_card(t, "prs", format!("Pull requests: {val}. {merged} merged, {open} open, {closed} closed"), tip).child(head).child(hero).child(foot)
+}
+
+fn agent_time_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPeriod>, than: &str) -> El {
+    let worked_ms = now.filter(|n| n.turns > 0).map(|n| n.turn_ms);
+    let prev_worked_ms = before.filter(|b| b.turns > 0).map(|b| b.turn_ms);
+    let val = worked_ms.map(span).unwrap_or_else(|| "–".into());
+    let turns = now.map(|n| n.turns).unwrap_or(0);
+    let avg = now.and_then(|n| n.avg_turn_ms());
+    let prev_avg = before.and_then(|b| b.avg_turn_ms());
+
+    let mut head = row().w_full().gap(6.0).center_y().justify_between().child(t.small("Agent time"));
+    if let (Some(a), Some(b)) = (worked_ms, prev_worked_ms) {
+        let (chip, fg, bg, tip) = if (a - b).abs() < 1000 {
+            ("=".into(), t.text2, Color::WHITE.alpha(0.07), format!("Same as {than} ({})", span(b)))
+        } else if a > b {
+            (format!("↑ {}", span(a - b)), t.accent_text, t.accent.alpha(0.16), format!("Up {} from {than} ({})", span(a - b), span(b)))
+        } else {
+            (format!("↓ {}", span(b - a)), t.text2, Color::WHITE.alpha(0.07), format!("Down {} from {than} ({})", span(b - a), span(b)))
+        };
+        head = head.child(delta_chip(chip, fg, bg, tip));
+    }
+
+    let hero = row().w_full().center_y().child(hero_value(t, val.clone()));
+
+    let mut foot = row().w_full().gap(6.0).pt(7.0).center_y().justify_between().border_sides([1.0, 0.0, 0.0, 0.0], Color::WHITE.alpha(0.07));
+    if let (Some(avg_ms), true) = (avg, turns > 0) {
+        let turn_word = if turns == 1 { "turn" } else { "turns" };
+        let left = row()
+            .gap(4.0)
+            .center_y()
+            .child(t.small(format!("{turns} {turn_word} ·")))
+            .child(text(span(avg_ms)).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.text));
+        foot = foot.child(left);
+        if let Some(prev) = prev_avg {
+            if (avg_ms - prev).abs() >= 1000 {
+                let (d, color, tip) = if avg_ms < prev {
+                    (format!("↓ {}", span(prev - avg_ms)), t.ok, format!("Average turn {} faster than {than} ({})", span(prev - avg_ms), span(prev)))
+                } else {
+                    (format!("↑ {}", span(avg_ms - prev)), t.warn, format!("Average turn {} slower than {than} ({})", span(avg_ms - prev), span(prev)))
+                };
+                foot = foot.child(text(d).font(TextStyle::new(t.fs_small, MEDIUM)).color(color).help(tip));
+            }
+        }
+    } else {
+        foot = foot.child(t.small(if now.is_some() { "No turns finished" } else { "Counting…" }));
+    }
+
+    let tip = match avg {
+        Some(a) => Some(format!("Total agent work across {turns} turns. Average turn: {} (from starting on a message to its reply).", span(a))),
+        None => Some("Total time agents spent working, from starting on a message to its reply.".into()),
+    };
+    tile_card(t, "worked", format!("Agent time: {val}. {turns} turns"), tip).child(head).child(hero).child(foot)
+}
+
+fn waited_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPeriod>, than: &str) -> El {
+    let avg = now.and_then(|n| n.avg_wait_ms());
+    let prev = before.and_then(|b| b.avg_wait_ms());
+    let val = avg.map(span).unwrap_or_else(|| "–".into());
+    let answered = now.map(|n| n.approvals_answered).unwrap_or(0);
+
+    let mut head = row().w_full().gap(6.0).center_y().justify_between().child(t.small("Waited on you"));
+    if answered > 0 {
+        let word = if answered == 1 { "reply" } else { "replies" };
+        head = head.child(t.faint(format!("{answered} {word}")));
+    }
+
+    let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
+    if let (Some(a), Some(b)) = (avg, prev) {
+        let (chip, fg, bg, tip) = if (a - b).abs() < 1000 {
+            ("=".into(), t.text2, Color::WHITE.alpha(0.07), format!("Same as {than} ({})", span(b)))
+        } else if a < b {
+            (format!("↓ {}", span(b - a)), t.ok, t.ok.alpha(0.13), format!("{} faster than {than} ({})", span(b - a), span(b)))
+        } else {
+            (format!("↑ {}", span(a - b)), t.warn, t.warn.alpha(0.15), format!("{} slower than {than} ({})", span(a - b), span(b)))
+        };
+        hero = hero.child(delta_chip(chip, fg, bg, tip));
+    }
+
+    // 5-step response speed gauge: faster waits light fewer green bars, slower waits rise into amber.
+    let (lit, gauge_color) = match avg {
+        None => (0usize, t.ok),
+        Some(ms) if ms < 10_000 => (1, t.ok),
+        Some(ms) if ms < 30_000 => (2, t.ok),
+        Some(ms) if ms < 90_000 => (3, t.accent),
+        Some(ms) if ms < 300_000 => (4, t.warn),
+        Some(_) => (5, t.warn),
+    };
+    let mut gauge = row().w_full().h(5.0).gap(3.0);
+    for i in 0..5 {
+        gauge = gauge.child(el().grow(1.0).h_full().radius(3.0).fill(if i < lit { gauge_color } else { Color::WHITE.alpha(0.09) }));
+    }
+    let foot_label = if now.is_none() {
+        "Counting…"
+    } else if answered == 0 {
+        "No approvals answered"
+    } else {
+        "Avg approval response"
+    };
+    let foot = col().w_full().gap(6.0).child(gauge).child(t.small(foot_label));
+
+    let tip = Some(if answered == 0 {
+        "Average time approvals waited for your answer.".into()
+    } else {
+        format!("Average wait for you to answer {answered} approval request{}.", if answered == 1 { "" } else { "s" })
+    });
+    tile_card(t, "waited", format!("Waited on you: {val}. {answered} replies"), tip).child(head).child(hero).child(foot)
 }
 
 // ---- Sessions per day, by agent, approvals ------------------------------------------------
@@ -508,7 +721,25 @@ fn card_head(t: &Theme, title: &str, note: String) -> El {
 
 fn chart(s: &App, t: &Theme) -> El {
     const PLOT_H: f32 = 96.0;
-    let c = card(t).key("home-chart").grow(1.5).min_w(300.0).w(300.0).padding(14.0).gap(10.0).child(card_head(t, "Sessions started per day", format!("last {CHART_DAYS} days")));
+    let range = s.stats_range;
+    let split_week = range == Range::Week;
+    let head = if split_week {
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(t.strong("Sessions per day").grow(1.0))
+            .child(
+                row()
+                    .gap(10.0)
+                    .center_y()
+                    .child(row().gap(4.0).center_y().child(el().size(7.0, 7.0).radius(2.0).fill(t.accent.alpha(0.32))).child(t.faint("Prior 7d")))
+                    .child(row().gap(4.0).center_y().child(el().size(7.0, 7.0).radius(2.0).fill(t.accent)).child(t.small("Last 7d"))),
+            )
+    } else {
+        card_head(t, "Sessions per day", format!("last {CHART_DAYS} days"))
+    };
+    let c = card(t).key("home-chart").grow(1.45).min_w(300.0).w(300.0).padding(15.0).gap(10.0).child(head);
     let Some(st) = s.stats.as_ref().filter(|x| !x.daily.is_empty()) else {
         return c.child(col().w_full().h(PLOT_H + 30.0).center().child(t.small(if s.stats.is_some() { "No days to show" } else { "Counting…" })));
     };
@@ -517,16 +748,48 @@ fn chart(s: &App, t: &Theme) -> El {
     let now = now_ms();
     let offset = utc_offset_ms(now);
     let today = day_start(now);
-    // The tallest day and today carry their number; the rest say it on hover.
+    let split_at = if split_week && n >= 14 { n - 7 } else if range == Range::Today { n - 1 } else { 0 };
+    // Label the overall peak, the active-week peak (if different), and today.
     let tallest = st.daily.iter().position(|v| *v == max && max > 0);
-    let mut plot = row().key("home-bars").w_full().h(PLOT_H + 16.0).gap(if n > 20 { 2.0 } else { 6.0 }).items_end().border_sides([0.0, 0.0, 1.0, 0.0], Color::WHITE.alpha(0.12));
+    let active_tallest = if split_week && split_at > 0 {
+        let active_max = st.daily[split_at..].iter().copied().max().unwrap_or(0);
+        (active_max > 0).then(|| st.daily[split_at..].iter().position(|v| *v == active_max).map(|idx| split_at + idx)).flatten()
+    } else {
+        None
+    };
+
+    let mut plot = row().key("home-bars").w_full().h(PLOT_H + 18.0).gap(if n > 20 { 2.0 } else { 6.0 }).items_end().border_sides([0.0, 0.0, 1.0, 0.0], Color::WHITE.alpha(0.12));
+    if max > 0 {
+        let avg = st.daily.iter().map(|&v| v as f32).sum::<f32>() / n as f32;
+        if avg > 0.0 {
+            let avg_y = (avg / max as f32 * PLOT_H).clamp(4.0, PLOT_H - 12.0);
+            plot = plot.child(
+                col()
+                    .pin(Some(0.0), None, Some(0.0), Some(avg_y))
+                    .items_end()
+                    .gap(2.0)
+                    .child(text(format!("avg {avg:.1}")).font(TextStyle::new(10.0, 400.0).lh(12.0)).color(t.text3))
+                    .child(el().w_full().h(1.0).fill(Color::WHITE.alpha(0.14))),
+            );
+        }
+    }
     for (i, v) in st.daily.iter().copied().enumerate() {
         let day = today - (n - 1 - i) as i64 * DAY_MS;
-        let date = if i + 1 == n { "Today".to_string() } else { day_label(day, offset) };
-        let bar = if v == 0 {
-            el().w_full().h(2.0).fill(Color::WHITE.alpha(0.18))
+        let is_today = i + 1 == n;
+        let in_window = i >= split_at;
+        let date = if is_today { "Today".to_string() } else { day_label(day, offset) };
+        let bar_h = if v == 0 { 2.0 } else { (v as f32 / max as f32 * PLOT_H).max(4.0) };
+        let mut bar = el().w_full().h(bar_h);
+        bar = if v == 0 {
+            bar.fill(Color::WHITE.alpha(if in_window { 0.18 } else { 0.09 }))
+        } else if is_today {
+            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent.alpha(0.68)).border_sides([1.0, 1.0, 0.0, 1.0], t.accent_text)
+        } else if !in_window {
+            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent.alpha(if Some(i) == tallest { 0.36 } else { 0.28 }))
+        } else if Some(i) == active_tallest {
+            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent_text)
         } else {
-            el().w_full().h((v as f32 / max as f32 * PLOT_H).max(4.0)).corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent)
+            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent)
         };
         let mut one = col()
             .key(format!("home-bar-{i}"))
@@ -538,8 +801,9 @@ fn chart(s: &App, t: &Theme) -> El {
             .gap(2.0)
             .label(format!("{date}: {v} session{}", if v == 1 { "" } else { "s" }))
             .help(format!("{date}: {v} session{}", if v == 1 { "" } else { "s" }));
-        if v > 0 && (Some(i) == tallest || i + 1 == n) {
-            one = one.child(text(v.to_string()).font(TextStyle::new(10.0, 400.0).lh(12.0)).color(t.text));
+        if v > 0 && (Some(i) == tallest || Some(i) == active_tallest || is_today) {
+            let ink = if is_today || in_window { t.text } else { t.text2 };
+            one = one.child(text(v.to_string()).font(TextStyle::new(10.0, if is_today { 600.0 } else { 400.0 }).lh(12.0)).color(ink));
         }
         plot = plot.child(one.child(bar));
     }
@@ -548,53 +812,106 @@ fn chart(s: &App, t: &Theme) -> El {
     if n >= 7 {
         axis = axis.child(t.faint(day_label(today - (n as i64 / 2) * DAY_MS, offset)));
     }
-    c.child(plot).child(axis.child(t.faint("Today")))
+    c.child(plot).child(axis.child(t.small("Today")))
 }
 
 fn by_agent(s: &App, t: &Theme) -> El {
-    let mut c = card(t).key("home-agents").grow(1.0).min_w(220.0).w(220.0).padding(14.0).gap(10.0).child(card_head(t, "By agent", "sessions · average turn".into()));
+    let mut c = card(t).key("home-agents").grow(1.0).min_w(220.0).w(220.0).padding(15.0).gap(12.0).child(card_head(t, "By agent", "sessions · avg turn".into()));
     let agents = s.stats.as_ref().map(|x| x.agents.as_slice()).unwrap_or_default();
     if agents.is_empty() {
         return c.child(t.small(if s.stats.is_some() { "No sessions in this period" } else { "Counting…" }));
     }
     let most = agents.iter().map(|a| a.sessions).max().unwrap_or(1).max(1);
-    for a in agents {
+    let soft_blue = if t.mac() { t.accent.alpha(0.58) } else { t.accent_text };
+    let palette = [t.accent, t.ok, soft_blue, t.ok.alpha(0.55)];
+    for (idx, a) in agents.iter().enumerate() {
+        let color = palette[idx % palette.len()];
         let avg = if a.turns > 0 { span(a.turn_ms / a.turns as i64) } else { "–".into() };
         let frac = (a.sessions as f32 / most as f32).clamp(0.0, 1.0);
         let mut track = row().w_full().h(6.0).radius(3.0).fill(Color::WHITE.alpha(0.07));
         if a.sessions > 0 {
-            track = track.child(el().w_frac(frac).min_w(6.0).h(6.0).radius(3.0).fill(t.accent));
+            track = track.child(el().w_frac(frac).min_w(6.0).h(6.0).radius(3.0).fill(color));
         }
+        let name = row()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(7.0)
+            .center_y()
+            .child(el().size(7.0, 7.0).radius(3.5).fill(color))
+            .child(t.label(a.agent.display_name()).grow(1.0).min_w(0.0).truncate());
+        let stats = row()
+            .gap(4.0)
+            .center_y()
+            .child(text(a.sessions.to_string()).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.text))
+            .child(t.small(format!("· {avg}")));
         c = c.child(
             col()
                 .key(format!("home-agent-{}", a.agent.as_str()))
                 .w_full()
-                .gap(5.0)
-                .child(row().w_full().gap(8.0).child(t.label(a.agent.display_name()).grow(1.0).truncate()).child(t.small(format!("{} · {avg}", a.sessions))))
+                .gap(6.0)
+                .child(row().w_full().gap(8.0).center_y().child(name).child(stats))
                 .child(track),
         );
     }
     c
 }
 
+/// Shorten noisy connector prefixes ("Supabase-Supermeme" -> "Supabase") while keeping the
+/// tool name intact; the full label stays on the row's hover tooltip.
+fn split_asked_label(label: &str) -> (Option<&str>, &str) {
+    match label.split_once(" · ") {
+        Some((prefix, tool)) => (Some(prefix.split('-').next().unwrap_or(prefix)), tool),
+        None => (None, label),
+    }
+}
+
 fn approvals(s: &App, t: &Theme) -> El {
     let now = s.stats.as_ref().map(|x| &x.now);
-    let note = match now {
-        Some(n) if n.approvals_answered > 0 => format!("{} asked · {}% approved", n.approvals_asked, (n.approvals_approved as f32 * 100.0 / n.approvals_answered as f32).round() as u32),
-        Some(n) => format!("{} asked", n.approvals_asked),
-        None => String::new(),
-    };
-    let mut c = card(t).key("home-approvals").grow(1.0).min_w(220.0).w(220.0).padding(14.0).gap(8.0).child(card_head(t, "Approvals", note));
+    let mut head = row().w_full().gap(6.0).center_y().child(t.strong("Approvals").grow(1.0));
+    if let Some(n) = now {
+        head = head.child(t.small(n.approvals_asked.to_string()));
+        if n.approvals_answered > 0 {
+            let pct = (n.approvals_approved as f32 * 100.0 / n.approvals_answered as f32).round() as u32;
+            let (fg, bg) = if pct >= 85 { (t.ok, t.ok.alpha(0.13)) } else { (t.warn, t.warn.alpha(0.15)) };
+            head = head.child(badge_pill(format!("{pct}% ok"), fg, bg, None).help(format!("{} asked · {pct}% approved", n.approvals_asked)));
+        }
+    }
+    let c = card(t).key("home-approvals").grow(1.15).min_w(220.0).w(220.0).padding(15.0).gap(10.0).child(head);
     let asked = s.stats.as_ref().map(|x| x.asked_most.as_slice()).unwrap_or_default();
     if asked.is_empty() {
         return c.child(t.small(if s.stats.is_some() { "Nothing asked in this period" } else { "Counting…" }));
     }
-    c = c.child(t.small("Asked most often"));
+    let max = asked.iter().map(|a| a.count).max().unwrap_or(1).max(1);
+    let mut list = col().w_full().gap(5.0);
     for (i, a) in asked.iter().enumerate() {
-        let name = if a.code { text(a.label.clone()).font(TextStyle::new(t.fs_mono_small, 400.0).mono()).color(t.text) } else { t.label(a.label.clone()) };
-        c = c.child(row().key(format!("home-asked-{i}")).w_full().gap(8.0).center_y().child(name.grow(1.0).min_w(0.0).truncate()).child(t.small(a.count.to_string())));
+        let frac = (a.count as f32 / max as f32).clamp(0.08, 1.0);
+        let (prefix, main) = split_asked_label(&a.label);
+        let main_el = if a.code || prefix.is_some() {
+            text(main.to_string()).font(TextStyle::new(t.fs_mono_small, 400.0).mono()).color(t.text)
+        } else {
+            t.label(main.to_string())
+        };
+        let mut label_row = row().grow(1.0).min_w(0.0).gap(6.0).center_y();
+        if let Some(p) = prefix {
+            label_row = label_row.child(text(p.to_string()).font(TextStyle::new(t.fs_small - 0.5, 400.0)).color(t.text2));
+        }
+        label_row = label_row.child(main_el.grow(1.0).min_w(0.0).truncate());
+        let bar_row = row()
+            .key(format!("home-asked-{i}"))
+            .w_full()
+            .px(8.0)
+            .py(5.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .clip_rounded(6.0)
+            .help(format!("{}: {} request{}", a.label, a.count, if a.count == 1 { "" } else { "s" }))
+            .child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(frac).radius(6.0).fill(t.accent.alpha(0.14)))
+            .child(label_row)
+            .child(text(a.count.to_string()).font(TextStyle::new(t.fs_small, 600.0)).color(t.text));
+        list = list.child(bar_row);
     }
-    c
+    c.child(list)
 }
 
 #[cfg(test)]
@@ -635,5 +952,12 @@ mod tests {
         assert_eq!(Range::Week.since(now, 100 * DAY_MS), Some(93 * DAY_MS + 5));
         assert_eq!(Range::Month.since(now, 100 * DAY_MS), Some(70 * DAY_MS + 5));
         assert_eq!(Range::All.since(now, 100 * DAY_MS), None);
+    }
+
+    #[test]
+    fn splits_connector_prefix_from_tool_name() {
+        assert_eq!(split_asked_label("Supabase-Supermeme · execute_sql"), (Some("Supabase"), "execute_sql"));
+        assert_eq!(split_asked_label("nano · write_html"), (Some("nano"), "write_html"));
+        assert_eq!(split_asked_label("git_fetch"), (None, "git_fetch"));
     }
 }
