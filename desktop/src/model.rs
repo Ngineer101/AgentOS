@@ -4158,7 +4158,13 @@ impl App {
 
     fn upsert_session(&mut self, s: Session) {
         match self.sessions.iter_mut().find(|x| x.session_id == s.session_id) {
-            Some(x) => *x = s,
+            Some(x) => {
+                // Ignore stale snapshots (e.g. a `session.create` reply arriving after
+                // a newer `session.changed` notification already advanced the session).
+                if s.last_seq >= x.last_seq {
+                    *x = s;
+                }
+            }
             None => self.sessions.push(s),
         }
         self.mark_seen(false);
