@@ -1,0 +1,16 @@
+desktop/src/model.rs
+  h_7320bc3eb8eb87 4161-4167
+desktop/src/tests/ui_interactions.rs
+  h_7320bc3eb8eb87 89-118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "471a083fd55c999355153005e5fcb6298cb13446",
+  "prompts": {},
+  "humans": {
+    "h_7320bc3eb8eb87": {
+      "author": "ngineer101 <ngineer101@users.noreply.github.com>"
+    }
+  }
+}
