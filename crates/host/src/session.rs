@@ -138,7 +138,7 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 enum StartMode {
     New,
     Resume,
-    Fork(ForkStart),
+    Fork(Box<ForkStart>),
 }
 
 struct ForkStart {
@@ -601,7 +601,7 @@ impl SessionManager {
             files: p.files,
             checkpoint: checkpoint_pair,
         };
-        self.spawn_actor(s.clone(), ws, StartMode::Fork(fork_start));
+        self.spawn_actor(s.clone(), ws, StartMode::Fork(Box::new(fork_start)));
         Ok(s)
     }
 

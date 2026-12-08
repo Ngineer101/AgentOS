@@ -161,7 +161,7 @@ final class CoreTests: XCTestCase {
             HostEvent(sessionId: "s", seq: 2, type: EventKind.agentMessage, payload: .object(["text": .string("reply 1")]), ts: 20),
             HostEvent(sessionId: "s", seq: 3, type: EventKind.sessionCursor, payload: .object([
                 "cursor_id": .string("cur_1"),
-                "cutoff_seq": .int(2),
+                "cutoff_seq": .number(2),
                 "can_fork": .bool(true),
                 "has_checkpoint": .bool(true),
             ]), ts: 30),
