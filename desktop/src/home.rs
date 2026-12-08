@@ -11,6 +11,7 @@ use crate::model::{App, Screen};
 use crate::view::{now_ms, pr_color, unread_glyph, when_label};
 use agenthost_proto::methods as m;
 use agenthost_proto::*;
+use rune::color::hex;
 use rune::{col, el, icon, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use std::time::{Duration, Instant};
 
@@ -430,6 +431,17 @@ fn numbers(s: &App, t: &Theme) -> El {
     col().key("home-numbers").w_full().gap(10.0).child(head).child(tiles)
 }
 
+/// Calmer emerald-teal green for the Home stat tiles (less neon than `t.ok`, which stays
+/// crisp for small icons like the open-PR glyph in "Needs you").
+fn stat_green(t: &Theme) -> Color {
+    hex("#38a883").unwrap_or(t.ok)
+}
+
+/// Slightly lighter sage-emerald for pill and delta text on dark tile surfaces.
+fn stat_green_text(t: &Theme) -> Color {
+    hex("#63c2a2").unwrap_or(t.ok)
+}
+
 /// Base shell for a top KPI tile.
 fn tile_card(t: &Theme, key: &str, a11y: String, tip: Option<String>) -> El {
     let mut c = card(t)
@@ -504,9 +516,11 @@ fn sessions_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, befor
     let ended = st.map(|x| x.sessions_ended).unwrap_or(0);
     let failed = st.map(|x| x.sessions_failed).unwrap_or(0);
 
+    let green = stat_green(t);
+    let green_text = stat_green_text(t);
     let mut head = row().w_full().gap(6.0).center_y().justify_between().child(t.small("Sessions"));
     if live > 0 {
-        head = head.child(badge_pill(format!("{live} live"), t.ok, t.ok.alpha(0.13), Some(t.ok)));
+        head = head.child(badge_pill(format!("{live} live"), green_text, green.alpha(0.14), Some(green)));
     }
 
     let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
@@ -519,7 +533,7 @@ fn sessions_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, befor
         hero = hero.child(delta_chip(chip, t.text2, Color::WHITE.alpha(0.07), tip));
     }
 
-    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(ended, t.accent), (live, t.ok), (failed, t.danger)]));
+    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(ended, t.accent), (live, green), (failed, t.danger)]));
     let sub = if st.is_none() {
         t.small("Counting…")
     } else if ended + live + failed == 0 {
@@ -568,9 +582,10 @@ fn prs_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, before: Op
         }
     }
 
+    let green = stat_green(t);
     let closed_ink = Color::WHITE.alpha(0.32);
     let unknown_ink = Color::WHITE.alpha(0.18);
-    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(merged, t.accent), (open, t.ok), (closed, closed_ink), (unknown, unknown_ink)]));
+    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(merged, t.accent), (open, green), (closed, closed_ink), (unknown, unknown_ink)]));
     let legend = if st.is_none() {
         t.small("Counting…")
     } else if total == 0 {
@@ -581,7 +596,7 @@ fn prs_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, before: Op
             r = r.child(dot_item(t, t.accent, merged.to_string(), None));
         }
         if open > 0 {
-            r = r.child(dot_item(t, t.ok, format!("{open} open"), None));
+            r = r.child(dot_item(t, green, format!("{open} open"), None));
         }
         if closed > 0 {
             r = r.child(dot_item(t, closed_ink, closed.to_string(), None));
@@ -637,7 +652,7 @@ fn agent_time_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPe
         if let Some(prev) = prev_avg {
             if (avg_ms - prev).abs() >= 1000 {
                 let (d, color, tip) = if avg_ms < prev {
-                    (format!("↓ {}", span(prev - avg_ms)), t.ok, format!("Average turn {} faster than {than} ({})", span(prev - avg_ms), span(prev)))
+                    (format!("↓ {}", span(prev - avg_ms)), stat_green_text(t), format!("Average turn {} faster than {than} ({})", span(prev - avg_ms), span(prev)))
                 } else {
                     (format!("↑ {}", span(avg_ms - prev)), t.warn, format!("Average turn {} slower than {than} ({})", span(avg_ms - prev), span(prev)))
                 };
@@ -667,23 +682,25 @@ fn waited_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPeriod
         head = head.child(t.faint(format!("{answered} {word}")));
     }
 
+    let green = stat_green(t);
+    let green_text = stat_green_text(t);
     let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
     if let (Some(a), Some(b)) = (avg, prev) {
         let (chip, fg, bg, tip) = if (a - b).abs() < 1000 {
             ("=".into(), t.text2, Color::WHITE.alpha(0.07), format!("Same as {than} ({})", span(b)))
         } else if a < b {
-            (format!("↓ {}", span(b - a)), t.ok, t.ok.alpha(0.13), format!("{} faster than {than} ({})", span(b - a), span(b)))
+            (format!("↓ {}", span(b - a)), green_text, green.alpha(0.14), format!("{} faster than {than} ({})", span(b - a), span(b)))
         } else {
             (format!("↑ {}", span(a - b)), t.warn, t.warn.alpha(0.15), format!("{} slower than {than} ({})", span(a - b), span(b)))
         };
         hero = hero.child(delta_chip(chip, fg, bg, tip));
     }
 
-    // 5-step response speed gauge: faster waits light fewer green bars, slower waits rise into amber.
+    // 5-step response speed gauge: faster waits light fewer calm green bars, slower waits rise into amber.
     let (lit, gauge_color) = match avg {
-        None => (0usize, t.ok),
-        Some(ms) if ms < 10_000 => (1, t.ok),
-        Some(ms) if ms < 30_000 => (2, t.ok),
+        None => (0usize, green),
+        Some(ms) if ms < 10_000 => (1, green),
+        Some(ms) if ms < 30_000 => (2, green),
         Some(ms) if ms < 90_000 => (3, t.accent),
         Some(ms) if ms < 300_000 => (4, t.warn),
         Some(_) => (5, t.warn),
@@ -823,7 +840,8 @@ fn by_agent(s: &App, t: &Theme) -> El {
     }
     let most = agents.iter().map(|a| a.sessions).max().unwrap_or(1).max(1);
     let soft_blue = if t.mac() { t.accent.alpha(0.58) } else { t.accent_text };
-    let palette = [t.accent, t.ok, soft_blue, t.ok.alpha(0.55)];
+    let green = stat_green(t);
+    let palette = [t.accent, green, soft_blue, green.alpha(0.55)];
     for (idx, a) in agents.iter().enumerate() {
         let color = palette[idx % palette.len()];
         let avg = if a.turns > 0 { span(a.turn_ms / a.turns as i64) } else { "–".into() };
@@ -872,7 +890,8 @@ fn approvals(s: &App, t: &Theme) -> El {
         head = head.child(t.small(n.approvals_asked.to_string()));
         if n.approvals_answered > 0 {
             let pct = (n.approvals_approved as f32 * 100.0 / n.approvals_answered as f32).round() as u32;
-            let (fg, bg) = if pct >= 85 { (t.ok, t.ok.alpha(0.13)) } else { (t.warn, t.warn.alpha(0.15)) };
+            let green = stat_green(t);
+            let (fg, bg) = if pct >= 85 { (stat_green_text(t), green.alpha(0.14)) } else { (t.warn, t.warn.alpha(0.15)) };
             head = head.child(badge_pill(format!("{pct}% ok"), fg, bg, None).help(format!("{} asked · {pct}% approved", n.approvals_asked)));
         }
     }
