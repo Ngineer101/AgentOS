@@ -25,7 +25,7 @@ use agenthost_proto::jsonrpc::RpcError;
 use agenthost_proto::*;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -183,7 +183,7 @@ fn pick_agent(ctx: &Ctx, ws: &Workspace) -> Option<(AgentKind, Option<String>)> 
             }
         }
     }
-    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Opencode, AgentKind::Antigravity] {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Opencode, AgentKind::Cursor, AgentKind::Antigravity] {
         if usable(kind, None) {
             return Some((kind, None));
         }
@@ -254,8 +254,7 @@ async fn execute(
     }
 
     let prompt = build_prompt(&pages, &transcripts, &legacy);
-    let answer = run_agent(ctx, ws, agent_kind, profile_id, &prompt).await?;
-    let plan = parse_plan(&answer)?;
+    let plan = run_agent(ctx, ws, agent_kind, profile_id, &prompt).await?;
 
     let existing_slugs: HashSet<String> = pages.iter().map(|p| p.slug.clone()).collect();
     let ops = validate_plan(&plan, &existing_slugs);
@@ -458,13 +457,10 @@ pub enum RawOp {
 /// Parse the consolidator's JSON answer (tolerating prose or markdown fences around it).
 pub fn parse_plan(answer: &str) -> Result<ConsolidationPlan> {
     let trimmed = answer.trim();
-    let start = trimmed.find('{').ok_or_else(|| anyhow!("no JSON object in consolidation answer"))?;
-    let end = trimmed.rfind('}').ok_or_else(|| anyhow!("unterminated JSON object in consolidation answer"))?;
-    if end < start {
-        return Err(anyhow!("malformed JSON bounds in consolidation answer"));
+    if trimmed.is_empty() {
+        return Err(anyhow!("consolidation agent returned an empty answer"));
     }
-    let val: Value = serde_json::from_str(&trimmed[start..=end])
-        .map_err(|e| anyhow!("invalid JSON in consolidation answer: {e}"))?;
+    let val = extract_plan_json(trimmed)?;
     let summary = val["summary"].as_str().unwrap_or_default().trim().to_string();
     let mut operations = vec![];
     if let Some(arr) = val["operations"].as_array() {
@@ -486,6 +482,120 @@ pub fn parse_plan(answer: &str) -> Result<ConsolidationPlan> {
         }
     }
     Ok(ConsolidationPlan { summary, operations })
+}
+
+fn preview(s: &str, max: usize) -> String {
+    let single: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    cut(&single, max)
+}
+
+fn is_plan_object(v: &Value) -> bool {
+    v.as_object().is_some_and(|o| o.get("operations").and_then(Value::as_array).is_some())
+}
+
+/// Extract the JSON plan object from a consolidation answer, tolerating prose,
+/// markdown fences, and unrelated `{...}` snippets in earlier reasoning.
+fn extract_plan_json(trimmed: &str) -> Result<Value> {
+    let mut last_parse_err: Option<String> = None;
+
+    // 1. Check fenced code blocks from last to first (agents often put the final
+    //    JSON answer in the last ```json ... ``` fence).
+    for block in extract_fenced_blocks(trimmed).into_iter().rev() {
+        let b = block.trim();
+        if !b.starts_with('{') {
+            continue;
+        }
+        match serde_json::from_str::<Value>(b) {
+            Ok(v) if is_plan_object(&v) => return Ok(v),
+            Ok(_) => last_parse_err = Some("JSON object missing \"operations\" array".into()),
+            Err(e) => last_parse_err = Some(e.to_string()),
+        }
+    }
+
+    // 2. Try the outermost `{ ... }` span.
+    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        if end >= start {
+            match serde_json::from_str::<Value>(&trimmed[start..=end]) {
+                Ok(v) if is_plan_object(&v) => return Ok(v),
+                Ok(_) => last_parse_err = Some("JSON object missing \"operations\" array".into()),
+                Err(e) => last_parse_err = Some(e.to_string()),
+            }
+        }
+    } else {
+        return Err(anyhow!(
+            "no JSON object in consolidation answer (got: {})",
+            preview(trimmed, 160)
+        ));
+    }
+
+    // 3. Fall back to scanning balanced top-level `{ ... }` spans from last to
+    //    first, in case prose before the JSON contained braces.
+    for candidate in balanced_json_objects(trimmed).into_iter().rev() {
+        match serde_json::from_str::<Value>(candidate) {
+            Ok(v) if is_plan_object(&v) => return Ok(v),
+            Ok(_) => last_parse_err = Some("JSON object missing \"operations\" array".into()),
+            Err(e) => last_parse_err = Some(e.to_string()),
+        }
+    }
+
+    let detail = last_parse_err.unwrap_or_else(|| "unterminated JSON object".into());
+    Err(anyhow!(
+        "invalid JSON in consolidation answer: {detail} (got: {})",
+        preview(trimmed, 160)
+    ))
+}
+
+fn extract_fenced_blocks(s: &str) -> Vec<&str> {
+    let mut blocks = vec![];
+    let mut rest = s;
+    while let Some(open) = rest.find("```") {
+        let after_open = &rest[open + 3..];
+        let Some(nl) = after_open.find('\n') else { break };
+        let body_start = &after_open[nl + 1..];
+        let Some(close) = body_start.find("```") else { break };
+        blocks.push(&body_start[..close]);
+        rest = &body_start[close + 3..];
+    }
+    blocks
+}
+
+fn balanced_json_objects(s: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut depth = 0usize;
+    let mut start = None;
+    let mut in_string = false;
+    let mut escape = false;
+    for (i, ch) in s.char_indices() {
+        if in_string {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' if depth > 0 => in_string = true,
+            '{' => {
+                if depth == 0 {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(st) = start.take() {
+                        out.push(&s[st..=i]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Validate and sanitize every operation in a parsed plan, dropping anything
@@ -559,15 +669,21 @@ impl ProxyHooks for ConsolidateNet {
     }
 }
 
+/// Follow-up prompt sent in the same ACP session if the first reply didn't
+/// contain a parseable JSON plan.
+const JSON_RETRY_PROMPT: &str = "Your previous reply did not contain a valid JSON object matching the required schema. \
+    Do not use any tools. Respond now with ONLY the single JSON object:\n\
+    {\"summary\": \"One short line describing what changed (or 'No changes needed')\", \"operations\": []}";
+
 /// Launch a short-lived, read-only ACP agent for `ws`, send `prompt`, and
-/// collect its final text response.
+/// return the parsed [`ConsolidationPlan`].
 async fn run_agent(
     ctx: &Arc<Ctx>,
     ws: &Workspace,
     agent_kind: AgentKind,
     profile_id: Option<&str>,
     prompt: &str,
-) -> Result<String> {
+) -> Result<ConsolidationPlan> {
     let run_id = new_id("mcon");
     let temp_dir = ctx.cfg.runtime_dir.join(format!("consolidate-{run_id}"));
     std::fs::create_dir_all(&temp_dir)?;
@@ -581,8 +697,31 @@ async fn run_agent(
     }
     let _cleanup = TempCleanup(temp_dir.clone());
 
-    let profile = profile_id.and_then(|id| ctx.store.profile_get(id).ok().flatten());
-    let mut spec: AgentSpec = agents::spec_for(agent_kind, profile.as_ref(), &ctx.cfg);
+    let profiles = ctx.store.profile_list().unwrap_or_default();
+    let profile = profile_id.and_then(|id| profiles.iter().find(|p| p.profile_id == id));
+    let mut spec: AgentSpec = agents::spec_for(agent_kind, profile, &ctx.cfg);
+    spec.other_logins = profiles
+        .iter()
+        .filter(|p| Some(p.profile_id.as_str()) != profile_id)
+        .map(|p| PathBuf::from(&p.config_dir))
+        .collect();
+    if let Some((rel, content)) = spec.host_xdg_config {
+        let dir = temp_dir.with_extension("cfg");
+        let file = dir.join(rel);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&file, content)?;
+        spec.env.push(("XDG_CONFIG_HOME".into(), dir.display().to_string()));
+    }
+    if let Some((var, rel, content)) = spec.host_config_file {
+        let file = temp_dir.with_extension("cfg").join(rel);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&file, content)?;
+        spec.env.push((var.into(), file.display().to_string()));
+    }
     if spec.kind == AgentKind::Codex {
         let wrapper = temp_dir.with_extension("codex");
         agents::write_codex_wrapper(
@@ -632,9 +771,10 @@ async fn drive_acp(
     cwd: &str,
     prompt: &str,
     deadline: tokio::time::Instant,
-) -> Result<String> {
+) -> Result<ConsolidationPlan> {
     let mut answer = String::new();
-    let init = call_pumping(conn, incoming, "initialize", acp::initialize_params(), &mut answer, deadline).await?;
+    let mut tool_kinds: HashMap<String, String> = HashMap::new();
+    let init = call_pumping(conn, incoming, "initialize", acp::initialize_params(), &mut answer, &mut tool_kinds, deadline).await?;
     let version = init["protocolVersion"].as_i64().unwrap_or(-1);
     if version != acp::ACP_PROTOCOL_VERSION {
         return Err(anyhow!("ACP protocol mismatch: {version}"));
@@ -645,23 +785,118 @@ async fn drive_acp(
             .map(|m| m.iter().any(|x| x["id"] == method))
             .unwrap_or(false);
         if offered {
-            let _ = call_pumping(conn, incoming, "authenticate", json!({"methodId": method}), &mut answer, deadline).await?;
+            let _ = call_pumping(conn, incoming, "authenticate", json!({"methodId": method}), &mut answer, &mut tool_kinds, deadline).await?;
         }
     }
     let mut new_params = json!({"cwd": cwd, "mcpServers": []});
     if let Some(m) = &spec.session_meta {
         new_params["_meta"] = m.clone();
     }
-    let created = call_pumping(conn, incoming, "session/new", new_params, &mut answer, deadline).await?;
+    let created = call_pumping(conn, incoming, "session/new", new_params, &mut answer, &mut tool_kinds, deadline).await?;
     let acp_id = created["sessionId"]
         .as_str()
         .ok_or_else(|| anyhow!("session/new returned no sessionId"))?
         .to_string();
 
+    if let Some(mode) = &spec.session_mode {
+        let _ = call_pumping(
+            conn,
+            incoming,
+            "session/set_mode",
+            json!({"sessionId": acp_id, "modeId": mode}),
+            &mut answer,
+            &mut tool_kinds,
+            deadline,
+        )
+        .await
+        .map_err(|e| anyhow!("could not switch consolidation agent to mode {mode}: {e}"))?;
+    }
+
     answer.clear();
     let p = json!({"sessionId": acp_id, "prompt": [{"type": "text", "text": prompt}]});
-    let _ = call_pumping(conn, incoming, "session/prompt", p, &mut answer, deadline).await?;
-    Ok(answer)
+    let resp = call_pumping(conn, incoming, "session/prompt", p, &mut answer, &mut tool_kinds, deadline).await?;
+    let stop_reason = resp["stopReason"].as_str().unwrap_or("");
+    if matches!(stop_reason, "cancelled" | "refusal") {
+        return Err(early_stop_error(stop_reason, &answer));
+    }
+    let first_err = match parse_plan(&answer) {
+        Ok(plan) => return Ok(plan),
+        Err(e) => e,
+    };
+
+    tracing::warn!(
+        agent = spec.kind.as_str(),
+        stop_reason,
+        answer = %preview(&answer, 500),
+        "consolidation turn 1 was not valid JSON ({first_err}); retrying once"
+    );
+
+    // Give the agent one quick JSON-only follow-up in the same session if it
+    // replied in prose (or got cut off) and we still have budget left.
+    if deadline.saturating_duration_since(tokio::time::Instant::now()) >= Duration::from_secs(10) {
+        answer.clear();
+        let retry = json!({"sessionId": acp_id, "prompt": [{"type": "text", "text": JSON_RETRY_PROMPT}]});
+        if let Ok(resp2) = call_pumping(conn, incoming, "session/prompt", retry, &mut answer, &mut tool_kinds, deadline).await {
+            let stop2 = resp2["stopReason"].as_str().unwrap_or("");
+            if !matches!(stop2, "cancelled" | "refusal") {
+                match parse_plan(&answer) {
+                    Ok(plan) => return Ok(plan),
+                    Err(e2) => {
+                        tracing::warn!(
+                            agent = spec.kind.as_str(),
+                            stop_reason = stop2,
+                            answer = %preview(&answer, 500),
+                            "consolidation JSON follow-up failed: {e2}"
+                        );
+                        return Err(e2);
+                    }
+                }
+            }
+        }
+    }
+
+    Err(first_err)
+}
+
+fn early_stop_error(stop_reason: &str, answer: &str) -> anyhow::Error {
+    let trimmed = answer.trim();
+    if trimmed.is_empty() {
+        anyhow!("consolidation agent stopped early ({stop_reason})")
+    } else {
+        anyhow!("consolidation agent stopped early ({stop_reason}): {}", preview(trimmed, 160))
+    }
+}
+
+fn is_subagent_chunk(u: &Value) -> bool {
+    u["_meta"]["claudeCode"]["parentToolUseId"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty())
+}
+
+/// Decide the ACP permission response for a consolidation tool call.
+///
+/// The consolidation process already runs in [`sandbox::policy_for_readonly`],
+/// where the workspace is read-only and network egress is limited to model
+/// hosts. Mutating tool kinds are rejected via `reject_once` (never
+/// `cancelled`, which aborts the whole turn); read/search/execute/untyped tools
+/// are allowed so agents like Codex (which inspect repos via shell commands)
+/// can complete their turn.
+fn permission_outcome(params: &Value, tool_kinds: &HashMap<String, String>) -> Value {
+    let tc = &params["toolCall"];
+    let kind = tc["kind"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            tc["toolCallId"]
+                .as_str()
+                .and_then(|id| tool_kinds.get(id).map(String::as_str))
+        })
+        .unwrap_or("");
+    if matches!(kind, "edit" | "delete" | "move") {
+        acp::auto_reject_outcome(params)
+    } else {
+        acp::auto_allow_outcome(params)
+    }
 }
 
 async fn call_pumping(
@@ -670,6 +905,7 @@ async fn call_pumping(
     method: &str,
     params: Value,
     answer: &mut String,
+    tool_kinds: &mut HashMap<String, String>,
     deadline: tokio::time::Instant,
 ) -> Result<Value> {
     let mut rx = conn.request(method, params).await?;
@@ -685,19 +921,25 @@ async fn call_pumping(
                     Some(Incoming::Notification(n)) => {
                         if n.method == "session/update" {
                             let u = &n.params["update"];
-                            if u["sessionUpdate"] == "agent_message_chunk" {
-                                answer.push_str(&acp::content_text(&u["content"]));
+                            match u["sessionUpdate"].as_str().unwrap_or("") {
+                                "agent_message_chunk" if !is_subagent_chunk(u) => {
+                                    answer.push_str(&acp::content_text(&u["content"]));
+                                }
+                                "tool_call" | "tool_call_update" => {
+                                    if let (Some(id), Some(kind)) = (
+                                        u["toolCallId"].as_str(),
+                                        u["kind"].as_str().filter(|s| !s.is_empty()),
+                                    ) {
+                                        tool_kinds.insert(id.to_string(), kind.to_string());
+                                    }
+                                }
+                                _ => {}
                             }
                         }
                     }
                     Some(Incoming::Request(req)) => {
                         if req.method == "session/request_permission" {
-                            let kind = req.params["toolCall"]["kind"].as_str().unwrap_or("");
-                            let outcome = if matches!(kind, "read" | "search" | "think") {
-                                acp::auto_allow_outcome(&req.params)
-                            } else {
-                                json!({"outcome": {"outcome": "cancelled"}})
-                            };
+                            let outcome = permission_outcome(&req.params, tool_kinds);
                             let _ = conn.respond(req.id, Ok(outcome)).await;
                         } else {
                             let err = RpcError::new(
@@ -785,5 +1027,72 @@ mod tests {
         let plan = parse_plan(r#"{"summary":"No changes needed","operations":[]}"#).unwrap();
         let ops = validate_plan(&plan, &HashSet::new());
         assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn parse_plan_handles_braces_in_prose_and_reports_diagnostics() {
+        // Stray braces in earlier prose before a fenced JSON block should not break parsing.
+        let with_braces = r#"Checked `format!("{x}")` and config `{"debug": true}` in the repo.
+```json
+{"summary": "Nothing to add", "operations": []}
+```"#;
+        let plan = parse_plan(with_braces).unwrap();
+        assert_eq!(plan.summary, "Nothing to add");
+        assert!(plan.operations.is_empty());
+
+        // Unfenced JSON object after an unrelated JSON snippet should pick the plan object.
+        let unfenced = r#"Saw {"error": "none"} earlier. Final plan: {"summary": "OK", "operations": []}"#;
+        let plan = parse_plan(unfenced).unwrap();
+        assert_eq!(plan.summary, "OK");
+
+        // Empty answer gives a clear error.
+        let err = parse_plan("   \n  ").unwrap_err().to_string();
+        assert!(err.contains("empty answer"), "{err}");
+
+        // Plain prose without JSON includes a preview of what the agent replied.
+        let err = parse_plan("Nothing timeless to add from these sessions.").unwrap_err().to_string();
+        assert!(err.contains("no JSON object"), "{err}");
+        assert!(err.contains("Nothing timeless"), "{err}");
+
+        // An unrelated JSON object without an `operations` array is rejected rather than silently succeeding.
+        let err = parse_plan(r#"{"error": "rate limited"}"#).unwrap_err().to_string();
+        assert!(err.contains("operations"), "{err}");
+    }
+
+    #[test]
+    fn permission_outcome_allows_readonly_and_rejects_edits_without_cancelling() {
+        let opts = json!([
+            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "reject", "name": "Reject", "kind": "reject_once"}
+        ]);
+        let mut tool_kinds = HashMap::new();
+        tool_kinds.insert("edit-1".into(), "edit".into());
+
+        // Execute and untyped tool calls are allowed inside the read-only sandbox.
+        let exec = permission_outcome(
+            &json!({"toolCall": {"toolCallId": "e1", "kind": "execute"}, "options": opts}),
+            &tool_kinds,
+        );
+        assert_eq!(exec, json!({"outcome": {"outcome": "selected", "optionId": "allow"}}));
+
+        let untyped = permission_outcome(
+            &json!({"toolCall": {"toolCallId": "u1"}, "options": opts}),
+            &tool_kinds,
+        );
+        assert_eq!(untyped, json!({"outcome": {"outcome": "selected", "optionId": "allow"}}));
+
+        // Explicit edit kind is rejected via reject_once, never cancelled.
+        let edit = permission_outcome(
+            &json!({"toolCall": {"toolCallId": "w1", "kind": "edit"}, "options": opts}),
+            &tool_kinds,
+        );
+        assert_eq!(edit, json!({"outcome": {"outcome": "selected", "optionId": "reject"}}));
+
+        // Omitted kind falls back to the kind recorded from the earlier tool_call update.
+        let edit_fallback = permission_outcome(
+            &json!({"toolCall": {"toolCallId": "edit-1"}, "options": opts}),
+            &tool_kinds,
+        );
+        assert_eq!(edit_fallback, json!({"outcome": {"outcome": "selected", "optionId": "reject"}}));
     }
 }

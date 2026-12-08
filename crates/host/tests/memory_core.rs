@@ -280,3 +280,40 @@ async fn auto_consolidates_after_threshold_substantive_sessions_and_supports_rev
     assert!(after.brief.is_none());
     assert!(after.topics.is_empty());
 }
+
+#[tokio::test]
+async fn consolidation_handles_tool_permissions_and_retries_prose_reply() {
+    let dir = tempdir();
+    let host = open(dir.path());
+
+    let sid = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
+    until(&host, &sid, "idle", |s, _| s.state == SessionState::Idle).await;
+    send(&host, &sid, "p1", "consolidate-test: prose-then-json");
+    until(&host, &sid, "turn 1", |_, ev| turns(ev) == 1).await;
+    send(&host, &sid, "p2", "thanks");
+    until(&host, &sid, "turn 2", |_, ev| turns(ev) == 2).await;
+    host.sessions.end(&sid).await.unwrap();
+    assert_eq!(pages(&host, "ws_a", None).pending_sessions, 1);
+
+    let triggered = memories::consolidate(
+        &host.ctx,
+        &MemoryConsolidateParams { workspace_id: "ws_a".into() },
+    )
+    .unwrap();
+    assert!(triggered.started);
+
+    let deadline = tokio::time::Instant::now() + T;
+    loop {
+        let res = pages(&host, "ws_a", None);
+        if res.brief.is_some() && !res.consolidating && res.pending_sessions == 0 {
+            assert!(res.last_error.is_none(), "unexpected error: {:?}", res.last_error);
+            assert!(res.brief.as_ref().unwrap().body.contains("Retried after prose and permissions"));
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "consolidation did not succeed: {res:#?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

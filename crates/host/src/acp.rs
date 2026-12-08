@@ -252,6 +252,17 @@ pub fn initialize_params() -> Value {
 
 /// Pick the option that allows a tool call once (or always, if that is all there is).
 pub fn auto_allow_outcome(params: &Value) -> Value {
+    pick_outcome(params, &["allow_once", "allow_always"])
+}
+
+/// Pick the option that rejects a tool call once (or always, if that is all
+/// there is) without cancelling the turn. Falls back to `cancelled` only when
+/// the agent offers no reject option.
+pub fn auto_reject_outcome(params: &Value) -> Value {
+    pick_outcome(params, &["reject_once", "reject_always"])
+}
+
+fn pick_outcome(params: &Value, preferred_kinds: &[&str]) -> Value {
     let options = params["options"].as_array().cloned().unwrap_or_default();
     let pick = |kind: &str| {
         options
@@ -260,7 +271,7 @@ pub fn auto_allow_outcome(params: &Value) -> Value {
             .and_then(|o| o["optionId"].as_str())
             .map(str::to_string)
     };
-    match pick("allow_once").or_else(|| pick("allow_always")) {
+    match preferred_kinds.iter().find_map(|k| pick(k)) {
         Some(id) => json!({"outcome": {"outcome": "selected", "optionId": id}}),
         None => json!({"outcome": {"outcome": "cancelled"}}),
     }

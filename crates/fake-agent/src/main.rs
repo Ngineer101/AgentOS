@@ -426,6 +426,59 @@ async fn handle_request(
             }
             if text.starts_with("Consolidate workspace memory from these recent sessions.") {
                 let sessions_part = text.split_once("## Recent ended sessions").map(|(_, t)| t).unwrap_or_default();
+                if sessions_part.contains("consolidate-test: prose-then-json") {
+                    // Simulate an agent that runs a read-only shell command (`execute`),
+                    // attempts a disallowed `edit` (with kind only on `tool_call`), and
+                    // replies with plain prose on turn 1 before returning JSON on retry.
+                    agent
+                        .update(&sid, json!({"sessionUpdate":"tool_call","toolCallId":"c-exec","title":"git status","kind":"execute","status":"pending"}))
+                        .await;
+                    let exec_res = agent
+                        .request(
+                            "session/request_permission",
+                            json!({
+                                "sessionId": sid,
+                                "toolCall": {"toolCallId": "c-exec", "title": "git status", "kind": "execute"},
+                                "options": [
+                                    {"optionId":"allow","name":"Allow","kind":"allow_once"},
+                                    {"optionId":"reject","name":"Reject","kind":"reject_once"}
+                                ]
+                            }),
+                        )
+                        .await;
+                    let exec_allowed = exec_res
+                        .as_ref()
+                        .is_ok_and(|v| v["outcome"]["outcome"] == "selected" && v["outcome"]["optionId"] == "allow");
+                    if !exec_allowed {
+                        return Ok(json!({"stopReason": "cancelled"}));
+                    }
+
+                    agent
+                        .update(&sid, json!({"sessionUpdate":"tool_call","toolCallId":"c-edit","title":"edit file","kind":"edit","status":"pending"}))
+                        .await;
+                    let edit_res = agent
+                        .request(
+                            "session/request_permission",
+                            json!({
+                                "sessionId": sid,
+                                "toolCall": {"toolCallId": "c-edit", "title": "edit file"},
+                                "options": [
+                                    {"optionId":"allow","name":"Allow","kind":"allow_once"},
+                                    {"optionId":"reject","name":"Reject","kind":"reject_once"}
+                                ]
+                            }),
+                        )
+                        .await;
+                    let edit_rejected = edit_res
+                        .as_ref()
+                        .is_ok_and(|v| v["outcome"]["outcome"] == "selected" && v["outcome"]["optionId"] == "reject");
+                    if !edit_rejected {
+                        return Ok(json!({"stopReason": "cancelled"}));
+                    }
+
+                    say(agent, &sid, "I checked the repository and summarized the findings in prose.").await;
+                    return Ok(json!({"stopReason": "end_turn"}));
+                }
                 let mut brief_lines: Vec<String> = vec![];
                 let mut topic_ops: Vec<Value> = vec![];
                 for line in sessions_part.lines() {
@@ -469,6 +522,20 @@ async fn handle_request(
                 };
                 let resp = json!({"summary": summary, "operations": ops});
                 say(agent, &sid, &format!("```json\n{resp}\n```")).await;
+                return Ok(json!({"stopReason": "end_turn"}));
+            }
+            if text.starts_with("Your previous reply did not contain a valid JSON object") {
+                let resp = json!({
+                    "summary": "Retried after prose",
+                    "operations": [{
+                        "action": "upsert",
+                        "slug": "brief",
+                        "title": "Brief",
+                        "summary": "",
+                        "body": "- Retried after prose and permissions"
+                    }]
+                });
+                say(agent, &sid, &resp.to_string()).await;
                 return Ok(json!({"stopReason": "end_turn"}));
             }
             if fork {
