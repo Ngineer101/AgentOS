@@ -32,6 +32,7 @@
       <h2>Reference</h2>
       <ul>
         <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/relay-protocol.md">Relay protocol</a></li>
+        <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/workspace-memory.md">Workspace memory</a></li>
         <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/CONTRIBUTING.md">Contributing</a></li>
       </ul>
     </nav>
@@ -60,7 +61,7 @@
 <p>A laptop can drive your host too. Install the desktop app on its own, without a host, CLI or background service. It needs only <a href="https://rustup.rs">Rust</a>:</p>
 <pre><code><span class="p">$ </span>git clone https://github.com/Ngineer101/AgentOS.git &amp;&amp; cd AgentOS
 <span class="p">$ </span>scripts/install.sh --desktop-only</code></pre>
-<p>Open AgentOS, choose Pair with a Remote Host…, paste the link <code>agenthost device pair</code> prints on the host and compare the 6-digit code. The laptop reconnects at every launch. It gets sessions and approvals; workspaces, connectors, devices and automations stay managed on the host. Run the same command again to update the app.</p>
+<p>Open AgentOS, choose Pair with a Remote Host…, paste the link <code>agenthost device pair</code> prints on the host and compare the 6-digit code. The laptop reconnects at every launch. It gets sessions, approvals, notes, workspace memory and basic automations; workspaces, connectors, skills, devices, webhook automations, checks and host policy stay managed on the host. Run the same command again to update the app.</p>
 
 <h2 id="ios">Build the iPhone app</h2>
 <p>There is no App Store build. You need an Apple Silicon Mac with Xcode 15 or newer, <a href="https://rustup.rs">rustup</a> and <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a> (<code>brew install xcodegen</code>).</p>
@@ -69,29 +70,30 @@
 <span class="p">$ </span>xcodegen generate
 <span class="p">$ </span>open AgentHost.xcodeproj</code></pre>
 <p>Pick your team under Signing &amp; Capabilities, then run on your iPhone. The app needs iOS 17 or later.</p>
-<p class="note">The iPhone app has had the least testing of any part of the project. See <a href="https://github.com/Ngineer101/AgentOS/blob/main/ios/README.md">ios/README.md</a> for the details and known limits.</p>
+<p class="note">See <a href="https://github.com/Ngineer101/AgentOS/blob/main/ios/README.md">ios/README.md</a> for build details, push setup and known limits.</p>
 
 <h3 id="ios-does">What the app does</h3>
 <ul>
   <li>Follows sessions live and keeps the last transcript readable offline.</li>
-  <li>Sends prompts, typed or dictated, with photos and files attached.</li>
-  <li>Starts sessions in your workspaces and answers approvals.</li>
+  <li>Sends prompts, typed or dictated, with photos, files and <code>/</code> slash commands; resumes, forks, and edits prompts with rewind.</li>
+  <li>Starts sessions in your workspaces (or creates new project folders inside your project roots), switches session approval modes, and answers tool and network approvals.</li>
+  <li>Manages Notes, Workspace Memory, scheduled automations, and remote sign-in for Claude Code and OpenCode.</li>
   <li>Shows the host's screen when a task needs it, if the computer allows it.</li>
   <li>Optionally asks for Face ID each time you open it. The device's keys stay in the Keychain on that iPhone only.</li>
 </ul>
 
 <h2 id="notifications">Notifications</h2>
-<p>The app can notify you when a session needs your approval and, if you ask, when an agent finishes its turn or a session fails. Turn them on while pairing or under Settings → Notifications.</p>
+<p>The app can notify you when a session needs your approval and, if you ask, when an agent finishes its turn or a session fails. Turn them on while pairing or under Settings → Notifications. While you are active at the desktop app, the phone stays quiet automatically.</p>
 <p>What a notification says is encrypted to the phone. Apple and the relay see only "A session needs you".</p>
 <p>Notifications need the Push Notifications capability, which needs a <strong>paid Apple Developer account</strong>. Apple accepts notifications for an app only with the key of the team that signs it, so:</p>
 <ol>
-  <li>Create an APNs key at developer.apple.com (Certificates, Identifiers &amp; Profiles → Keys) and download the <code>.p8</code> file. It can be downloaded only once.</li>
+  <li>Create an APNs key at developer.apple.com (Certificates, Identifiers &amp; Profiles → Keys, configured for <strong>Sandbox &amp; Production</strong> and <strong>Team Scoped</strong>) and download the <code>.p8</code> file. It can be downloaded only once.</li>
   <li>Give it to your relay:
 <pre><code><span class="p">$ </span>cd relay
 <span class="p">$ </span>npx wrangler secret put APNS_KEY &lt; AuthKey_XXXXXXXXXX.p8
-<span class="p">$ </span>echo XXXXXXXXXX | npx wrangler secret put APNS_KEY_ID<span class="c">    # from the file name</span>
-<span class="p">$ </span>echo YOURTEAMID | npx wrangler secret put APNS_TEAM_ID
-<span class="p">$ </span>echo dev.agenthost.ios | npx wrangler secret put APNS_TOPIC<span class="c">    # the app's bundle id</span>
+<span class="p">$ </span>printf %s XXXXXXXXXX | npx wrangler secret put APNS_KEY_ID<span class="c">    # from the file name</span>
+<span class="p">$ </span>printf %s YOURTEAMID | npx wrangler secret put APNS_TEAM_ID
+<span class="p">$ </span>printf %s dev.agenthost.ios | npx wrangler secret put APNS_TOPIC<span class="c">    # the app's bundle id</span>
 <span class="p">$ </span>npx wrangler deploy</code></pre></li>
   <li>Phones paired through that relay then get notifications with nothing to set up on the host.</li>
 </ol>

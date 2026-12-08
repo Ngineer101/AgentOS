@@ -80,7 +80,7 @@
     <div class="groups">
       <ul class="group glass">
         <li><span class="tile "><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg></span><div><h3>Sandboxed sessions</h3><p>Bubblewrap and seccomp on Linux, Seatbelt on macOS. A session writes only its workspace and can't read your secrets or other agents' logins.</p></div></li>
-        <li><span class="tile "><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><div><h3>Network allow-list</h3><p>Each session reaches only its agent's provider and the hosts you allow for that workspace. Private addresses are refused.</p></div></li>
+        <li><span class="tile "><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><div><h3>Network allow-list</h3><p>Each session reaches only its agent's provider and the hosts you allow, and asks before reaching anything else. Private addresses are refused.</p></div></li>
         <li><span class="tile "><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/></svg></span><div><h3>Your credentials stay yours</h3><p>Pushing, pull requests, installing tools and MCP connectors go through the host, which shows you what will run and waits for your approval.</p></div></li>
       </ul>
       <ul class="group glass">
@@ -105,9 +105,9 @@
         <span class="review">Review</span>
       </div>
       <ul class="checks">
-        <li><strong>Approve from your phone.</strong> See the exact command and the agent's reason, then allow or deny it.</li>
-        <li><strong>Start and follow sessions.</strong> Type or dictate prompts, attach photos and files, read transcripts offline.</li>
-        <li><strong>Automate.</strong> Run a session on a schedule, or when a webhook such as a Sentry alert arrives.</li>
+        <li><strong>Approve from your phone.</strong> See the exact command, host or tool call and the agent's reason, then allow or deny it.</li>
+        <li><strong>Start and follow sessions.</strong> Type or dictate prompts, attach photos and files, manage notes and workspace memory, and read transcripts offline.</li>
+        <li><strong>Automate.</strong> Run a session on a schedule (with an optional check command), or when a webhook such as a Sentry alert arrives.</li>
         <li><strong>See the host's screen</strong> when a task needs a sign-in page or an approval in a browser.</li>
       </ul>
     </div>
@@ -161,7 +161,7 @@
     </div>
     <div class="group links glass">
       <a href="/docs/"><div><h3>Getting started</h3><p>Prerequisites, installing, updating and uninstalling, and running it without installing.</p></div><span class="chev"></span></a>
-      <a href="/docs/usage/"><div><h3>Using AgentOS</h3><p>Workspaces, quick tasks, several logins per agent, automations and webhooks.</p></div><span class="chev"></span></a>
+      <a href="/docs/usage/"><div><h3>Using AgentOS</h3><p>Workspaces, skills, workspace memory, model gateways, automations and webhooks.</p></div><span class="chev"></span></a>
       <a href="/docs/remote/"><div><h3>Remote access and iOS</h3><p>Deploying the relay, pairing a phone, building the app and turning on notifications.</p></div><span class="chev"></span></a>
       <a href="/docs/security/"><div><h3>Security model</h3><p>What the sandbox allows, what asks for approval, and what the relay can see.</p></div><span class="chev"></span></a>
     </div>

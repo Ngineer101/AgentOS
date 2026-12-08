@@ -17,7 +17,33 @@ agenthost voice download                      # local speech model for voice inp
 
 A workspace's `--profile` decides what its sessions may reach on the network
 besides the agent's own provider: any of `packages`, `github` and `web`
-(comma-separated), or `agent-only` for nothing else.
+(comma-separated), or `agent-only` for nothing else. When a session tries to
+reach another public host, the egress proxy pauses and asks you (on the
+desktop or your phone): approving lets that session reach it, and on the
+desktop you can also allow it permanently for the workspace. Local and private
+addresses are always refused.
+
+Useful session actions, from the apps or the CLI:
+
+```sh
+agenthost session resume <id>                 # start an ended, failed or archived session again with its conversation
+agenthost session fork <id>                   # branch into a new standalone session (--cursor <id>, --clean or --checkpoint)
+agenthost session btw <id> "Quick question"   # side question (/btw) without interrupting the turn
+agenthost session config <id>                 # show or change model, effort, fast mode
+```
+
+- **Approval modes** (per session, in the desktop or iPhone session menu):
+  **Ask** (default), **Ask less** (pushes and pull requests run without
+  asking; force-pushes still ask), or **Run everything** (host tools,
+  connectors and the browser run without asking except the host-level **Still
+  ask** guards — force-pushes and secret-reading commands by default, plus
+  optional tool installs — configured on the desktop). Automation runs ignore
+  session approval modes and follow their automation's own list.
+- **Edit and rewind**: in a live session on the desktop or iPhone, edit an
+  earlier message in place to rewind the conversation (and optionally restore
+  workspace files to their pre-turn git checkpoint) and send the replacement.
+- **Slash commands**: type `/` in the message box on the desktop or iPhone to
+  pick the agent's own commands and the session's enabled skills.
 
 Antigravity is a standalone binary, not one of the pinned tools: install it
 with `curl -fsSL https://antigravity.google/cli/install.sh | bash` (or set
@@ -126,23 +152,27 @@ needs starting again to list its models.
 ## Signing an agent in from your phone
 
 An agent's login runs out now and then, and its own login command wants a
-browser on the computer. For Claude Code you can do it from wherever you are:
+browser on the computer. For **Claude Code** and **OpenCode** you can sign in
+from wherever you are:
 
 - **iPhone:** Settings → Agents, tap the login (the ones with an arrow), or
-  tap **Sign In to Claude Code** under a session that failed for want of a
-  login. Open the sign-in page (it opens in Safari), sign in with the account
-  the host should use, copy the code the page ends with, come back and paste
-  it.
+  tap **Sign In** under a session that failed for want of a login. For Claude
+  Code, open the sign-in page in Safari, sign in, copy the code the page ends
+  with and paste it back. For OpenCode, open `https://opencode.ai/auth`, copy
+  an API key and paste it back.
 - **Desktop app:** Settings → Agents → **Sign In** (or **Sign In Again**).
-  At the computer the page opens in its browser and finishes by itself; the
-  panel takes a code too, for when the page shows one.
+  For Claude Code the page opens in your browser and finishes by itself (and
+  the panel takes a code too, for when the page shows one); for OpenCode it
+  asks for the API key.
 
-The host runs `claude auth login` (the Claude Code it installed, in the
-login's own config folder for a profile) and types the code into it. It waits
-ten minutes, keeps neither the page's address nor the code, and one sign-in
-per login runs at a time. A session that failed stays failed: start a new one
-after signing in. Other agents still need their login command run on the
-computer (`agenthost status` shows it).
+The host runs the agent's own login command (`claude auth login` for Claude
+Code, `opencode auth login opencode --standalone --method key` for OpenCode,
+in the login's own config folder for a profile) and types the code or key into
+it. It waits ten minutes, keeps neither the page's address nor the code/key,
+and one sign-in per login runs at a time. A session that failed stays failed:
+start a new one (or resume it) after signing in. Codex, Cursor and Antigravity
+still need their login command run on the computer (`agenthost status` shows
+it).
 
 ## Remote access
 
@@ -255,25 +285,35 @@ agenthost memory consolidate -w myapp                          # consolidate now
 
 Memory pages live on the host, next to your sessions, and never go into the
 repository. Agents with a memory of their own, like Claude Code, keep using
-it alongside.
-## Changes and files
+it alongside. See [docs/workspace-memory.md](workspace-memory.md) for the full
+design.
 
-In a session, the desktop app's right panel has two more tabs. **Changes**
-(the toolbar's button, ⇧⌘G or Ctrl+Shift+G) shows everything the session
-changed since its branch left the remote's main branch (`origin/main`,
-fetched first, so it doesn't matter if your local `main` is behind): commits,
-work it hasn't committed and new files, the same as a pull request from it
-would show. A repository without a remote compares with the branch your
-workspace has checked out.
-Switch between unified and split, fold a file by its header, and open a file
-from the button in its header. **Files** (⇧⌘E or Ctrl+Shift+E) is the
-session's whole folder: filter by name, double-click or press Return to read
-a file with its language's colours. Nothing here edits anything.
+## Changes, files and browser
 
-Both reload when the agent finishes a turn; Refresh asks again. A diff over
-4 MB leaves whole files out and says so, a file over 1 MB shows its first
-megabyte, and a binary file shows only its size. A session that isn't in a
-git repository (a quick task) has Files but no Changes.
+In a session, the desktop app's right panel has tabs for **Changes**, **Files**,
+**Browser**, **Terminal** and side questions (`/btw`).
+
+- **Changes** (⇧⌘G or Ctrl+Shift+G) shows everything the session changed since
+  its branch left the remote's main branch (`origin/main`, fetched first, so it
+  doesn't matter if your local `main` is behind): commits, work it hasn't
+  committed and new files, the same as a pull request from it would show. A
+  repository without a remote compares with the branch your workspace has
+  checked out. Switch between unified and split, fold a file by its header, and
+  open a file from the button in its header.
+- **Files** (⇧⌘E or Ctrl+Shift+E) is the session's whole folder: filter by
+  name, double-click or press Return to read a file with its language's
+  colours. Nothing here edits anything.
+- Both Changes and Files reload when the agent finishes a turn; Refresh asks
+  again. A diff over 4 MB leaves whole files out and says so, a file over 1 MB
+  shows its first megabyte, and a binary file shows only its size. A session
+  that isn't in a git repository (a quick task) has Files but no Changes. Both
+  work on paired desktops too.
+- **Browser** (⇧⌘B or Ctrl+Shift+B, local desktop only) is a per-workspace
+  Chromium driven by agents through the gateway's `agenthost__browser_*` tools
+  (including screen recordings sent back to your chat). Sign in to a site here
+  once and every session of that workspace shares it; its traffic goes through
+  an egress proxy enforcing the workspace's network rules. Set
+  `AGENTHOST_BROWSER` to pick a specific Chromium binary.
 
 ## Terminal
 

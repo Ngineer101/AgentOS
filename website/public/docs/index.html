@@ -32,6 +32,7 @@
       <h2>Reference</h2>
       <ul>
         <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/relay-protocol.md">Relay protocol</a></li>
+        <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/workspace-memory.md">Workspace memory</a></li>
         <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/CONTRIBUTING.md">Contributing</a></li>
       </ul>
     </nav>
@@ -44,7 +45,7 @@
 <h2 id="prerequisites">Prerequisites</h2>
 <ul>
   <li><a href="https://rustup.rs">Rust</a> 1.85 or newer, and Node 22 or newer.</li>
-  <li>The agent CLIs you want to use (Claude Code, Codex, OpenCode, Cursor), installed and logged in. AgentOS uses your existing logins and subscriptions.</li>
+  <li>The agent CLIs you want to use (Claude Code, Codex, OpenCode, Cursor, Antigravity), installed and logged in. AgentOS uses your existing logins and subscriptions.</li>
   <li>On Linux: <code>bubblewrap</code>, <code>socat</code> and <code>ripgrep</code>.</li>
 </ul>
 <p>On Ubuntu 24.04, unprivileged user namespaces must be allowed for bubblewrap:</p>
@@ -63,7 +64,7 @@
 <p>If <code>~/.local/bin</code> is not on your <code>PATH</code>, add it to use the CLI.</p>
 
 <h3 id="antigravity">Antigravity</h3>
-<p>Antigravity is a standalone binary, not one of the pinned tools. Install it yourself, then sign in once with the command <code>agenthost status</code> shows.</p>
+<p>Antigravity is a standalone binary, not one of the pinned tools. Install it yourself, then sign in once with the command <code>agenthost status</code> shows (on Linux, <code>DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent agy acp --login</code> so the login is kept in <code>~/.gemini/antigravity-cli</code> rather than the keyring, which sessions cannot reach).</p>
 <pre><code><span class="p">$ </span>curl -fsSL https://antigravity.google/cli/install.sh | bash</code></pre>
 
 <h2 id="first-session">Your first session</h2>

@@ -1,10 +1,13 @@
 # AgentOS for iOS
 
 A native SwiftUI app (iOS 17+) for following and steering an AgentOS host from
-your phone: pair with one host by QR code, read sessions, send prompts
-(with photos and files attached, or dictated), start a session in an
-existing workspace, answer MCP approvals, and (optionally) get a push
-notification when a session needs you.
+your phone: pair with one host by QR code, read sessions (live and offline),
+send prompts (typed or dictated, with photos, files, Markdown and `/` slash
+commands), resume, fork, or edit and rewind prompts, start sessions in
+existing or new project workspaces, manage Notes, Workspace Memory and
+Automations, answer tool and network approvals, switch session approval modes,
+sign Claude Code or OpenCode back in on the host, view the host's screen, and
+(optionally) get encrypted push notifications when a session needs you.
 
 All security-relevant protocol code (relay authentication, the Noise
 `XXpsk3` pairing and `IK` handshakes, framing, replay protection, JSON-RPC)
@@ -19,11 +22,12 @@ state and calls `RemoteClient.call(method:paramsJson:)`.
 | `project.yml` | XcodeGen project (the `.xcodeproj` is generated, not committed) |
 | `build-rust.sh` | Builds `crates/ffi` for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, makes `Frameworks/AgentHostFFI.xcframework`, regenerates the bindings |
 | `Generated/` | UniFFI output: `agenthost_ffi.swift` (compiled into the app), `agenthost_ffiFFI.h` and `module.modulemap` (packed into the XCFramework). Committed; regenerate after changing `crates/ffi` |
-| `AgentHost/App` | App entry, lock / privacy cover, `AppModel` (connection, sync, cache, outbox) |
-| `AgentHost/Core` | Protocol models, Keychain + Secure Enclave store, transcript model and cache |
+| `AgentHost/App` | App entry, lock / privacy cover, `AppModel` (split across `AppModel.swift` and feature extensions for agent files, agent sign-in, automations, images, memory, notes, push, and screen sharing) |
+| `AgentHost/Core` | Protocol models (`ProtocolModels`, `MemoryModels`, `NoteModels`, `AutomationModels`, `AgentLoginModels`, `PushModels`, `ScreenModels`), Keychain + Secure Enclave store, Markdown renderer, slash commands, transcript model and cache |
 | `Shared` | `PushCrypto.swift`, compiled into the app and the extension: the notification key in the shared Keychain group and the code that opens a notification's content |
 | `AgentHostNotifications` | Notification Service Extension (`dev.agenthost.ios.notifications`): decrypts each push before it is shown |
-| `AgentHost/Views` | The screens: Pair, Sessions, Session, New session (with the project folder picker), Approval, Settings, Notifications, Automations (list, detail with runs, editor; hosts on protocol 5). Dark only (`UIUserInterfaceStyle: Dark` plus `.preferredColorScheme(.dark)`), standard SwiftUI controls and system colours throughout, with iOS 26 Liquid Glass controls (`Glass.swift`: `.glassEffect`, `.glassProminent`, the bottom search toolbar) and a material look-alike on iOS 17–25; designs in the project's nano.design file |
+| `AgentHost/Views` | The screens: Pair, Sessions, `Session/` (`SessionView`, `TranscriptRows`, `ApprovalRow`, `ModelPickerSheet`, `ScrollPinning`, `SideQuestionsSheet`, `SubagentViews`), New session (with the project folder picker), Approval, Settings, Notifications, Automations, Notes, Memory (Brief + Topic Pages + History), Agent Sign-In, Host Screen viewer, Agent Files, Archived Sessions. Dark only (`UIUserInterfaceStyle: Dark` plus `.preferredColorScheme(.dark)`), standard SwiftUI controls and system colours throughout, with iOS 26 Liquid Glass controls (`Glass.swift`: `.glassEffect`, `.glassProminent`, the bottom search toolbar) and a material look-alike on iOS 17–25; designs in the project's nano.design file |
+| `AgentHostTests` | Swift unit tests (`CoreTests.swift`) and Rust↔Swift protocol contract tests (`ProtocolContractTests.swift` against `Fixtures/ios_contract.json`), run on macOS CI in `.github/workflows/ios.yml` |
 
 ## Building on a Mac
 
@@ -58,8 +62,14 @@ must be reachable from the phone.
 
 For screenshots, Debug builds take `-AgentHostDemo` (sample host, sessions,
 transcripts and an approval; no pairing, lock or network) and optionally
-`-AgentHostDemoScreen session|dictating|new|new-login|picker|settings|archived|archived-session|pair|notifications|notifications-own-key|pair-notifications|pair-apns-key|automations|automation|automation-webhook|automation-new|files`
-(`App/DemoData.swift`; compiled out of Release builds):
+`-AgentHostDemoScreen <screen>` (see `DemoData.Screen` in `App/DemoData.swift`
+for the full list, including `sessions`, `session`, `dictating`, `new`,
+`new-login`, `picker`, `settings`, `archived`, `archived-session`, `pair`,
+`side`, `config`, `paste`, `quick`, `plain`, `btw`, `slash`, `subagents`,
+`screen`, `screen-picker`, `notifications`, `notifications-own-key`,
+`pair-notifications`, `pair-apns-key`, `automations`, `automation`,
+`automation-webhook`, `automation-new`, `notes`, `note`, `note-new`, `files`;
+compiled out of Release builds):
 
 ```sh
 xcrun simctl launch booted dev.agenthost.ios -AgentHostDemo -AgentHostDemoScreen session
@@ -131,24 +141,26 @@ layout.
 - **Collapsible workspaces**: a workspace's name is the first row of its card in the Sessions list (`WorkspaceRow`), small capitals with a chevron pointing down. Tapping it collapses the workspace: the session rows fold into that row and the name grows into a headline with a jump (keyframes, then a bouncy spring), above the session count and the most urgent status (Needs approval, Failed, Working, Your turn, Ended); a selection haptic plays. Collapsed workspaces are remembered on the phone (`@AppStorage("collapsedWorkspaces")`). While searching, every workspace shows its matches, and the name row has no chevron and can't be tapped.
 - One status vocabulary in the list and the session subtitle (`SessionStatus`): **Working** (created, starting, running; spinner), **Needs approval** (orange), **Failed** (red), **Your turn** (idle: the agent finished its turn; tint dot), **Ended** (grey). The session subtitle leaves out **Your turn**, showing only the branch or login.
 - **Archive**: swipe a session (or its context menu, or the Session "…" menu). A live session asks first, because `session.archive` ends it; an ended one is archived at once. Archived sessions leave the list and are no longer re-subscribed; `session.changed` with `archived_at` set or cleared moves them out of or back into the list. Settings → Archived Sessions lists them (`session.list {archived: true}`, loaded on demand, not cached), with search; a transcript opens read only with Unarchive (`session.unarchive`). On a host with protocol 20, Resume (`session.resume`) starts an archived, ended or failed session again with its conversation: in the archived transcript's bar, by swiping its row in Archived Sessions, and in place of the message box of a session that has ended. There is no Delete: the host's event log is append-only.
+- **Resume, Fork & Edit prompt**: Resume (`session.resume`, protocol 20) starts an archived, ended or failed session again with its conversation. Fork (`session.fork`, protocol 28) branches from the latest turn or an earlier message cursor with git file options. Editing an earlier prompt in a live session (`session.edit_prompt`, protocol 30) rewinds the conversation (and optionally restores workspace files) and submits the replacement.
+- **Approval modes, Notes, Memory & Agent sign-in**: switch per-session approval modes (`Ask`, `Ask less`, `Run everything`; protocol 22) in the session menu; manage Notes (protocol 9) and Workspace Memory (protocol 27: Brief, Topic Pages, History, Consolidate now); and sign Claude Code or OpenCode back in on the host from Settings → Agents or a failed session (protocols 17 and 25).
 - **Default login per workspace** (`Workspace.default_agent` / `default_profile_id`, set by the host on a workspace's first session): New Session preselects it and marks it "Default"; picking another login offers "Make default for <workspace>", which calls `workspace.set_default_agent` after the session starts. A login tapped in the sheet survives the sheet's refresh and its automatic Quick Task choice; only tapping another workspace applies that workspace's default. Workspaces are refreshed after every new session.
 
 ## What is verified
 
-- `cargo test -p agenthost-ffi`: pairing through the FFI API against a real
-  host and the dev relay (desktop confirms over the local socket, codes match),
-  `RemoteClient.connect`, `session.list`, a fake-agent session with streamed
-  `session.delta` and `event` notifications, idempotent prompt retry,
-  capability and not-found errors, resume after disconnect with no gaps or
-  duplicates, revocation (`on_closed` with 4401 in < 2.5 s, reconnect refused
-  with 4403), refused and reused pairing codes, and host offline (4404).
-- The C ABI through UniFFI-generated *Python* bindings against a real
-  `agenthostd` + dev relay: async functions, the async constructor, foreign
-  callback interfaces, typed errors and the closed callback (a manual smoke
-  test, not committed).
-- **Not verified:** anything in Swift, the XcodeGen project, `build-rust.sh`
-  on macOS (the iOS cross-compile, the XCFramework), Keychain and Secure
-  Enclave behaviour, the camera scanner, photo/file pickers, audio
-  recording, layout, and all of push notifications on the phone (APNs
-  registration, the Notification Service Extension, the shared Keychain
-  group, the entitlements and the provisioning-profile check).
+- **Rust FFI** (`cargo test -p agenthost-ffi`): pairing through the FFI API
+  against a real host and the dev relay (desktop confirms over the local
+  socket, codes match), `RemoteClient.connect`, `session.list`, a fake-agent
+  session with streamed `session.delta` and `event` notifications, idempotent
+  prompt retry, capability and not-found errors, resume after disconnect with
+  no gaps or duplicates, revocation (`on_closed` with 4401 in < 2.5 s,
+  reconnect refused with 4403), refused and reused pairing codes, and host
+  offline (4404).
+- **iOS CI** (`.github/workflows/ios.yml` on macOS): builds the Rust FFI
+  XCFramework (`build-rust.sh`), generates the Xcode project (`xcodegen
+  generate`), builds `AgentHost` for the iOS Simulator, and runs
+  `AgentHostTests` (`CoreTests` for transcript ordering, rewind, forking,
+  Markdown, slash commands, and `ProtocolContractTests` against
+  Rust-generated `ios_contract.json` fixtures).
+- **Hardware-only paths** (require a physical iPhone with a paid Developer
+  team): Secure Enclave ECIES wrapping, Face ID prompts, camera QR scanning,
+  and end-to-end APNs push delivery through the Notification Service Extension.

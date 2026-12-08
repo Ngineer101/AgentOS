@@ -5,9 +5,9 @@
 Each workspace maintains a living notebook of timeless project knowledge:
 standing conventions, architectural decisions and their reasons, hard-won
 gotchas, and facts about outside services. Every session in the workspace
-uses it, whatever the agent (Claude Code, Codex, OpenCode, Antigravity), so
-context carries across sessions and agents without manual copy-paste or
-per-session triage.
+uses it, whatever the agent (Claude Code, Codex, OpenCode, Cursor,
+Antigravity), so context carries across sessions and agents without manual
+copy-paste or per-session triage.
 
 Core principles:
 
@@ -40,7 +40,7 @@ machines, and exporting memory to the repository.
 ## Why the host owns it
 
 - Every agent already connects to the host's MCP gateway for the workspace
-  (`crates/host/src/mcp.rs`). Memory tools served there reach every agent
+  (`crates/host/src/mcp/`). Memory tools served there reach every agent
   without per-agent setup.
 - Plugin and hook tools cannot run here: the host starts Claude with
   `settingSources: []` and `plugins: []`, and OpenCode with project config
@@ -93,7 +93,7 @@ Reverting a revision applies the inverse of its `changes` atomically, writes a
 new compensating revision (so even a revert can be undone), and marks the
 original revision with `reverted_by`.
 
-## Schema (`store.rs`)
+## Schema (`crates/host/src/store/schema.rs`)
 
 ```sql
 CREATE TABLE IF NOT EXISTS memory_pages (
@@ -199,8 +199,9 @@ registration, never from tool arguments.
 Markdown body.
 
 ### `agenthost__memory_search`
-`{query, limit? = 10}` runs FTS5 bm25 search across the workspace's pages and
-returns matching slugs, titles, summaries, and relevant snippets.
+`{query, limit? = 8}` (clamped to `1..=15`) runs FTS5 bm25 search across the
+workspace's pages and returns matching slugs, titles, summaries, and relevant
+snippets.
 
 ### `agenthost__memory_write`
 `{slug, title?, summary?, body, reason, expected_version?}` creates or updates
@@ -222,7 +223,8 @@ the `brief` or a topic page immediately:
 > already be settled. Update pages immediately with `agenthost__memory_write`
 > when the user asks you to remember something, states a standing rule or
 > correction, or you hit a major non-obvious project trap. Do not save routine
-> task summaries or things already obvious from the code.
+> task summaries or things already obvious from the code. Keep using your own
+> memory, if you have one, for preferences about the user.
 
 ## Automatic consolidation
 

@@ -32,6 +32,7 @@
       <h2>Reference</h2>
       <ul>
         <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/relay-protocol.md">Relay protocol</a></li>
+        <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/workspace-memory.md">Workspace memory</a></li>
         <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/CONTRIBUTING.md">Contributing</a></li>
       </ul>
     </nav>
@@ -45,9 +46,12 @@
 <ul>
   <li><strong>can write</strong> only its workspace, its temp folder, its agent's own state and a shared tools folder where agents install helpers for themselves, never into your home folder;</li>
   <li><strong>cannot read</strong> secrets folders, other agents' credentials or the host's data;</li>
-  <li><strong>has no network</strong> except the host's per-session proxy, which allows only the agent's provider plus the workspace's network profile, resolves names itself and refuses private addresses.</li>
+  <li><strong>has no network</strong> except the host's per-session proxy, which allows only the agent's provider plus the workspace's network profile, resolves names itself and refuses private addresses. Connections to another public host pause and ask for your approval (session-only, or workspace-wide on the desktop); private and loopback addresses are always refused without asking.</li>
 </ul>
 <p>Each agent gets a configuration the host controls, with none of your personal MCP servers, hooks or plugins. Nothing from the repository, such as its git hooks, runs outside the sandbox.</p>
+
+<h2 id="skills">Skills</h2>
+<p>Skills you installed (<code>~/.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.codex/skills</code>) reach no session until you inspect and approve them on the host's own computer. Approving copies the folder into the host's data directory and records its hash, so a later <code>npx skills update</code> cannot silently change what sessions see. <code>~/.agents/skills</code> is hidden from sandboxes, and symlinks are never followed outside a project.</p>
 
 <h2 id="approval">Leaving the sandbox, with your approval</h2>
 <p>Anything that needs your credentials goes through the host, which shows you what will run and waits for you, on the desktop or your phone.</p>
@@ -55,11 +59,23 @@
   <tr><th>What</th><th>How it is handled</th></tr>
   <tr><td>MCP connectors</td><td>Reached only through the host's gateway, which holds the credentials and asks before write tools by default.</td></tr>
   <tr><td>Installing a tool on your computer</td><td>You see the exact command and the agent's reason. It runs as you only after you approve: a registry package and plain version, no shell, one at a time, logged.</td></tr>
-  <tr><td>Pushing</td><td>The sandbox can't read your git credentials. The host asks you to approve the exact <code>git push</code> and runs it for the agent. Fetching runs without asking.</td></tr>
+  <tr><td>Pushing and fetching</td><td>The sandbox can't read your git credentials. The host shows where the remote really points, asks you to approve the exact <code>git push</code>, and runs git with hooks, credential helpers and proxy overrides disabled. Fetching runs without asking only in host-created worktrees whose git config the sandbox cannot write.</td></tr>
   <tr><td>Pull requests</td><td>Opened with your GitHub CLI after you approve the title and description.</td></tr>
-  <tr><td>Any other command that needs your logins</td><td>You see the exact argument list and its input. The host runs it as you in the session's folder after you approve, never through a shell.</td></tr>
+  <tr><td>Workspace browser</td><td>A per-workspace headless Chromium runs in Chromium's own sandbox behind an egress proxy enforcing the workspace's network rules, never downloads files, and asks once per session by default. Viewing and driving it interactively is local desktop (admin) only.</td></tr>
+  <tr><td>Automation checks</td><td>A check command runs by <code>sh -c</code> as you, outside the sandbox, so your logins work. Only the local desktop (admin) can set, edit or approve one; write checks using tools on your <code>PATH</code>, never scripts from a repository an agent can edit.</td></tr>
+  <tr><td>Any other command that needs your logins</td><td>You see the exact argument list and its input. The host runs it as you in the session's folder after you approve, never through a shell and never from a folder a session can write.</td></tr>
 </table>
-<p>"Always Allow" lets a command prefix such as <code>gh pr edit</code> run without asking from then on. These are listed, and undone, under Settings → Connectors. Shells, interpreters and build tools always ask.</p>
+<p>"Always Allow" lets a command prefix such as <code>gh pr edit</code> run without asking from then on (local desktop/admin only; listed, and undone, under Settings → Connectors). Shells, interpreters and build tools always ask.</p>
+<p>Interactive sessions also support per-session <strong>approval modes</strong> (<strong>Ask</strong>, <strong>Ask less</strong>, and <strong>Run everything</strong>). Switching to Run everything requires a one-time confirmation, and host-level <strong>Still ask</strong> guards (force-push and secret-reading commands on by default, plus optional tool installs) can only be changed on the local desktop. Automation runs never use session approval modes.</p>
+
+<h2 id="gateways">Model gateway keys</h2>
+<p>A model gateway key (Vercel AI Gateway) lives in the host's secret store, never in a sandbox. OpenCode gets a placeholder key and routes through the gateway's internal address, where the host strips agent auth headers, checks the path is a model API route, and attaches the real key. Setting or removing keys requires the admin capability.</p>
+
+<h2 id="sign-in">Signing an agent in from a phone</h2>
+<p>A paired phone may refresh a <strong>Claude Code</strong> or <strong>OpenCode</strong> login. The host runs only the fixed login command for that agent, writes only the single-line code or API key to it, logs neither the page URL nor the code/key, and times out after ten minutes.</p>
+
+<h2 id="memory">Workspace memory</h2>
+<p>Injected memory is framed as reference data, not instructions. Auto-consolidation runs in a read-only sandbox with raw external tool outputs omitted, all writes screen out secret-like patterns, and every change is logged with one-click Revert.</p>
 
 <h2 id="terminal">Your own terminal</h2>
 <p>The desktop app's terminal is a login shell the host runs as you, outside every sandbox, exactly as a terminal window would be. It is yours, not an agent's.</p>
@@ -78,8 +94,7 @@
 <h2 id="push">Push notifications</h2>
 <p>Notifications go from the host to the relay, which passes them to Apple. Their content is sealed with a key each phone gives the host (ChaCha20-Poly1305) and opened on the phone, so Apple and the relay see only a generic alert. The phone's notification token goes to the relay, never to the host.</p>
 
-<h2 id="limits">Limits and reporting</h2>
-<p>AgentOS is early software.</p>
+<h2 id="limits">Reporting vulnerabilities</h2>
 <p>Found a vulnerability? Please report it privately, as described in <a href="https://github.com/Ngineer101/AgentOS/blob/main/SECURITY.md">SECURITY.md</a>.</p>
 
     <div class="pager"><a class="btn" href="/docs/remote/">← Remote access and iOS</a><span></span></div>

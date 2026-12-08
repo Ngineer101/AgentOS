@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Using AgentOS · AgentOS</title>
-<meta name="description" content="Workspaces, quick tasks, several logins per agent, automations and webhooks in AgentOS.">
+<meta name="description" content="Workspaces, sessions, skills, workspace memory, model gateways, browser, terminal, automations and webhooks in AgentOS.">
 <meta name="theme-color" content="#0b0d10">
 <meta property="og:title" content="Using AgentOS · AgentOS">
-<meta property="og:description" content="Workspaces, quick tasks, several logins per agent, automations and webhooks in AgentOS.">
+<meta property="og:description" content="Workspaces, sessions, skills, workspace memory, model gateways, browser, terminal, automations and webhooks in AgentOS.">
 <meta property="og:type" content="website">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/styles.css">
@@ -32,6 +32,7 @@
       <h2>Reference</h2>
       <ul>
         <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/relay-protocol.md">Relay protocol</a></li>
+        <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/workspace-memory.md">Workspace memory</a></li>
         <li><a href="https://github.com/Ngineer101/AgentOS/blob/main/CONTRIBUTING.md">Contributing</a></li>
       </ul>
     </nav>
@@ -55,7 +56,27 @@
   <tr><td><code>github</code></td><td>GitHub</td></tr>
   <tr><td><code>web</code></td><td>Any public site (local and private addresses stay refused)</td></tr>
 </table>
-<p>Combine them with commas, for example <code>--profile packages,github</code>. When a session is refused a host, the CLI prints the command that allows it.</p>
+<p>Combine them with commas, for example <code>--profile packages,github</code>. When a session tries to reach another public host, the proxy pauses and asks you (on the desktop or your phone): approving lets that session reach it, and on the desktop you can also allow it permanently for the workspace. Local and private addresses are always refused.</p>
+
+<h3 id="sessions">Session controls</h3>
+<pre><code><span class="p">$ </span>agenthost session resume &lt;id&gt;<span class="c">    # restart an ended, failed or archived session</span>
+<span class="p">$ </span>agenthost session fork &lt;id&gt;<span class="c">      # branch into a new standalone session (--cursor, --clean, --checkpoint)</span>
+<span class="p">$ </span>agenthost session btw &lt;id&gt; "Quick question"<span class="c">    # side question (/btw)</span>
+<span class="p">$ </span>agenthost session config &lt;id&gt;<span class="c">    # show or change model, effort, fast mode</span></code></pre>
+<ul>
+  <li><strong>Approval modes:</strong> switch an interactive session between <strong>Ask</strong> (default), <strong>Ask less</strong> (pushes and pull requests run without asking; force-pushes still ask), and <strong>Run everything</strong> (host tools, connectors and the browser run without asking except your desktop-configured <strong>Still ask</strong> guards). Automation runs ignore session modes.</li>
+  <li><strong>Edit and rewind:</strong> edit an earlier prompt in place on the desktop or iPhone to rewind the conversation (and optionally restore pre-turn workspace files) and re-run from there.</li>
+  <li><strong>Slash commands:</strong> type <code>/</code> in the message box to pick the agent's commands and the session's enabled skills.</li>
+</ul>
+
+<h2 id="skills">Skills</h2>
+<p>Install skills as you would anywhere (<code>npx skills add …</code> into <code>~/.agents/skills</code>). No session gets an installed skill until you inspect and approve it on the host, in Settings → Skills or here:</p>
+<pre><code><span class="p">$ </span>agenthost skill list<span class="c">                           # installed skills and their state</span>
+<span class="p">$ </span>agenthost skill show agents:seo-audit<span class="c">          # warnings, files and SKILL.md</span>
+<span class="p">$ </span>agenthost skill approve agents:seo-audit<span class="c">       # shows it, then asks</span>
+<span class="p">$ </span>agenthost skill on agents:seo-audit myproject<span class="c">  # or --everywhere</span>
+<span class="p">$ </span>agenthost skill revoke agents:seo-audit</code></pre>
+<p>Sessions get the copy taken when you approved, so a later <code>npx skills update</code> changes nothing until you approve the update. A project's own skills (<code>.claude/skills</code>, <code>.agents/skills</code>) need no approval and can be turned off per workspace with <code>--project-skills off</code>. Supported for Claude Code and Codex.</p>
 
 <h2 id="quick">Quick tasks</h2>
 <p>The built-in <strong>Quick tasks</strong> workspace needs no project: each session gets a fresh, empty folder of its own, with open web so the agent can look things up.</p>
@@ -74,16 +95,40 @@
 <span class="p">$ </span>agenthost run ~/code/myproject claude:work "Summarise this repo"</code></pre>
 <p>A profile's folder is writable only to sessions that use it and hidden from every other session. Profiles work for Claude Code, Codex and OpenCode, and for Cursor on Linux; not yet for Antigravity.</p>
 
+<h2 id="gateways">Open models through a gateway</h2>
+<p>Give the host a <a href="https://vercel.com/docs/ai-gateway">Vercel AI Gateway</a> API key to run open models (Kimi, GLM, Qwen, DeepSeek and others) through OpenCode, with no separate OpenCode login required:</p>
+<pre><code><span class="p">$ </span>agenthost gateway set vercel<span class="c">    # paste the key, press Enter</span>
+<span class="p">$ </span>agenthost gateway list
+<span class="p">$ </span>agenthost run ~/code/myproject opencode "Summarise this repo"
+<span class="p">$ </span>agenthost gateway rm vercel</code></pre>
+<p>The key stays in the host's secret store (never inside a sandbox); the host adds it to model requests on their way out. Only the desktop on the host or the CLI can set or remove it.</p>
+
+<h2 id="sign-in">Signing an agent in from your phone</h2>
+<p>For <strong>Claude Code</strong> and <strong>OpenCode</strong> you can refresh an expired login from the desktop app or your iPhone (Settings → Agents, or from a session that failed for want of a login). For Claude Code, open the sign-in page in Safari and paste back the code it ends with; for OpenCode, open <code>https://opencode.ai/auth</code> and paste an API key. Codex, Cursor and Antigravity still use their login command on the computer (<code>agenthost status</code> shows it).</p>
+
 <h2 id="notes">Notes</h2>
 <p>A note is an idea or a todo kept with a workspace until it's ready to start. Notes are plain text; the first line is the title. Add them from Notes in the desktop sidebar, from the note button in the phone's session list, or here:</p>
 <pre><code><span class="p">$ </span>agenthost note add "Rate-limit pairing attempts" -w ~/code/myproject
 <span class="p">$ </span>agenthost note ls<span class="c">    # open notes, by workspace</span></code></pre>
 <p>Start Session opens a new session in the note's workspace with the note's text in its message box, to edit before you send it. Archiving that session marks the note done; otherwise only you do.</p>
 
-<h2 id="terminal">Terminal</h2>
-<p>The desktop app has a terminal in its right panel: the toolbar's terminal button, or <code>Ctrl+`</code>. It runs your login shell on the host, as you and outside every sandbox, starting in the open session's folder. "+" opens another, each in its own tab.</p>
-<p>The host owns the shell, not the app: quit the app and a build keeps running, open it again and the terminal shows what it printed. Typing <code>exit</code> closes the tab. Copy and paste are ⌘C and ⌘V on macOS, Ctrl+Shift+C and Ctrl+Shift+V on Linux.</p>
-<p>A terminal is only for the app on the host's own computer. A paired desktop or phone gets none.</p>
+<h2 id="memory">Workspace memory</h2>
+<p>Each workspace keeps a living Markdown notebook shared across every session and agent: one short <strong>Brief</strong> (always injected at session start) plus up to 15 <strong>Topic Pages</strong> (indexed at start and read on demand with <code>agenthost__memory_read</code> or <code>agenthost__memory_search</code>). Agents update pages immediately with <code>agenthost__memory_write</code> (with one-click Undo on the tool card), and after ~5 substantive ended sessions the host automatically consolidates cross-session patterns in a read-only sandbox. Every change is recorded in <strong>History</strong> with per-page diffs and one-click Revert.</p>
+<pre><code><span class="p">$ </span>agenthost memory ls -w myapp<span class="c">                  # Brief + Topic Pages</span>
+<span class="p">$ </span>agenthost memory read testing-ci -w myapp<span class="c">     # print full page</span>
+<span class="p">$ </span>agenthost memory history -w myapp<span class="c">             # changelog</span>
+<span class="p">$ </span>agenthost memory revert mrev_…<span class="c">                # revert a revision</span>
+<span class="p">$ </span>agenthost memory consolidate -w myapp<span class="c">         # consolidate now</span></code></pre>
+<p>Memory stays on the host and never goes into the repository. See <a href="https://github.com/Ngineer101/AgentOS/blob/main/docs/workspace-memory.md">docs/workspace-memory.md</a> for the full design.</p>
+
+<h2 id="panel">Changes, files, browser and terminal</h2>
+<p>The desktop app's right panel has tabs for the open session:</p>
+<ul>
+  <li><strong>Changes</strong> (⇧⌘G / Ctrl+Shift+G): unified or split diff of everything the session's branch changed since the remote's main branch, including uncommitted and new files.</li>
+  <li><strong>Files</strong> (⇧⌘E / Ctrl+Shift+E): read-only tree of the session's folder with filtering and syntax highlighting. Both Changes and Files work on paired desktops too.</li>
+  <li><strong>Browser</strong> (⇧⌘B / Ctrl+Shift+B, local desktop only): a per-workspace Chromium driven by agents through <code>agenthost__browser_*</code> (including browser recordings). Sign in to a site once here and every session of that workspace shares it; its traffic follows the workspace's network rules.</li>
+  <li id="terminal"><strong>Terminal</strong> (<code>Ctrl+`</code>, local desktop only): your login shell on the host, as you and outside every sandbox, starting in the open session's folder. "+" opens another tab, and the host keeps shells running even if you close the app. Copy and paste are ⌘C / ⌘V on macOS and Ctrl+Shift+C / Ctrl+Shift+V on Linux.</li>
+</ul>
 
 <h2 id="automations">Automations</h2>
 <p>An automation is a saved session that starts by itself: on a schedule, when a webhook arrives, or when you press Run Now. Each run is an ordinary session, so its transcript is the run's output.</p>
@@ -97,8 +142,15 @@
   <li>Schedules are cron in the computer's own time, at most every 5 minutes.</li>
   <li>The host only runs while the computer is awake. A time missed by up to 12 hours runs once when it is back; an older one is recorded as skipped.</li>
   <li>A run still going after its time limit (60 minutes by default) is stopped.</li>
-  <li>An automation may let its runs open pull requests and push their own branch without asking. Anything else asks as usual, and your phone gets 12 hours to answer.</li>
+  <li>An automation may let its runs open pull requests and push their own branch without asking (desktop only; force-pushes still ask). Anything else asks as usual, and your phone gets 12 hours to answer.</li>
 </ul>
+
+<h3 id="checks">Checks and "Describe it"</h3>
+<p>Give a scheduled automation a <strong>check</strong> (<code>--check</code> or the desktop editor): a shell command the host runs first as you (outside the sandbox, so <code>gh</code> and your logins work) with no agent involved. If it prints nothing, no session starts; if it prints something new, a run starts with that output in <code>{{check.output}}</code>. Only the desktop or host CLI can set or change a check.</p>
+<pre><code><span class="p">$ </span>agenthost automation add "Fix failing CI" -w ~/code/myproject -a claude --cron "*/5 * * * *" \
+    --check "gh run list --branch main --limit 1 --json databaseId,conclusion,url --jq '.[] | select(.conclusion==\"failure\") | \"\\(.databaseId) \\(.url)\"'" \
+    --prompt "CI failed on main: {{check.output}}. Find the cause, fix it, open a pull request."</code></pre>
+<p>You can also describe what you want in plain words: New Automation on the desktop starts with <strong>Describe it</strong> (or ask in any session). The agent reads the repo, drafts the schedule, check and prompt, and proposes it with <code>agenthost__create_automation</code>; nothing is saved until you approve (desktop only when the proposal includes a check or pre-approved tools).</p>
 
 <h3 id="webhooks">Webhooks</h3>
 <p>Webhook automations are set up on the desktop and need a <a href="/docs/remote/">relay</a>. Each gets a URL on your relay; the relay seals each request to the host as it arrives, and the host checks the sender's signature before starting a run.</p>

@@ -23,7 +23,10 @@ macOS, via Anthropic's `sandbox-runtime` at a pinned version). It:
   if you keep credentials somewhere unusual, add it there;
 - has no network except the host's per-session egress proxy, which allows
   only the agent's provider hosts plus the workspace's network profile,
-  resolves names itself and refuses private addresses.
+  resolves names itself and refuses private addresses. When a session tries
+  to reach another public host, the proxy pauses and asks for your approval
+  (allowing it for that session only, or adding it to the workspace on the
+  desktop); private and loopback addresses are always refused without asking.
 
 Each agent gets a host-controlled configuration (no personal MCP servers,
 hooks or plugins). Nothing from the repository, such as its git hooks, runs
@@ -122,14 +125,31 @@ system ships) is turned off for Codex but not hidden from it.
   repository's git hooks and fsmonitor never run in a check. What the check
   prints goes into the run's prompt, marked as data that may come from
   outside.
+- **Workspace browser**: each workspace can run a headless Chromium profile
+  driven by agents through `agenthost__browser_*`. It runs as the host's child
+  with Chromium's own sandbox (outside the agent sandbox), routed through an
+  egress proxy that enforces the workspace's network rules and blocks local
+  addresses, never downloads files, and asks once per session by default
+  before an agent uses it. Viewing and interacting with the browser panel
+  requires the admin capability (local desktop only).
+- **Session approval modes**: an interactive session can be switched from
+  **Ask** to **Ask less** (pushes and pull requests run without asking;
+  force-pushes still ask) or **Run everything** (host tools, connectors'
+  write tools and the browser run without asking). Switching to **Run
+  everything** requires a one-time confirmation on the host, and three
+  host-level **Still ask** guards (force-push, secret-reading commands and
+  tool installs — force-push and secrets on by default) can only be changed
+  from the local desktop (admin). Runs of automations never use session
+  approval modes; they follow only their automation's explicit pre-approved
+  list.
 - **Any other command that needs your logins** (`gh pr edit`,
   `gh issue create`, a deploy CLI) goes through `agenthost__run_command`: you
   see the exact argument list and its input, and the host runs it as you in
   the session's folder after you approve, never through a shell and never a
   program from a folder a session can write. "Always Allow" lets a prefix
-  such as `gh pr edit` run without asking from then on (listed, and undone,
-  under Settings → Connectors); shells, interpreters and build tools always
-  ask.
+  such as `gh pr edit` run without asking from then on (desktop/admin only;
+  listed, and undone, under Settings → Connectors); shells, interpreters and
+  build tools always ask.
 
 ## Model gateway keys
 
@@ -154,17 +174,19 @@ A paired phone may start an agent's sign-in (`agent.login_start`), hand over
 the code its page ends with (`agent.login_code`) and cancel it. That is all
 it can do with it:
 
-- The host runs one fixed command, the agent's own login (`claude auth
-  login`), as you, outside the sandbox. Nothing a client sends becomes part
-  of the command; the only input ever written to it is the code, one line,
-  with no blanks or control characters.
-- The account is whichever one is signed in to on the sign-in page, in the
-  browser of whoever holds the phone. So a paired phone can change which
-  account an agent on the host uses. It cannot read the login: the page's
-  code is useless without the secret the login command holds on the host.
+- The host runs one fixed command per supported agent — `claude auth login`
+  for Claude Code, or `opencode auth login opencode --standalone --method key`
+  for OpenCode — as you, outside the sandbox. Nothing a client sends becomes
+  part of the command; the only input ever written to it is the sign-in code
+  or API key, one line, with no blanks or control characters.
+- The account is whichever one is signed in to on the sign-in page (or owns
+  the pasted API key), in the browser of whoever holds the phone. So a paired
+  phone can change which account Claude Code or OpenCode on the host uses. It
+  cannot read an existing login: Claude Code's page code is useless without
+  the secret the login command holds on the host.
 - The page's address goes to every connected client (so the desktop can show
-  a sign-in a phone started); neither it nor the code is written to a log.
-  The audit log records who started a sign-in and how it ended.
+  a sign-in a phone started); neither it nor the code or key is written to a
+  log. The audit log records who started a sign-in and how it ended.
 - A sign-in nobody finishes is stopped after ten minutes.
 
 ## Your own terminal
@@ -201,6 +223,6 @@ phone gives the host (ChaCha20-Poly1305) and opened on the phone, so Apple
 and the relay see only a generic alert. The phone's APNs token goes to that
 relay, never to the host.
 
-## Limits
+## Reporting vulnerabilities
 
 To report a vulnerability, see [SECURITY.md](../SECURITY.md).

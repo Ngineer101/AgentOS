@@ -25,8 +25,9 @@ keep the project's earlier name, agenthost.
   (Linux) or Seatbelt (macOS) via Anthropic's `sandbox-runtime`. It can write
   only its workspace and its own state, can't read your secrets or other
   agents' logins, and reaches the network only through a per-session proxy
-  that allows the agent's provider plus the hosts you allow. That's why
-  agent approvals can be left on auto.
+  that allows the agent's provider plus the hosts you allow (and asks you
+  before reaching anything else). That's why agent approvals can be left on
+  auto.
 - **Anything that needs your credentials asks you first.** MCP connectors,
   `git push`, opening pull requests, installing tools and other commands that
   need your logins go through the host, which shows you exactly what will run
@@ -40,7 +41,8 @@ keep the project's earlier name, agenthost.
 - **Everything is logged on the host.** Sessions are an append-only event log
   in SQLite, so clients can disconnect and catch up without gaps.
 
-More detail: [security model](docs/security.md),
+More detail: [using AgentOS](docs/usage.md),
+[security model](docs/security.md),
 [relay protocol](docs/relay-protocol.md).
 
 ## Setup
@@ -105,7 +107,7 @@ Remote Host…" when it opens and paste the link `agenthost device pair` prints:
 ```sh
 scripts/install.sh --desktop-only
 ```
- See [docs/usage.md](docs/usage.md#remote-access) for
+See [docs/usage.md](docs/usage.md#remote-access) for
 the CLI and desktop pairing in one place.
 
 See [relay/README.md](relay/README.md) for what the relay stores and logs. No
@@ -121,6 +123,7 @@ optional push-notification setup (needs a paid Apple Developer account).
 
 ```sh
 scripts/dev.sh                                           # build + run host and desktop together (--fresh, --fake)
+scripts/ci.sh                                            # run CI checks for what your branch changed (--all for everything)
 cargo test --workspace                                   # unit + integration tests
 AGENTHOST_TEST_TOOLS=<data-dir>/tools cargo test -p agenthost-host --test m3_escape   # sandbox escape suite
 cd desktop && cargo test                                 # desktop model and bridge
