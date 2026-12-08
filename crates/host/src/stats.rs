@@ -144,8 +144,17 @@ pub fn compute_with_workspaces(
         }
     }
 
+    struct FinishedTurn<'a> {
+        session_id: &'a str,
+        period_idx: usize,
+        start: i64,
+        end: i64,
+        tokens: TokenStats,
+    }
     let mut began: HashMap<(&str, i64), i64> = HashMap::new();
-    let mut asked_at: HashMap<&str, i64> = HashMap::new();
+    let mut finished_turns: Vec<FinishedTurn> = vec![];
+    let mut asked_at: HashMap<&str, (&str, i64)> = HashMap::new();
+    let mut approval_waits: HashMap<&str, Vec<(i64, i64)>> = HashMap::new();
     let mut asked: Vec<AskedCount> = vec![];
     let mut turn_intervals: Vec<(i64, i64)> = vec![];
     for e in events {
@@ -158,27 +167,13 @@ pub fn compute_with_workspaces(
                 // agent exiting after it) finds no beginning.
                 let Some(start) = began.remove(&(e.session_id.as_str(), *seq)) else { continue };
                 let Some(i) = period(e.ts) else { continue };
-                let ms = (e.ts - start).max(0);
-                periods[i].turns += 1;
-                periods[i].turn_ms += ms;
-                if i == 0 {
-                    if e.ts > start {
-                        turn_intervals.push((start, e.ts));
-                    }
-                    if let Some(offset) = p.tz_offset_ms {
-                        out.off_hours_ms += off_hours_overlap_ms(start, e.ts, offset);
-                    }
-                    out.tokens.add(tokens);
-                    if let Some(&(agent, ws_id)) = session_info.get(e.session_id.as_str()) {
-                        let a = agent_of(&mut agents, agent);
-                        a.turns += 1;
-                        a.turn_ms += ms;
-                        a.tokens.add(tokens);
-                        let proj = project_of(&mut projects, &ws_meta, ws_id);
-                        proj.turns += 1;
-                        proj.turn_ms += ms;
-                    }
-                }
+                finished_turns.push(FinishedTurn {
+                    session_id: e.session_id.as_str(),
+                    period_idx: i,
+                    start,
+                    end: e.ts,
+                    tokens: tokens.clone(),
+                });
             }
             StatWhat::ToolCall => {
                 if period(e.ts) == Some(0) {
@@ -194,7 +189,7 @@ pub fn compute_with_workspaces(
                 }
             }
             StatWhat::Asked { approval_id, connector, builtin, tool, command } => {
-                asked_at.insert(approval_id.as_str(), e.ts);
+                asked_at.insert(approval_id.as_str(), (e.session_id.as_str(), e.ts));
                 let Some(i) = period(e.ts) else { continue };
                 periods[i].approvals_asked += 1;
                 if i == 0 {
@@ -206,7 +201,10 @@ pub fn compute_with_workspaces(
                 }
             }
             StatWhat::Answered { approval_id, approved, by_person, remote } => {
-                let Some(at) = asked_at.remove(approval_id.as_str()) else { continue };
+                let Some((sid, at)) = asked_at.remove(approval_id.as_str()) else { continue };
+                if e.ts > at {
+                    approval_waits.entry(sid).or_default().push((at, e.ts));
+                }
                 if !by_person {
                     continue;
                 }
@@ -219,6 +217,31 @@ pub fn compute_with_workspaces(
                 if i == 0 && *remote {
                     out.remote_approvals += 1;
                 }
+            }
+        }
+    }
+    for turn in finished_turns {
+        let waits = approval_waits.get(turn.session_id).map(Vec::as_slice).unwrap_or(&[]);
+        let active = subtract_intervals(turn.start, turn.end, waits);
+        let ms: i64 = active.iter().map(|&(s, e)| e - s).sum();
+        periods[turn.period_idx].turns += 1;
+        periods[turn.period_idx].turn_ms += ms;
+        if turn.period_idx == 0 {
+            for &(s, e) in &active {
+                turn_intervals.push((s, e));
+                if let Some(offset) = p.tz_offset_ms {
+                    out.off_hours_ms += off_hours_overlap_ms(s, e, offset);
+                }
+            }
+            out.tokens.add(&turn.tokens);
+            if let Some(&(agent, ws_id)) = session_info.get(turn.session_id) {
+                let a = agent_of(&mut agents, agent);
+                a.turns += 1;
+                a.turn_ms += ms;
+                a.tokens.add(&turn.tokens);
+                let proj = project_of(&mut projects, &ws_meta, ws_id);
+                proj.turns += 1;
+                proj.turn_ms += ms;
             }
         }
     }
@@ -245,6 +268,37 @@ pub fn compute_with_workspaces(
     out.projects = projects;
     out.asked_most = asked;
     out
+}
+
+/// Sub-intervals of `[start, end)` not covered by any interval in `waits`.
+fn subtract_intervals(start: i64, end: i64, waits: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    if end <= start {
+        return vec![];
+    }
+    let mut clipped: Vec<(i64, i64)> = waits
+        .iter()
+        .filter_map(|&(ws, we)| {
+            let s = ws.max(start);
+            let e = we.min(end);
+            (e > s).then_some((s, e))
+        })
+        .collect();
+    if clipped.is_empty() {
+        return vec![(start, end)];
+    }
+    clipped.sort_unstable_by_key(|&(s, e)| (s, e));
+    let mut active = Vec::new();
+    let mut cur = start;
+    for (ws, we) in clipped {
+        if ws > cur {
+            active.push((cur, ws));
+        }
+        cur = cur.max(we);
+    }
+    if cur < end {
+        active.push((cur, end));
+    }
+    active
 }
 
 /// Union length (wall-clock ms) and peak concurrency across `[start, end)` intervals.
@@ -414,27 +468,28 @@ mod tests {
                 sessions: 3,
                 pull_requests: 2,
                 turns: 2,
-                turn_ms: 300 + 200,
+                // Turn a ([1100, 1300)) spent [1150, 1250) waiting on ap1 -> 100ms active.
+                turn_ms: 300 + 100,
                 approvals_asked: 4,
                 approvals_answered: 2,
                 approvals_approved: 1,
                 approval_wait_ms: 100 + 10,
             }
         );
-        assert_eq!(s.now.avg_turn_ms(), Some(250));
+        assert_eq!(s.now.avg_turn_ms(), Some(200));
         assert_eq!(s.now.avg_wait_ms(), Some(55));
         assert_eq!(s.before, Some(StatsPeriod { sessions: 1, pull_requests: 1, turns: 1, turn_ms: 100, ..Default::default() }));
         assert_eq!((s.sessions_ended, s.sessions_failed, s.sessions_live), (1, 1, 1));
         assert_eq!((s.prs_merged, s.prs_open, s.prs_closed, s.prs_unknown), (1, 1, 0, 0));
-        // Turns [900, 1200] and [1100, 1300] overlap across [1100, 1200]: wall = 400ms, peak = 2.
-        assert_eq!(s.wall_ms, 400);
+        // Active intervals: [900, 1200] and ([1100, 1150], [1250, 1300]) -> wall = 300 + 50 = 350ms, peak = 2.
+        assert_eq!(s.wall_ms, 350);
         assert_eq!(s.peak_concurrent, 2);
         assert_eq!(s.remote_approvals, 1);
         assert_eq!(
             s.agents,
             vec![
                 // d's turn that ended in the period counts for Claude.
-                AgentStats { agent: AgentKind::Claude, sessions: 2, turns: 2, turn_ms: 500, tokens: TokenStats::default() },
+                AgentStats { agent: AgentKind::Claude, sessions: 2, turns: 2, turn_ms: 400, tokens: TokenStats::default() },
                 AgentStats { agent: AgentKind::Opencode, sessions: 1, turns: 0, turn_ms: 0, tokens: TokenStats::default() },
             ]
         );
@@ -536,11 +591,12 @@ mod tests {
         let p = StatsParams { since: None, day_start: None, days: 0, tz_offset_ms: Some(0) };
         let st = compute_with_workspaces(&sessions, &workspaces, &events, &p, sat + 14 * HOUR_MS);
 
-        // 4 turns of 1h each = 4h agent time; wall = 1h + 1h + 1.5h = 3.5h; peak = 2.
-        assert_eq!(st.now.turn_ms, 4 * HOUR_MS);
-        assert_eq!(st.wall_ms, 3 * HOUR_MS + 30 * 60_000);
+        // 4 turns: s1 1h + s2 59m (1m approval wait excluded) + s3 1h + s1 1h = 3h 59m;
+        // wall = 1h + 59m + 1.5h = 3h 29m; peak = 2.
+        assert_eq!(st.now.turn_ms, 3 * HOUR_MS + 59 * 60_000);
+        assert_eq!(st.wall_ms, 3 * HOUR_MS + 29 * 60_000);
         assert_eq!(st.peak_concurrent, 2);
-        // Off-hours: 30m on Monday evening + 1h + 1h on Saturday = 2.5h.
+        // Off-hours: 30m on Monday evening (wait was 17:35..17:36 during work hours) + 1h + 1h on Saturday = 2.5h.
         assert_eq!(st.off_hours_ms, 2 * HOUR_MS + 30 * 60_000);
         assert_eq!(st.off_hours_pct(), Some(63));
         // Autonomy: 5 tool calls, 1 approval asked -> 80%.
@@ -552,14 +608,49 @@ mod tests {
         // Tokens: total = (350, 1250, 175) -> 1775, cache hit = 1250/1600 = 78%.
         assert_eq!(st.tokens, TokenStats { input: 350, cached: 1250, output: 175 });
         assert_eq!(st.tokens.cache_hit_pct(), Some(78));
-        // Projects: agenthost (2 sessions, 1 PR, 3h) before Quick tasks (1 session, 0 PR, 1h).
+        // Projects: agenthost (2 sessions, 1 PR, 3h) before Quick tasks (1 session, 0 PR, 59m).
         assert_eq!(
             st.projects,
             vec![
                 ProjectStats { workspace_id: "ws_a".into(), name: "agenthost".into(), scratch: false, sessions: 2, pull_requests: 1, turns: 3, turn_ms: 3 * HOUR_MS },
-                ProjectStats { workspace_id: "ws_s".into(), name: "Quick tasks".into(), scratch: true, sessions: 1, pull_requests: 0, turns: 1, turn_ms: HOUR_MS },
+                ProjectStats { workspace_id: "ws_s".into(), name: "Quick tasks".into(), scratch: true, sessions: 1, pull_requests: 0, turns: 1, turn_ms: 59 * 60_000 },
             ]
         );
+    }
+
+    #[test]
+    fn approval_waits_and_timeouts_are_excluded_from_agent_time() {
+        // 2026-12-07 is a Monday.
+        let mon = 20_794 * DAY_MS;
+        let min = 60_000;
+        let sessions = vec![
+            session("s1", AgentKind::Claude, mon + 17 * HOUR_MS, SessionState::Ended, None),
+            session("s2", AgentKind::Claude, mon + 17 * HOUR_MS, SessionState::Ended, None),
+        ];
+        let events = vec![
+            // s1 runs 17:55..18:10 (15m total), pauses 17:58..18:08 (10m timeout across 18:00 boundary)
+            // plus an overlapping approval 18:00..18:05 (merged, not double-subtracted).
+            // Active work: [17:55, 17:58) = 3m work hours, [18:08, 18:10) = 2m off-hours -> 5m total.
+            ev("s1", mon + 17 * HOUR_MS + 55 * min, StatWhat::TurnBegan(1)),
+            ev("s1", mon + 17 * HOUR_MS + 58 * min, asked("ap1", "AgentOS", true, "git_push", &[])),
+            ev("s1", mon + 18 * HOUR_MS, asked("ap2", "AgentOS", true, "git_fetch", &[])),
+            ev("s1", mon + 18 * HOUR_MS + 5 * min, answered("ap2", false, false, false)),
+            ev("s1", mon + 18 * HOUR_MS + 8 * min, answered("ap1", false, false, false)),
+            ev("s1", mon + 18 * HOUR_MS + 10 * min, turn_end(1)),
+            // s2 runs 17:59..18:07 (8m) purely while s1 is blocked waiting on approval.
+            // Peak concurrency should be 1, not 2!
+            ev("s2", mon + 17 * HOUR_MS + 59 * min, StatWhat::TurnBegan(1)),
+            ev("s2", mon + 18 * HOUR_MS + 7 * min, turn_end(1)),
+        ];
+        let p = StatsParams { since: None, day_start: None, days: 0, tz_offset_ms: Some(0) };
+        let st = compute(&sessions, &events, &p, mon + 19 * HOUR_MS);
+        // Active work: s1 5m + s2 8m = 13m (no overlap, so wall_ms == 13m and peak == 1).
+        assert_eq!(st.now.turns, 2);
+        assert_eq!(st.now.turn_ms, 13 * min);
+        assert_eq!(st.wall_ms, 13 * min);
+        assert_eq!(st.peak_concurrent, 1);
+        // Off-hours: s1 [18:08, 18:10) = 2m + s2 [18:00, 18:07) = 7m -> 9m (the 8m off-hours timeout is excluded).
+        assert_eq!(st.off_hours_ms, 9 * min);
     }
 
     #[test]

@@ -136,7 +136,8 @@ pub struct StatsPeriod {
     /// Sessions started that opened a pull request.
     pub pull_requests: u32,
     /// Turns that finished, and how long they took together: from the agent
-    /// starting on a message to its reply being complete.
+    /// starting on a message to its reply being complete, excluding time
+    /// paused waiting for approvals.
     pub turns: u32,
     pub turn_ms: i64,
     /// Approvals asked for.

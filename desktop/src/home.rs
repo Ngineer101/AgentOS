@@ -589,6 +589,22 @@ fn sessions_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, befor
     tile_card(t, "sessions", format!("Sessions: {val}. {ended} ended, {live} live, {failed} failed"), tip).child(head).child(hero).child(foot)
 }
 
+/// Percentage `num / denom` (`0..=100`), never rounding `< 100%` up to `100`
+/// or `> 0%` down to `0`.
+fn honest_pct(num: u32, denom: u32) -> Option<u32> {
+    if denom == 0 {
+        return None;
+    }
+    if num >= denom {
+        return Some(100);
+    }
+    if num == 0 {
+        return Some(0);
+    }
+    let raw = (num as f64 * 100.0 / denom as f64).round() as u32;
+    Some(raw.clamp(1, 99))
+}
+
 fn prs_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, before: Option<&StatsPeriod>, than: &str) -> El {
     let total = now.map(|n| n.pull_requests).unwrap_or(0);
     let val = now.map(|n| n.pull_requests.to_string()).unwrap_or_else(|| "–".into());
@@ -596,11 +612,17 @@ fn prs_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, before: Op
     let open = st.map(|x| x.prs_open).unwrap_or(0);
     let closed = st.map(|x| x.prs_closed).unwrap_or(0);
     let unknown = st.map(|x| x.prs_unknown).unwrap_or(0);
-    let pct = if total > 0 { Some((merged as f32 * 100.0 / total as f32).round() as u32) } else { None };
+    let known = merged + open + closed;
+    let pct = honest_pct(merged, known);
 
     let mut head = row().w_full().gap(6.0).center_y().justify_between().child(t.small("Pull requests"));
     if let Some(p) = pct {
-        head = head.child(badge_pill(format!("{p}% merged"), t.accent_text, t.accent.alpha(0.16), None));
+        let pill_tip = if unknown > 0 {
+            format!("{merged} of {known} checked pull {} merged ({unknown} unchecked)", plural(known, "request", "requests"))
+        } else {
+            format!("{merged} of {known} pull {} merged", plural(known, "request", "requests"))
+        };
+        head = head.child(badge_pill(format!("{p}% merged"), t.accent_text, t.accent.alpha(0.16), None).help(pill_tip));
     }
 
     let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
@@ -699,8 +721,8 @@ fn agent_time_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPe
     }
 
     let tip = match avg {
-        Some(a) => Some(format!("Total agent work across {turns} turns. Average turn: {} (from starting on a message to its reply).", span(a))),
-        None => Some("Total time agents spent working, from starting on a message to its reply.".into()),
+        Some(a) => Some(format!("Total agent work across {turns} turns, excluding time waiting for approvals. Average turn: {}.", span(a))),
+        None => Some("Total time agents spent working, excluding time waiting for approvals.".into()),
     };
     tile_card(t, "worked", format!("Agent time: {val}. {turns} turns"), tip).child(head).child(hero).child(foot)
 }
@@ -761,7 +783,7 @@ fn waited_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPeriod
     tile_card(t, "waited", format!("Waited on you: {val}. {answered} replies"), tip).child(head).child(hero).child(foot)
 }
 
-// ---- Flow strip (Parallelism, Autonomy, From phone, Off-hours) ----------------------------
+// ---- Flow strip (Parallelism, Autonomy, Remote, Off-hours) --------------------------------
 
 fn plural(n: u32, one: &'static str, many: &'static str) -> &'static str {
     if n == 1 { one } else { many }
@@ -846,8 +868,8 @@ fn flow_strip(s: &App, t: &Theme) -> El {
     };
     let auto_tip = "Share of tool calls that ran without asking for approval.".to_string();
 
-    // 3. From phone
-    let (phone_val, phone_sub) = match st {
+    // 3. Remote
+    let (remote_val, remote_sub) = match st {
         None => ("–".into(), "Counting…".into()),
         Some(x) => match x.remote_pct() {
             Some(pct) => {
@@ -863,7 +885,7 @@ fn flow_strip(s: &App, t: &Theme) -> El {
             None => ("–".into(), "No activity".into()),
         },
     };
-    let phone_tip = "Share of your prompts and approval replies handled from paired remote devices.".to_string();
+    let remote_tip = "Share of your prompts and approval replies handled from paired remote devices.".to_string();
 
     // 4. Off-hours
     let (off_val, off_sub) = match st {
@@ -887,7 +909,7 @@ fn flow_strip(s: &App, t: &Theme) -> El {
         .items_stretch()
         .child(flow_cell(t, "parallel", "Parallelism", par_val, t.text, par_sub, par_tip, true))
         .child(flow_cell(t, "autonomy", "Autonomy", auto_val, auto_color, auto_sub, auto_tip, true))
-        .child(flow_cell(t, "phone", "From phone", phone_val, t.text, phone_sub, phone_tip, true))
+        .child(flow_cell(t, "remote", "Remote", remote_val, t.text, remote_sub, remote_tip, true))
         .child(flow_cell(t, "off-hours", "Off-hours", off_val, t.text, off_sub, off_tip, false))
 }
 
@@ -1053,11 +1075,24 @@ fn approvals(s: &App, t: &Theme) -> El {
     let mut head = row().w_full().gap(6.0).center_y().child(t.strong("Approvals").grow(1.0));
     if let Some(n) = now {
         head = head.child(t.small(n.approvals_asked.to_string()));
-        if n.approvals_answered > 0 {
-            let pct = (n.approvals_approved as f32 * 100.0 / n.approvals_answered as f32).round() as u32;
+        let denom = n.approvals_asked.max(n.approvals_answered);
+        if let Some(pct) = honest_pct(n.approvals_approved, denom) {
+            let denied = n.approvals_answered.saturating_sub(n.approvals_approved);
+            let unanswered = n.approvals_asked.saturating_sub(n.approvals_answered);
+            let mut parts = if n.approvals_asked >= n.approvals_answered {
+                vec![format!("{} of {} approved", n.approvals_approved, n.approvals_asked)]
+            } else {
+                vec![format!("{} of {} answered approved ({} asked)", n.approvals_approved, n.approvals_answered, n.approvals_asked)]
+            };
+            if denied > 0 {
+                parts.push(format!("{denied} denied"));
+            }
+            if unanswered > 0 {
+                parts.push(format!("{unanswered} unanswered"));
+            }
             let green = stat_green(t);
             let (fg, bg) = if pct >= 85 { (stat_green_text(t), green.alpha(0.14)) } else { (t.warn, t.warn.alpha(0.15)) };
-            head = head.child(badge_pill(format!("{pct}% ok"), fg, bg, None).help(format!("{} asked · {pct}% approved", n.approvals_asked)));
+            head = head.child(badge_pill(format!("{pct}% ok"), fg, bg, None).help(parts.join(" · ")));
         }
     }
     let c = card(t).key("home-approvals").grow(1.15).min_w(220.0).w(220.0).padding(15.0).gap(10.0).child(head);
@@ -1341,5 +1376,16 @@ mod tests {
         assert_eq!(compact_tokens(420_000), "420K");
         assert_eq!(compact_tokens(48_200_000), "48.2M");
         assert_eq!(compact_tokens(1_250_000_000), "1.2B");
+    }
+
+    #[test]
+    fn honest_pct_never_rounds_partial_to_extremes() {
+        assert_eq!(honest_pct(0, 0), None);
+        assert_eq!(honest_pct(0, 3), Some(0));
+        assert_eq!(honest_pct(1, 300), Some(1));
+        assert_eq!(honest_pct(211, 212), Some(99));
+        assert_eq!(honest_pct(212, 266), Some(80));
+        assert_eq!(honest_pct(266, 266), Some(100));
+        assert_eq!(honest_pct(35, 46), Some(76));
     }
 }

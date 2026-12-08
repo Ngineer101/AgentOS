@@ -474,8 +474,11 @@ impl Store {
                                 },
                             },
                             _ => {
-                                let by_person = p["timed_out"].as_bool() != Some(true) && p["withdrawn"].as_bool() != Some(true);
                                 let device = p["device"].as_str().unwrap_or_default();
+                                let by_person = p["timed_out"].as_bool() != Some(true)
+                                    && p["withdrawn"].as_bool() != Some(true)
+                                    && device != "timeout"
+                                    && device != "session ended";
                                 let remote = by_person && !device.is_empty() && device != "local" && device != "automation";
                                 StatWhat::Answered {
                                     approval_id: p["approval_id"].as_str().unwrap_or_default().to_string(),

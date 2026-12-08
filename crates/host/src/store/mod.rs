@@ -412,6 +412,8 @@ mod tests {
         st.append_event(&sid, EventType::ApprovalResolved, json!({"approval_id": "ap_1", "decision": ApprovalDecision::Approve, "timed_out": false, "device": "d"})).unwrap();
         st.append_event(&sid, EventType::ApprovalRequested, json!({"approval_id": "ap_2", "connector_id": "con_1", "connector_name": "nano", "tool": "write_html", "arguments": {}})).unwrap();
         st.append_event(&sid, EventType::ApprovalResolved, json!({"approval_id": "ap_2", "decision": ApprovalDecision::Deny, "device": "", "withdrawn": true})).unwrap();
+        st.append_event(&sid, EventType::ApprovalRequested, json!({"approval_id": "ap_3", "connector_id": BUILTIN_CONNECTOR_ID, "connector_name": "AgentOS", "tool": "git_push", "arguments": {}})).unwrap();
+        st.append_event(&sid, EventType::ApprovalResolved, json!({"approval_id": "ap_3", "decision": ApprovalDecision::Deny, "timed_out": false, "device": "session ended"})).unwrap();
         st.append_event(&sid, EventType::TurnEnd, json!({"stop_reason": "end_turn", "prompt_seq": 3, "usage": {"inputTokens": 1000, "cachedReadTokens": 800, "outputTokens": 200, "totalTokens": 1200}})).unwrap();
         let what: Vec<StatWhat> = st.stat_events(None).unwrap().into_iter().map(|e| e.what).collect();
         assert_eq!(
@@ -424,6 +426,8 @@ mod tests {
                 StatWhat::Answered { approval_id: "ap_1".into(), approved: true, by_person: true, remote: true },
                 StatWhat::Asked { approval_id: "ap_2".into(), connector: "nano".into(), builtin: false, tool: "write_html".into(), command: vec![] },
                 StatWhat::Answered { approval_id: "ap_2".into(), approved: false, by_person: false, remote: false },
+                StatWhat::Asked { approval_id: "ap_3".into(), connector: "AgentOS".into(), builtin: true, tool: "git_push".into(), command: vec![] },
+                StatWhat::Answered { approval_id: "ap_3".into(), approved: false, by_person: false, remote: false },
                 StatWhat::TurnEnded { seq: 3, tokens: TokenStats { input: 200, cached: 800, output: 200 } },
             ]
         );
