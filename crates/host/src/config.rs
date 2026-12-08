@@ -54,6 +54,10 @@ pub struct HostConfig {
     /// Test only: an APNs stand-in (`http://127.0.0.1:port`, HTTP/2 without
     /// TLS); requests go to `<url>/sandbox/3/device/…` or `<url>/production/…`.
     pub apns_url: Option<String>,
+    /// Test only: override the MCP eager tool-schema byte budget for all
+    /// sessions (normally only applied to agents with a hard eager cap, such as
+    /// Antigravity).
+    pub mcp_tool_budget_override: Option<usize>,
 }
 
 /// The catalog `connector.search` uses.
@@ -93,6 +97,7 @@ impl HostConfig {
             screen_idle_stop: None,
             screen_max_view: None,
             apns_url: None,
+            mcp_tool_budget_override: None,
         })
     }
 
@@ -121,6 +126,7 @@ impl HostConfig {
             screen_idle_stop: None,
             screen_max_view: None,
             apns_url: None,
+            mcp_tool_budget_override: None,
         }
     }
 

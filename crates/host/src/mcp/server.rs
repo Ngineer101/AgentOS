@@ -250,6 +250,9 @@ impl Gateway {
                 if self.memory_on(workspace_id) {
                     instructions.push_str(memory_tools::INSTRUCTIONS);
                 }
+                if self.tool_schema_budget(session_id).is_some() {
+                    instructions.push_str(" Oversized or overflow connector tools may be deferred behind agenthost__tool_schema and agenthost__call_tool.");
+                }
                 Ok(json!({
                     "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or(MCP_PROTOCOL),
                     "capabilities": {"tools": {"listChanged": false}},
@@ -259,11 +262,22 @@ impl Gateway {
             }
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let mut tools: Vec<Value> = self.builtin_tools();
+                let mut builtins: Vec<Value> = self.builtin_tools();
                 if self.memory_on(workspace_id) {
-                    tools.extend(memory_tools::memory_tool_defs());
+                    builtins.extend(memory_tools::memory_tool_defs());
                 }
-                tools.extend(self.list_tools(workspace_id).into_iter().map(|(_, _, def)| def));
+                let connectors: Vec<Value> = self
+                    .list_tools(workspace_id)
+                    .into_iter()
+                    .map(|(_, _, def)| def)
+                    .collect();
+                let tools = match self.tool_schema_budget(session_id) {
+                    Some(budget) => overflow_tools::pack_tools_for_budget(builtins, connectors, budget),
+                    None => {
+                        builtins.extend(connectors);
+                        builtins
+                    }
+                };
                 Ok(json!({"tools": tools}))
             }
             "tools/call" => {
@@ -391,20 +405,42 @@ impl Gateway {
         if name.starts_with(MEMORY_TOOL_PREFIX) {
             return self.memory_tool(session_id, workspace_id, name, args).await;
         }
+        if name == TOOL_SCHEMA_TOOL {
+            return self.tool_schema_tool(session_id, workspace_id, args);
+        }
+        if name == CALL_TOOL_TOOL {
+            return self.call_deferred_tool(session_id, workspace_id, args).await;
+        }
+        self.call_connector_tool(session_id, workspace_id, name, args)
+            .await
+    }
+
+    pub(super) fn resolve_connector_tool(
+        &self,
+        tools: Vec<(ConnectorRow, RawTool, Value)>,
+        name: &str,
+    ) -> Option<(ConnectorRow, RawTool, Value)> {
+        if let Some(found) = tools.iter().find(|(_, _, d)| d["name"] == name).cloned() {
+            return Some(found);
+        }
+        // Listed before its connector was renamed.
+        let (prefix, tool) = name.split_once("__")?;
+        let id = self.renamed.lock().unwrap().get(prefix).cloned()?;
+        tools
+            .into_iter()
+            .find(|(c, t, _)| c.connector_id == id && t.name == tool)
+    }
+
+    pub(super) async fn call_connector_tool(
+        self: &Arc<Self>,
+        session_id: &str,
+        workspace_id: &str,
+        name: &str,
+        args: Value,
+    ) -> Value {
         let call_id = new_id("mcp");
         let tools = self.list_tools(workspace_id);
-        let mut found = tools.iter().find(|(_, _, d)| d["name"] == name).cloned();
-        if found.is_none() {
-            // Listed before its connector was renamed.
-            if let Some((prefix, tool)) = name.split_once("__") {
-                let id = self.renamed.lock().unwrap().get(prefix).cloned();
-                if let Some(id) = id {
-                    found = tools
-                        .into_iter()
-                        .find(|(c, t, _)| c.connector_id == id && t.name == tool);
-                }
-            }
-        }
+        let found = self.resolve_connector_tool(tools, name);
         let Some((conn, tool, _)) = found else {
             let _ = self.ctx.append(
                 session_id,

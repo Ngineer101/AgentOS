@@ -42,12 +42,14 @@ mod builtin_tools;
 mod file_tools;
 mod memory_tools;
 mod oauth;
+mod overflow_tools;
 mod remote_client;
 mod server;
 
 pub use approvals::{RUN_EVERYTHING_CONFIRMED_KEY, STILL_ASK_KEY};
 pub use file_tools::SEND_FILE_TOOL;
 pub use memory_tools::{MEMORY_READ_TOOL, MEMORY_SEARCH_TOOL, MEMORY_TOOL_PREFIX, MEMORY_WRITE_TOOL};
+pub use overflow_tools::{CALL_TOOL_TOOL, TOOL_SCHEMA_TOOL};
 pub use remote_client::NeedsSignIn;
 
 use approvals::{marked, Asked, Pending};
