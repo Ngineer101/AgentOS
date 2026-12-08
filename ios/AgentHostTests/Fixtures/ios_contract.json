@@ -13,6 +13,7 @@
       "prompt": "prompt",
       "prompt_dropped": "prompt.dropped",
       "session_cursor": "session.cursor",
+      "session_rewound": "session.rewound",
       "session_state": "session.state",
       "side_end": "side.end",
       "side_message": "side.message",
@@ -78,6 +79,8 @@
       "session_archive": "session.archive",
       "session_cancel": "session.cancel",
       "session_create": "session.create",
+      "session_edit_preview": "session.edit_preview",
+      "session_edit_prompt": "session.edit_prompt",
       "session_end": "session.end",
       "session_fork": "session.fork",
       "session_fork_preview": "session.fork_preview",
@@ -106,7 +109,7 @@
       "session_changed": "session.changed",
       "session_delta": "session.delta"
     },
-    "protocol_version": 29,
+    "protocol_version": 30,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -357,6 +360,12 @@
       "last_seen_at": 1700000005000,
       "name": "iPhone"
     },
+    "edit_preview": {
+      "can_edit": true,
+      "changed_files": 3,
+      "files_changed": true,
+      "has_checkpoint": true
+    },
     "event": {
       "payload": {
         "prompt_id": "p1",
@@ -390,7 +399,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 29,
+      "protocol_version": 30,
       "relay": {
         "configured": true,
         "connected": true,

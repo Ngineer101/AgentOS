@@ -237,6 +237,100 @@ struct QueuedPrompt: Identifiable {
     var id: Int64 { seq }
 }
 
+/// Returns a mask aligned with `events` where `true` marks events hidden by a
+/// `session.rewound` event (including the `session.rewound` markers themselves).
+func rewoundMask(_ events: [HostEvent]) -> [Bool] {
+    var hidden = Array(repeating: false, count: events.count)
+    var minCutoff = Int64.max
+    var replacedPrompts: Set<Int64> = []
+    for idx in stride(from: events.count - 1, through: 0, by: -1) {
+        let e = events[idx]
+        if e.type == EventKind.sessionRewound {
+            hidden[idx] = true
+            if e.seq <= minCutoff {
+                if let cutoff = e.payload["cutoff_seq"].int {
+                    minCutoff = min(minCutoff, cutoff)
+                }
+                if let pseq = e.payload["replaced_prompt_seq"].int {
+                    replacedPrompts.insert(pseq)
+                }
+            }
+        } else if e.type == EventKind.sessionCursor {
+            let cutoff = e.payload["cutoff_seq"].int ?? e.seq
+            if cutoff > minCutoff {
+                hidden[idx] = true
+            }
+        } else if e.seq > minCutoff || (e.type == EventKind.prompt && replacedPrompts.contains(e.seq)) {
+            hidden[idx] = true
+        }
+    }
+    return hidden
+}
+
+/// Active events remaining after applying any `session.rewound` events.
+func activeEvents(_ events: [HostEvent]) -> [HostEvent] {
+    let mask = rewoundMask(events)
+    return zip(events, mask).compactMap { e, h in h ? nil : e }
+}
+
+/// Prompt seqs that have already been sent to the agent and can be rewound
+/// and edited in-place for `session`.
+func editablePromptSeqs(session: SessionInfo, events: [HostEvent]) -> Set<Int64> {
+    guard !session.isArchived,
+          session.state == SessionStateName.idle
+            || session.state == SessionStateName.running
+            || session.state == SessionStateName.waitingApproval
+    else { return [] }
+    let active = activeEvents(events)
+    var dropped: Set<Int64> = []
+    var startedAt: [Int64: Int64] = [:]
+    var cursors: [Int64] = []
+    for e in active {
+        let p = e.payload
+        switch e.type {
+        case EventKind.promptDropped:
+            if let seq = p["prompt_seq"].int { dropped.insert(seq) }
+        case EventKind.sessionState:
+            if p["state"].string == SessionStateName.running, let seq = p["prompt_seq"].int {
+                startedAt[seq] = e.seq
+            }
+        case EventKind.sessionCursor:
+            if p["can_fork"].bool == true,
+               let cid = p["cursor_id"].string, !cid.isEmpty {
+                cursors.append(p["cutoff_seq"].int ?? e.seq)
+            }
+        default:
+            break
+        }
+    }
+    var startedPrompts: [(seq: Int64, start: Int64)] = []
+    for e in active where e.type == EventKind.prompt && !dropped.contains(e.seq) {
+        if e.payload["tracked"].bool == true {
+            if let runSeq = startedAt[e.seq] {
+                startedPrompts.append((e.seq, runSeq))
+            }
+        } else {
+            startedPrompts.append((e.seq, e.seq))
+        }
+    }
+    var editable: Set<Int64> = []
+    for item in startedPrompts {
+        let hasEarlier = startedPrompts.contains { $0.seq != item.seq && $0.start < item.start }
+        if !hasEarlier && session.forkedFrom == nil {
+            editable.insert(item.seq)
+            continue
+        }
+        if session.canAskSideQuestions {
+            let hasCursor = cursors.contains { cutoff in
+                cutoff < item.start
+                    && !startedPrompts.contains { $0.seq != item.seq && $0.start > cutoff && $0.start < item.start }
+            }
+            if hasCursor { editable.insert(item.seq) }
+        }
+    }
+    return editable
+}
+
 /// What the log says became of a session's messages. A host from protocol 15
 /// marks each `prompt` event `tracked`: such a message waits for the agent
 /// until its turn begins (the `running` state event that names it in
@@ -251,7 +345,7 @@ struct PromptFates {
     private(set) var lastStart: Int64 = 0
 
     init(_ events: [HostEvent]) {
-        for e in events {
+        for e in activeEvents(events) {
             let p = e.payload
             switch e.type {
             case EventKind.prompt:
@@ -288,11 +382,12 @@ func queuedPrompts(_ events: [HostEvent]) -> [QueuedPrompt] {
 /// row; its own tool calls and messages go into that row, not the main
 /// flow.
 func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
+    let active = activeEvents(events)
     var rows: [TranscriptRow] = []
     // A tracked message shows where its turn began or where it was dropped,
     // not where it was recorded; while it waits it is not a row at all (see
     // `queuedPrompts`).
-    let fates = PromptFates(events)
+    let fates = PromptFates(active)
     func promptRow(_ e: HostEvent) -> TranscriptRow {
         .prompt(
             seq: e.seq,
@@ -337,7 +432,7 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
         row.exitCode = p["exit_code"].int
         row.ranWithoutAsking = p["ran_without_asking"].bool ?? false
     }
-    for e in events {
+    for e in active {
         let p = e.payload
         // A subagent's own steps: into its row, never the main flow.
         let parent = p["parent_tool_call_id"].string ?? ""
@@ -495,7 +590,7 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
     // Insert forkable cursor dividers right after the last row at or before each cutoff seq.
     var cursors: [(cutoff: Int64, seq: Int64, id: String, hasCheckpoint: Bool)] = []
     var seenCutoffs: Set<Int64> = []
-    for e in events where e.type == EventKind.sessionCursor {
+    for e in active where e.type == EventKind.sessionCursor {
         let p = e.payload
         guard p["can_fork"].bool == true, let cid = p["cursor_id"].string, !cid.isEmpty else { continue }
         let cutoff = p["cutoff_seq"].int ?? e.seq

@@ -1229,6 +1229,55 @@ final class AppModel: ObservableObject {
         return try await call(RPC.sessionForkPreview, params)
     }
 
+    /// Whether the host supports in-place prompt editing (protocol 30).
+    var hostSupportsPromptEdit: Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.editPromptProtocolVersion
+    }
+
+    /// Inspect whether a sent prompt can be edited in-place and if workspace files changed.
+    func editPreview(_ sessionId: String, promptSeq: Int64) async throws -> SessionEditPreviewModel {
+        #if DEBUG
+        if isDemo {
+            return SessionEditPreviewModel(canEdit: true, hasCheckpoint: false, filesChanged: false, changedFiles: 0)
+        }
+        #endif
+        return try await call(RPC.sessionEditPreview, [
+            "session_id": sessionId,
+            "prompt_seq": promptSeq,
+        ])
+    }
+
+    /// Rewind a live session to before `promptSeq`, optionally restoring pre-turn
+    /// files, and send the edited prompt in its place.
+    func editPrompt(
+        sessionId: String,
+        promptSeq: Int64,
+        text: String,
+        attachments: [AttachmentInfo],
+        restoreFiles: Bool
+    ) async throws {
+        let promptId = UUID().uuidString.lowercased()
+        #if DEBUG
+        if isDemo {
+            return
+        }
+        #endif
+        var params: [String: Any] = [
+            "session_id": sessionId,
+            "prompt_seq": promptSeq,
+            "prompt_id": promptId,
+            "text": text,
+            "restore_files": restoreFiles,
+        ]
+        if !attachments.isEmpty {
+            params["attachments"] = attachments.map(\.attachmentId)
+        }
+        let _: PromptResultModel = try await call(RPC.sessionEditPrompt, params)
+    }
+
     /// Fork a session into a new standalone session and start following it.
     func fork(_ sessionId: String, cursorId: String? = nil, files: ForkFilesMode = .lastCommit) async throws -> SessionInfo {
         #if DEBUG
@@ -1466,7 +1515,7 @@ final class AppModel: ObservableObject {
         }
         dirtyTranscripts.insert(e.sessionId)
         switch e.type {
-        case EventKind.agentMessage, EventKind.agentThought, EventKind.toolCall, EventKind.turnEnd:
+        case EventKind.agentMessage, EventKind.agentThought, EventKind.toolCall, EventKind.turnEnd, EventKind.sessionRewound:
             streaming[e.sessionId] = nil
         case EventKind.sideMessage, EventKind.sideEnd:
             if let sid = e.payload["side_id"].string { sideStreaming[sid] = nil }

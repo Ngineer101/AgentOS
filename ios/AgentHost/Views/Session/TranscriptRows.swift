@@ -20,16 +20,21 @@ struct TranscriptRowView: View {
     let sessionId: String
     let row: TranscriptRow
     var canFork: Bool = false
+    var editablePrompts: Set<Int64> = []
+    var editingPromptSeq: Int64? = nil
     var onApproval: (PendingApprovalModel) -> Void
     var onSubagent: (String) -> Void = { _ in }
     /// "Sign In to …" under a session that failed for want of a login.
     var onSignIn: (AgentLoginTarget) -> Void = { _ in }
     var onForkCursor: (String) -> Void = { _ in }
     var onOpenSession: (String) -> Void = { _ in }
+    var onEditPrompt: (Int64, String, [AttachmentInfo]) -> Void = { _, _, _ in }
 
     var body: some View {
         switch row {
-        case let .prompt(_, text, attachments, device, ts):
+        case let .prompt(seq, text, attachments, device, ts):
+            let canEdit = editablePrompts.contains(seq)
+            let isEditing = editingPromptSeq == seq
             VStack(alignment: .trailing, spacing: 4) {
                 if !text.isEmpty {
                     PromptBubble(text: text)
@@ -38,10 +43,24 @@ struct TranscriptRowView: View {
                     PromptAttachmentsView(sessionId: sessionId, attachments: attachments, sentAt: dateFromMillis(ts))
                         .padding(.vertical, 2)
                 }
-                HStack(spacing: 4) {
-                    // Only name the device when it was another one.
-                    if let d = device, d != model.deviceName { Text(d) }
-                    Text(dateFromMillis(ts), style: .time)
+                HStack(spacing: 8) {
+                    if isEditing {
+                        Text("Editing…")
+                            .foregroundStyle(Color.accentColor)
+                    } else if canEdit {
+                        Button {
+                            onEditPrompt(seq, text, attachments)
+                        } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 4) {
+                        // Only name the device when it was another one.
+                        if let d = device, d != model.deviceName { Text(d) }
+                        Text(dateFromMillis(ts), style: .time)
+                    }
                 }
                 .font(.caption2)
                 .foregroundStyle(.tertiary)

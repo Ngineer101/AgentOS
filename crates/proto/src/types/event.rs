@@ -65,6 +65,12 @@ pub enum EventType {
     /// `cursor_update`, protocol 28). Older clients skip it.
     #[serde(rename = "session.cursor")]
     SessionCursor,
+    /// `{cutoff_seq, replaced_prompt_seq, restored_files}`: the session was
+    /// rewound in-place to edit an earlier prompt (protocol 30). Events with
+    /// `cutoff_seq < seq < this.seq`, plus the prompt at `replaced_prompt_seq`,
+    /// are superseded. Older clients skip it.
+    #[serde(rename = "session.rewound")]
+    SessionRewound,
 }
 
 
@@ -88,6 +94,7 @@ impl EventType {
             EventType::AgentFile => "agent.file",
             EventType::PromptDropped => "prompt.dropped",
             EventType::SessionCursor => "session.cursor",
+            EventType::SessionRewound => "session.rewound",
         }
     }
 
@@ -134,5 +141,107 @@ pub struct EventsSubscribeResult {
     pub subscription_id: String,
     /// Number of stored events sent as replay before live streaming.
     pub replayed: usize,
+}
+
+/// For an ascending-`seq` slice of session events, return a mask of the same
+/// length where `true` marks events hidden by a `session.rewound` event
+/// (including the `session.rewound` marker events themselves).
+pub fn rewound_mask(events: &[Event]) -> Vec<bool> {
+    use std::collections::HashSet;
+    let mut hidden = vec![false; events.len()];
+    let mut min_cutoff = i64::MAX;
+    let mut replaced_prompts: HashSet<i64> = HashSet::new();
+    for (idx, e) in events.iter().enumerate().rev() {
+        if e.kind == EventType::SessionRewound {
+            hidden[idx] = true;
+            if e.seq <= min_cutoff {
+                if let Some(cutoff) = e.payload["cutoff_seq"].as_i64() {
+                    min_cutoff = min_cutoff.min(cutoff);
+                }
+                if let Some(pseq) = e.payload["replaced_prompt_seq"].as_i64() {
+                    replaced_prompts.insert(pseq);
+                }
+            }
+        } else if e.kind == EventType::SessionCursor {
+            let c_cutoff = e.payload["cutoff_seq"].as_i64().unwrap_or(e.seq);
+            if c_cutoff > min_cutoff {
+                hidden[idx] = true;
+            }
+        } else if e.seq > min_cutoff
+            || (e.kind == EventType::Prompt && replaced_prompts.contains(&e.seq))
+        {
+            hidden[idx] = true;
+        }
+    }
+    hidden
+}
+
+/// Return references to the events that remain active after applying any
+/// `session.rewound` events.
+pub fn active_events(events: &[Event]) -> Vec<&Event> {
+    let mask = rewound_mask(events);
+    events
+        .iter()
+        .zip(mask)
+        .filter_map(|(e, h)| (!h).then_some(e))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ev(seq: i64, kind: EventType, payload: Value) -> Event {
+        Event {
+            session_id: "ses_1".into(),
+            seq,
+            kind,
+            payload,
+            ts: seq * 1000,
+        }
+    }
+
+    #[test]
+    fn active_events_handles_nested_and_queued_rewinds() {
+        let events = vec![
+            ev(1, EventType::SessionState, json!({"state": "idle"})),
+            ev(2, EventType::Prompt, json!({"text": "t1", "tracked": true})),
+            ev(3, EventType::SessionState, json!({"state": "running", "prompt_seq": 2})),
+            // Queued during turn 1
+            ev(4, EventType::Prompt, json!({"text": "t2_bad", "tracked": true})),
+            ev(5, EventType::AgentMessage, json!({"text": "r1"})),
+            ev(6, EventType::TurnEnd, json!({"stop_reason": "end_turn"})),
+            ev(7, EventType::SessionState, json!({"state": "running", "prompt_seq": 4})),
+            ev(8, EventType::AgentMessage, json!({"text": "r2_bad"})),
+            ev(9, EventType::SessionRewound, json!({"cutoff_seq": 6, "replaced_prompt_seq": 4, "restored_files": false})),
+            ev(10, EventType::Prompt, json!({"text": "t2_good", "tracked": true})),
+            ev(11, EventType::SessionState, json!({"state": "running", "prompt_seq": 10})),
+            ev(12, EventType::AgentMessage, json!({"text": "r2_good"})),
+            ev(13, EventType::Prompt, json!({"text": "t3_bad", "tracked": true})),
+            ev(14, EventType::SessionCursor, json!({"cursor_id": "cur_before_t3", "cutoff_seq": 12, "can_fork": true})),
+            ev(15, EventType::SessionRewound, json!({"cutoff_seq": 12, "replaced_prompt_seq": 13, "restored_files": false})),
+            ev(16, EventType::Prompt, json!({"text": "t3_good", "tracked": true})),
+        ];
+        let seqs: Vec<i64> = active_events(&events).into_iter().map(|e| e.seq).collect();
+        // Pre-turn cursor at seq 14 anchors cutoff_seq 12, so it survives rewind to 12.
+        assert_eq!(seqs, vec![1, 2, 3, 5, 6, 10, 11, 12, 14, 16]);
+    }
+
+    #[test]
+    fn active_events_deeper_rewind_supersedes_shallower_rewind() {
+        let events = vec![
+            ev(1, EventType::SessionState, json!({"state": "idle"})),
+            ev(2, EventType::Prompt, json!({"text": "t1"})),
+            ev(3, EventType::AgentMessage, json!({"text": "r1"})),
+            ev(4, EventType::Prompt, json!({"text": "t2a"})),
+            ev(5, EventType::SessionRewound, json!({"cutoff_seq": 3, "replaced_prompt_seq": 4})),
+            ev(6, EventType::Prompt, json!({"text": "t2b"})),
+            ev(7, EventType::SessionRewound, json!({"cutoff_seq": 1, "replaced_prompt_seq": 2})),
+            ev(8, EventType::Prompt, json!({"text": "t1_fixed"})),
+        ];
+        let seqs: Vec<i64> = active_events(&events).into_iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![1, 8]);
+    }
 }
 

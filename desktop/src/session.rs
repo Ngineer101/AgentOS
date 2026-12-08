@@ -160,15 +160,15 @@ fn column(t: &Theme, inner: El) -> El {
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
     /// A message where its turn began, or (`not_sent`, with whether it can go again) where it
-    /// was dropped.
-    Moved { prompt: usize, not_sent: Option<bool> },
+    /// was dropped. `editable`: whether it can be rewound and edited in-place.
+    Moved { prompt: usize, not_sent: Option<bool>, editable: bool },
     /// Subagents started together, by their calls.
     Agents { key: String, calls: Vec<String> },
     /// Tool calls and thoughts in a row, folded into one line: each with the event after it's
     /// time and its result.
     Activity(Vec<(usize, Option<i64>, Option<usize>)>),
     /// One event's own row.
-    Event { at: usize, next_ts: Option<i64>, result: Option<usize> },
+    Event { at: usize, next_ts: Option<i64>, result: Option<usize>, editable: bool },
     /// A forkable point in the conversation (ACP `cursor_update`, protocol 28).
     ForkPoint { cursor_id: String, has_checkpoint: bool },
     /// The reply arriving now.
@@ -195,7 +195,8 @@ fn shows(e: &Event) -> bool {
         | EventType::SideEnd
         | EventType::SubagentMessage
         | EventType::PromptDropped
-        | EventType::SessionCursor => false,
+        | EventType::SessionCursor
+        | EventType::SessionRewound => false,
         EventType::AgentFile => crate::agentfile::parse(e).is_some(),
         EventType::SessionState => {
             matches!(p["state"].as_str(), Some("failed" | "ended")) || p.get("forked_from").is_some()
@@ -205,13 +206,86 @@ fn shows(e: &Event) -> bool {
     }
 }
 
+/// Compute which active sent prompts in `events` can be rewound and edited in-place.
+fn editable_sent_prompts(s: &App, sess: &Session, events: &[Event], rewound: &[bool]) -> std::collections::HashSet<i64> {
+    use std::collections::HashSet;
+    let mut out = HashSet::new();
+    if !s.host_can_edit_prompts()
+        || sess.archived_at.is_some()
+        || !matches!(sess.state, SessionState::Idle | SessionState::Running | SessionState::WaitingApproval)
+    {
+        return out;
+    }
+    let mut dropped: HashSet<i64> = HashSet::new();
+    let mut started_at: HashMap<i64, i64> = HashMap::new();
+    let mut cursors: Vec<i64> = Vec::new();
+    for (i, e) in events.iter().enumerate() {
+        if rewound[i] {
+            continue;
+        }
+        match e.kind {
+            EventType::PromptDropped => {
+                if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                    dropped.insert(p);
+                }
+            }
+            EventType::SessionState if e.payload["state"] == "running" => {
+                if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                    started_at.insert(p, e.seq);
+                }
+            }
+            EventType::SessionCursor if e.payload["can_fork"] == true => {
+                if e.payload["cursor_id"].as_str().is_some_and(|c| !c.is_empty()) {
+                    cursors.push(e.payload["cutoff_seq"].as_i64().unwrap_or(e.seq));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut started_prompts: Vec<(i64, i64)> = Vec::new();
+    for (i, e) in events.iter().enumerate() {
+        if rewound[i] || e.kind != EventType::Prompt || dropped.contains(&e.seq) {
+            continue;
+        }
+        if e.payload["tracked"] == true {
+            if let Some(&run_seq) = started_at.get(&e.seq) {
+                started_prompts.push((e.seq, run_seq));
+            }
+        } else {
+            started_prompts.push((e.seq, e.seq));
+        }
+    }
+    for &(pseq, turn_start) in &started_prompts {
+        let has_earlier = started_prompts.iter().any(|&(o, os)| o != pseq && os < turn_start);
+        if !has_earlier && sess.forked_from.is_none() {
+            out.insert(pseq);
+            continue;
+        }
+        if sess.side_questions {
+            let has_cursor = cursors.iter().any(|&c_cutoff| {
+                c_cutoff < turn_start
+                    && !started_prompts.iter().any(|&(o, os)| o != pseq && os > c_cutoff && os < turn_start)
+            });
+            if has_cursor {
+                out.insert(pseq);
+            }
+        }
+    }
+    out
+}
+
 /// The transcript's rows, top to bottom, each with its key.
 fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
     let tr = s.transcripts.get(id);
     let events: &[Event] = tr.map(|t| t.events.as_slice()).unwrap_or(&[]);
+    let rewound = agenthost_proto::rewound_mask(events);
+    let editable = editable_sent_prompts(s, sess, events, &rewound);
     let mut results: HashMap<&str, usize> = HashMap::new();
     let mut place: HashMap<i64, usize> = HashMap::with_capacity(events.len());
     for (i, e) in events.iter().enumerate() {
+        if rewound[i] {
+            continue;
+        }
         place.insert(e.seq, i);
         if e.kind == EventType::ToolResult {
             if let Some(cid) = e.payload["tool_call_id"].as_str() {
@@ -236,7 +310,7 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
             return;
         }
         if run.len() < 2 || !run.iter().any(|(i, ..)| events[*i].kind == EventType::ToolCall) {
-            rows.extend(run.drain(..).map(|(at, next_ts, result)| (format!("row-ev-{}", events[at].seq), Row::Event { at, next_ts, result })));
+            rows.extend(run.drain(..).map(|(at, next_ts, result)| (format!("row-ev-{}", events[at].seq), Row::Event { at, next_ts, result, editable: false })));
         } else {
             rows.push((format!("row-act-{}", events[run[0].0].seq), Row::Activity(std::mem::take(run))));
         }
@@ -245,7 +319,7 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
     // what the agent is doing now (see `PromptFates`).
     let fates = crate::model::PromptFates::of(events);
     for (i, e) in events.iter().enumerate() {
-        if crate::model::is_child_event(e) || fates.tracked(e) {
+        if rewound[i] || crate::model::is_child_event(e) || fates.tracked(e) {
             continue;
         }
         let moved = match (fates.begun_by(e), fates.not_sent_by(e)) {
@@ -257,7 +331,8 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
             flush(&mut rows, &mut agents, &agents_key);
             fold(&mut rows, &mut run);
             if let Some(&prompt) = place.get(&p.seq) {
-                rows.push((format!("row-ev-{}", p.seq), Row::Moved { prompt, not_sent }));
+                let can_edit = not_sent.is_none() && editable.contains(&p.seq);
+                rows.push((format!("row-ev-{}", p.seq), Row::Moved { prompt, not_sent, editable: can_edit }));
             }
             continue;
         }
@@ -279,7 +354,8 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
         if shows(e) {
             flush(&mut rows, &mut agents, &agents_key);
             fold(&mut rows, &mut run);
-            rows.push((format!("row-ev-{}", e.seq), Row::Event { at: i, next_ts, result: result_of(e) }));
+            let can_edit = e.kind == EventType::Prompt && editable.contains(&e.seq);
+            rows.push((format!("row-ev-{}", e.seq), Row::Event { at: i, next_ts, result: result_of(e), editable: can_edit }));
         }
     }
     flush(&mut rows, &mut agents, &agents_key);
@@ -288,8 +364,9 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
     if s.can_fork(sess) {
         let mut cursors: Vec<(i64, String, bool)> = events
             .iter()
-            .filter(|e| e.kind == EventType::SessionCursor && e.payload["can_fork"] == true)
-            .filter_map(|e| {
+            .enumerate()
+            .filter(|&(i, e)| !rewound[i] && e.kind == EventType::SessionCursor && e.payload["can_fork"] == true)
+            .filter_map(|(_, e)| {
                 let cid = e.payload["cursor_id"].as_str()?.to_string();
                 let cutoff = e.payload["cutoff_seq"].as_i64().unwrap_or(e.seq);
                 let has_cp = e.payload["has_checkpoint"] == true;
@@ -360,9 +437,10 @@ fn transcript_row(s: &App, id: &str, what: &Row, t: &Theme, k: &Kit) -> El {
         e.payload["tool_call_id"].as_str()
     }
     match what {
-        Row::Moved { prompt, not_sent } => {
+        Row::Moved { prompt, not_sent, editable } => {
             let Some(p) = events.get(*prompt) else { return el() };
-            prompt_row(s, p, not_sent.map(|again| not_sent_line(id, p.seq, again, t)), t, k).key(format!("ev-{}", p.seq))
+            let under = not_sent.map(|again| not_sent_line(id, p.seq, again, t));
+            prompt_row(s, id, p, under, *editable, t, k).key(format!("ev-{}", p.seq))
         }
         Row::Agents { key, calls } => crate::agents::group(s, id, calls, t).key(key.clone()),
         Row::Activity(run) => {
@@ -377,13 +455,13 @@ fn transcript_row(s: &App, id: &str, what: &Row, t: &Theme, k: &Kit) -> El {
             }
             activity(s, sess, &steps, &results, t, k).into_iter().fold(col().w_full().gap(if t.mac() { 16.0 } else { 14.0 }), |c, r| c.child(r))
         }
-        Row::Event { at, next_ts, result } => {
+        Row::Event { at, next_ts, result, editable } => {
             let Some(e) = events.get(*at) else { return el() };
             let mut results: HashMap<&str, &Event> = HashMap::new();
             if let (Some(c), Some(r)) = (call_id(e), result.and_then(|r| events.get(r))) {
                 results.insert(c, r);
             }
-            event_row(s, sess, e, *next_ts, &results, t, k).map(|r| r.key(format!("ev-{}", e.seq))).unwrap_or_else(el)
+            event_row(s, sess, e, *next_ts, &results, *editable, t, k).map(|r| r.key(format!("ev-{}", e.seq))).unwrap_or_else(el)
         }
         Row::ForkPoint { cursor_id, has_checkpoint } => {
             let sid = id.to_string();
@@ -429,7 +507,7 @@ fn transcript_row(s: &App, id: &str, what: &Row, t: &Theme, k: &Kit) -> El {
         Row::Held(n) => held_line(id, *n, t).key("queue-held"),
         Row::Waiting { prompt, queued } => {
             let Some(p) = events.get(*prompt) else { return el() };
-            prompt_row(s, p, queued.then(|| queued_line(id, p.seq, s.can_prompt(), t)), t, k).key(format!("ev-{}", p.seq))
+            prompt_row(s, id, p, queued.then(|| queued_line(id, p.seq, s.can_prompt(), t)), false, t, k).key(format!("ev-{}", p.seq))
         }
         Row::Pending(i) => match tr.and_then(|t| t.pending.get(*i)) {
             Some(p) => row().w_full().key(format!("pending-{}", p.prompt_id)).child(el().grow(1.0)).child(prompt_column(s, &p.payload, t, k)),
@@ -755,9 +833,17 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
             if ev.mods == rune::Mods::default() && s.slash_key(&ev.key, tx) {
                 return true;
             }
-            // Escape closes the agent panel.
+            // Escape closes the agent panel, or exits prompt edit mode.
             if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.agent_visible() && s.menu.is_none() {
                 s.close_agent();
+                return true;
+            }
+            if ev.key == rune::Key::Escape
+                && ev.mods == rune::Mods::default()
+                && s.editing_prompt.as_ref().is_some_and(|e| matches!(&s.screen, Screen::Session(cur) if cur == &e.session_id))
+                && s.menu.is_none()
+            {
+                s.cancel_edit_prompt();
                 return true;
             }
             (ev.mods.alt || ev.mods.cmd || ev.mods.ctrl || ev.mods.logo) && crate::commands::on_key(s, ev, tx)
@@ -768,7 +854,17 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
     // that no control takes (its padding, the gaps between the buttons) focuses the message as
     // the button goes down, with the caret at the nearer end and the text pointer over it.
     // Raised off the window: a solid surface with a hairline ring, lit along its top edge.
-    let boxc = col().key("composer-box").w_full().radius(14.0).role("textbox").fill(rune::color::hex("#303034").unwrap_or(Color::BLACK).alpha(0.92)).border(if mac { 0.5 } else { 1.0 }, Color::WHITE.alpha(if mac { 0.15 } else { 0.08 }));
+    let editing = s.editing_prompt.as_ref().is_some_and(|e| e.session_id == id);
+    let boxc = col()
+        .key("composer-box")
+        .w_full()
+        .radius(14.0)
+        .role("textbox")
+        .fill(rune::color::hex("#303034").unwrap_or(Color::BLACK).alpha(0.92))
+        .border(
+            if mac { 0.5 } else { 1.0 },
+            if editing { t.accent.alpha(0.55) } else { Color::WHITE.alpha(if mac { 0.15 } else { 0.08 }) },
+        );
     let mut boxc = t.elevate(boxc, 2);
     let pad_x = if mac { 14.0 } else { 16.0 };
     let chips = file_chips(s, id, t);
@@ -812,6 +908,24 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
     if let Some(p) = crate::agents::running_pill(s, id, t) {
         area = area.child(p);
     }
+    if editing {
+        let bar = row()
+            .key("edit-prompt-bar")
+            .w_full()
+            .px(pad_x)
+            .py(if mac { 6.0 } else { 8.0 })
+            .gap(8.0)
+            .center_y()
+            .radius(10.0)
+            .fill(t.accent.alpha(0.12))
+            .border(if mac { 0.5 } else { 1.0 }, t.accent.alpha(0.35))
+            .child(icon(&ic::PENCIL, 12.0).color(t.accent_text))
+            .child(text("Editing message").font(TextStyle::new(if mac { 11.5 } else { 12.5 }, MEDIUM)).color(t.accent_text))
+            .child(text("Rewinds conversation to this point").font(TextStyle::new(if mac { 11.0 } else { 12.0 }, 400.0)).color(t.text3))
+            .child(el().grow(1.0))
+            .child(t.small_button("Cancel", |s| s.cancel_edit_prompt()).key("cancel-edit-prompt"));
+        area = area.child(bar);
+    }
     let area = area.child(boxc.child(actions));
     column(t, area)
 }
@@ -830,10 +944,11 @@ fn send_button(s: &App, sess: &Session, t: &Theme) -> El {
     let has_files = s.files.get(id).is_some_and(|f| !f.is_empty());
     // While dictating there is something to send: the words still coming.
     let empty = s.prompt.text.trim().is_empty() && !has_files && matches!(s.mic, Mic::Idle);
+    let editing = s.editing_prompt.as_ref().is_some_and(|e| e.session_id == id);
     let working = matches!(sess.state, SessionState::Running | SessionState::WaitingApproval);
     let size = if mac { 28.0 } else { 34.0 };
     let b = row().key("send").size(size, size).radius(size / 2.0).center().role("button").focusable(true);
-    if working && empty {
+    if working && empty && !editing {
         return b
             .label("Stop the Turn")
             .help(format!("Stop the Turn ({})", keys(s.look, Cmd::Stop)))
@@ -1183,6 +1298,78 @@ pub fn confirm_fork(s: &App, t: &Theme) -> Option<El> {
         .child(actions);
     panel = if mac { panel.radius(t.dialog_radius).border(0.5, Color::WHITE.alpha(0.18)) } else { panel.radius(t.dialog_radius).border(1.0, Color::BLACK.alpha(0.6)) };
     Some(crate::sheet::scrim("confirm-fork-layer", 0.32, cancel).center().child(panel))
+}
+
+/// Choice dialog shown when submitting a prompt edit and workspace files
+/// changed since that prompt's pre-turn git checkpoint.
+pub fn confirm_edit(s: &App, t: &Theme) -> Option<El> {
+    let ec = s.confirm_edit.clone()?;
+    let mac = t.mac();
+    let cancel = |s: &mut App| s.confirm_edit = None;
+    let title = "Revert file changes?".to_string();
+    let body = if ec.preview.changed_files > 0 {
+        let n = ec.preview.changed_files;
+        format!(
+            "{n} file{} changed after this message. Revert workspace files back to before this message, or keep your current files?",
+            if n == 1 { "" } else { "s" }
+        )
+    } else {
+        "The branch changed after this message. Revert workspace files back to before this message, or keep your current files?".to_string()
+    };
+
+    let (sid1, seq1, pid1, txt1, att1) = (
+        ec.session_id.clone(),
+        ec.prompt_seq,
+        ec.prompt_id.clone(),
+        ec.text.clone(),
+        ec.attachments.clone(),
+    );
+    let (sid2, seq2, pid2, txt2, att2) = (
+        ec.session_id.clone(),
+        ec.prompt_seq,
+        ec.prompt_id.clone(),
+        ec.text.clone(),
+        ec.attachments.clone(),
+    );
+    let actions = col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            t.button("Revert Files & Resend", Btn::Primary, None, move |s| {
+                s.execute_edit_prompt(&sid1, seq1, pid1.clone(), txt1.clone(), att1.clone(), true);
+            })
+            .key("edit-revert-files")
+            .w_full()
+            .default_button(),
+        )
+        .child(
+            t.button("Keep Current Files & Resend", Btn::Default, None, move |s| {
+                s.execute_edit_prompt(&sid2, seq2, pid2.clone(), txt2.clone(), att2.clone(), false);
+            })
+            .key("edit-keep-files")
+            .w_full(),
+        )
+        .child(t.button("Cancel", Btn::Default, None, cancel).key("cancel-edit-confirm").w_full());
+
+    let mut panel = col()
+        .key("edit-confirm-alert")
+        .role("alertdialog")
+        .label(title.clone())
+        .w(if mac { 360.0 } else { 400.0 })
+        .gap(if mac { 12.0 } else { 16.0 })
+        .padding(if mac { 20.0 } else { 24.0 })
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35))
+        .shadow(24.0, 64.0, Color::BLACK.alpha(0.55))
+        .box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
+        .modal(true, cancel)
+        .child(row().size(40.0, 40.0).radius(10.0).center().fill(t.accent.alpha(0.18)).child(icon(&ic::PENCIL, 18.0).color(t.accent_text)))
+        .child(text(title).font(TextStyle::new(if mac { 13.0 } else { 16.0 }, MEDIUM)).color(t.text).wrap_anywhere())
+        .child(t.small(body).wrap_anywhere())
+        .child(actions);
+    panel = if mac { panel.radius(t.dialog_radius).border(0.5, Color::WHITE.alpha(0.18)) } else { panel.radius(t.dialog_radius).border(1.0, Color::BLACK.alpha(0.6)) };
+    Some(crate::sheet::scrim("confirm-edit-layer", 0.32, cancel).center().child(panel))
 }
 
 /// The composer's model chip: the agent's mark, the model, a bolt with fast mode on. It opens
@@ -1947,10 +2134,14 @@ pub(crate) fn pre(t: &Theme, body: String) -> El {
 
 /// A message of yours, at the right. `under`: a line below it saying it is queued or was
 /// not sent, with what can be done about that; the message is then dimmed, as not (yet)
-/// with the agent.
-fn prompt_row(s: &App, e: &Event, under: Option<El>, t: &Theme, k: &Kit) -> El {
+/// with the agent. `editable`: show a subtle Edit button for an already-sent message.
+fn prompt_row(s: &App, session: &str, e: &Event, under: Option<El>, editable: bool, t: &Theme, k: &Kit) -> El {
     let p = &e.payload;
     let device = agenthost_proto::device_display_name(&str_of(&p["device"])).to_string();
+    let is_editing = s
+        .editing_prompt
+        .as_ref()
+        .is_some_and(|ed| ed.session_id == session && ed.prompt_seq == e.seq);
     let mut bubble = prompt_column(s, p, t, k);
     if under.is_some() {
         bubble = bubble.opacity(0.55);
@@ -1961,8 +2152,29 @@ fn prompt_row(s: &App, e: &Event, under: Option<El>, t: &Theme, k: &Kit) -> El {
     }
     if let Some(u) = under {
         c = c.child(u);
-    } else if let Some(chip) = crate::memory::chip(s, e, t) {
-        c = c.child(chip);
+    } else {
+        let chip = crate::memory::chip(s, e, t);
+        if chip.is_some() || editable {
+            let mut meta = row().gap(8.0).center_y();
+            if let Some(ch) = chip {
+                meta = meta.child(ch);
+            }
+            if editable {
+                if is_editing {
+                    meta = meta.child(text("Editing…").font(TextStyle::new(t.fs_small, MEDIUM)).color(t.accent_text));
+                } else {
+                    let sid = session.to_string();
+                    let seq = e.seq;
+                    meta = meta.child(
+                        t.icon_act(&ic::PENCIL, "Edit and resend from here", move |s: &mut App| {
+                            s.begin_edit_prompt(&sid, seq);
+                        })
+                        .key(format!("edit-sent-{seq}")),
+                    );
+                }
+            }
+            c = c.child(meta);
+        }
     }
     row().w_full().child(el().grow(1.0)).child(c)
 }
@@ -2008,11 +2220,11 @@ fn held_line(session: &str, n: usize, t: &Theme) -> El {
         .child(t.icon_act(&ic::SEND, "Send the waiting messages now", move |s: &mut App| s.act("Send the waiting messages", m::SESSION_QUEUE_RESUME, json!({"session_id": a}), Refresh::None)).key("queue-resume"))
 }
 
-fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: &HashMap<&str, &Event>, t: &Theme, k: &Kit) -> Option<El> {
+fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: &HashMap<&str, &Event>, editable: bool, t: &Theme, k: &Kit) -> Option<El> {
     let mac = t.mac();
     let p = &e.payload;
     Some(match e.kind {
-        EventType::Prompt => prompt_row(s, e, None, t, k),
+        EventType::Prompt => prompt_row(s, &sess.session_id, e, None, editable, t, k),
         // (Its key is the row's: `screen` and `activity` give it the same one again.)
         EventType::AgentMessage => settled_reply(e, t, k),
         EventType::AgentThought => {
@@ -2049,7 +2261,7 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
         EventType::SideQuestion | EventType::SideMessage | EventType::SideEnd => return None,
         // A subagent's words are in its panel, never in the main reply.
         // Drawn by `screen`, with the message it is about.
-        EventType::SubagentMessage | EventType::PromptDropped | EventType::SessionCursor => return None,
+        EventType::SubagentMessage | EventType::PromptDropped | EventType::SessionCursor | EventType::SessionRewound => return None,
         // Its own item, wrapped so it keeps its key under the row's.
         EventType::AgentFile => col().w_full().child(crate::agentfile::item(s, &sess.session_id, &crate::agentfile::parse(e)?, t, k)),
         EventType::NetDenied => {
@@ -2236,7 +2448,7 @@ pub(crate) fn activity_title(calls: &[&Event]) -> String {
 /// show each step, as the iPhone app does; while a call runs, the line says
 /// what it is doing. A lone call or thought shows as it is.
 fn activity(s: &App, sess: &Session, run: &[(&Event, Option<i64>)], results: &HashMap<&str, &Event>, t: &Theme, k: &Kit) -> Vec<El> {
-    let each = |&(e, next): &(&Event, Option<i64>)| event_row(s, sess, e, next, results, t, k).map(|r| r.key(format!("ev-{}", e.seq)));
+    let each = |&(e, next): &(&Event, Option<i64>)| event_row(s, sess, e, next, results, false, t, k).map(|r| r.key(format!("ev-{}", e.seq)));
     let calls: Vec<&Event> = run.iter().map(|(e, _)| *e).filter(|e| e.kind == EventType::ToolCall).collect();
     if run.len() < 2 || calls.is_empty() {
         return run.iter().filter_map(each).collect();

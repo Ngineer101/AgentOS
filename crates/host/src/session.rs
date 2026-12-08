@@ -55,6 +55,8 @@ pub enum Cmd {
         seq: i64,
         reply: oneshot::Sender<Result<(), RpcError>>,
     },
+    /// Rewind the session to before a sent prompt and replace it with an edited one.
+    EditPrompt(Box<PendingEdit>),
     /// Send the waiting prompts that were held back.
     ResumeQueue,
     End,
@@ -109,6 +111,182 @@ pub enum TitleStep {
     ModelSet,
     /// It has answered (`session/prompt`).
     Answered,
+}
+
+/// An in-place prompt edit waiting for the current turn (if any) to cancel
+/// before rewinding the agent and sending the replacement prompt.
+#[derive(Debug)]
+pub struct PendingEdit {
+    pub prompt_seq: i64,
+    pub prompt_id: String,
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+    pub origin: String,
+    pub restore_files: bool,
+    pub reply: oneshot::Sender<Result<SessionPromptResult, RpcError>>,
+}
+
+/// How the agent conversation is rewound to before a sent prompt.
+#[derive(Debug, Clone)]
+enum RewindKind {
+    /// First active prompt of a non-forked session: start a fresh `session/new`.
+    FreshSession,
+    /// Subsequent prompt with a recorded forkable ACP cursor before it.
+    ForkCursor {
+        cursor_id: String,
+        source_acp_id: String,
+    },
+}
+
+/// Resolved plan for rewinding and replacing a sent prompt in-place.
+#[derive(Debug, Clone)]
+struct EditPlan {
+    cutoff_seq: i64,
+    rewind: RewindKind,
+    file_checkpoint: Option<(String, String)>,
+}
+
+/// Determine whether `prompt_seq` in `session` can be edited in-place and how
+/// to rewind both its ACP conversation and its worktree files.
+fn resolve_edit_plan(
+    store: &crate::store::Store,
+    session: &Session,
+    prompt_seq: i64,
+) -> Result<Result<EditPlan, String>, RpcError> {
+    if session.state.is_terminal() {
+        return Ok(Err(format!("session is {}", session.state)));
+    }
+    if matches!(session.state, SessionState::Created | SessionState::Starting) {
+        return Ok(Err("session is still starting".into()));
+    }
+    let events = store
+        .events_after(&session.session_id, 0, usize::MAX)
+        .map_err(|e| RpcError::internal(e.to_string()))?;
+    let active = agenthost_proto::active_events(&events);
+
+    let mut dropped: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    let mut started_at: HashMap<i64, i64> = HashMap::new();
+    for e in &active {
+        match e.kind {
+            EventType::PromptDropped => {
+                if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                    dropped.insert(p);
+                }
+            }
+            EventType::SessionState if e.payload["state"] == "running" => {
+                if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                    started_at.insert(p, e.seq);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Active prompts that have already been handed to the agent: (prompt_seq, turn_start_seq).
+    let mut started_prompts: Vec<(i64, i64)> = Vec::new();
+    let mut found_queued = false;
+    for e in &active {
+        if e.kind != EventType::Prompt || dropped.contains(&e.seq) {
+            continue;
+        }
+        if e.payload["tracked"] == true {
+            if let Some(&run_seq) = started_at.get(&e.seq) {
+                started_prompts.push((e.seq, run_seq));
+            } else if e.seq == prompt_seq {
+                found_queued = true;
+            }
+        } else {
+            started_prompts.push((e.seq, e.seq));
+        }
+    }
+    let Some(&(_, target_turn_start)) = started_prompts.iter().find(|(p, _)| *p == prompt_seq) else {
+        if found_queued {
+            return Ok(Err("this message is still waiting in the queue".into()));
+        }
+        return Ok(Err("message not found in active conversation".into()));
+    };
+
+    let turn_cp = store
+        .turn_checkpoint_get(&session.session_id, prompt_seq)
+        .map_err(|e| RpcError::internal(e.to_string()))?;
+    let default_cutoff = active
+        .iter()
+        .filter(|e| e.seq < target_turn_start && e.seq != prompt_seq)
+        .map(|e| e.seq)
+        .max()
+        .unwrap_or(0);
+    let cutoff_seq = turn_cp.as_ref().map(|tc| tc.cutoff_seq).unwrap_or(default_cutoff);
+    let turn_file_cp = turn_cp
+        .as_ref()
+        .and_then(|tc| tc.head_commit.clone().zip(tc.tree_sha.clone()));
+
+    let has_earlier_prompt = started_prompts
+        .iter()
+        .any(|&(p, start)| p != prompt_seq && start < target_turn_start);
+
+    if !has_earlier_prompt && session.forked_from.is_none() {
+        return Ok(Ok(EditPlan {
+            cutoff_seq,
+            rewind: RewindKind::FreshSession,
+            file_checkpoint: turn_file_cp,
+        }));
+    }
+
+    if !session.side_questions {
+        return Ok(Err(format!(
+            "{} only supports editing the first message of a session",
+            session.agent.display_name()
+        )));
+    }
+
+    // Find the newest active forkable cursor before `target_turn_start` with no
+    // other active started prompt sitting between that cursor and `target_turn_start`.
+    let mut best: Option<(i64, crate::store::SessionCheckpoint)> = None;
+    for e in active.iter().rev() {
+        if e.kind != EventType::SessionCursor || e.payload["can_fork"] != true {
+            continue;
+        }
+        let Some(cid) = e.payload["cursor_id"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let c_cutoff = e.payload["cutoff_seq"].as_i64().unwrap_or(e.seq);
+        if c_cutoff >= target_turn_start {
+            continue;
+        }
+        let intervening = started_prompts.iter().any(|&(p, start)| {
+            p != prompt_seq && start > c_cutoff && start < target_turn_start
+        });
+        if intervening {
+            continue;
+        }
+        if let Some(cp) = store
+            .checkpoint_get(&session.session_id, cid)
+            .map_err(|err| RpcError::internal(err.to_string()))?
+        {
+            if best.as_ref().is_none_or(|(b, _)| c_cutoff > *b) {
+                best = Some((c_cutoff, cp));
+            }
+        }
+    }
+
+    let Some((_, cp)) = best else {
+        return Ok(Err(format!(
+            "{} did not record a rewind point before this message",
+            session.agent.display_name()
+        )));
+    };
+    let Some(source_acp_id) = cp.acp_session_id.or_else(|| session.acp_session_id.clone()) else {
+        return Ok(Err("this session has no active agent conversation to rewind".into()));
+    };
+    let file_checkpoint = turn_file_cp.or_else(|| cp.head_commit.zip(cp.tree_sha));
+    Ok(Ok(EditPlan {
+        cutoff_seq,
+        rewind: RewindKind::ForkCursor {
+            cursor_id: cp.cursor_id,
+            source_acp_id,
+        },
+        file_checkpoint,
+    }))
 }
 
 #[derive(Clone)]
@@ -419,7 +597,7 @@ impl SessionManager {
             .map_err(|e| RpcError::internal(e.to_string()))?
             .ok_or_else(|| RpcError::invalid_state("the session's workspace was removed"))?;
 
-        let (cutoff_seq, checkpoint_pair) = match p.cursor_id.as_deref() {
+        let (cutoff_seq, checkpoint_pair, fork_parent_acp_id) = match p.cursor_id.as_deref() {
             Some(cid) => {
                 let cp = self
                     .ctx
@@ -433,7 +611,8 @@ impl SessionManager {
                         "no file checkpoint is available for that message",
                     ));
                 }
-                (Some(cp.cutoff_seq), pair)
+                let src_acp = cp.acp_session_id.unwrap_or(parent_acp_id);
+                (Some(cp.cutoff_seq), pair, src_acp)
             }
             None => {
                 if p.files == ForkFilesMode::Checkpoint {
@@ -441,7 +620,7 @@ impl SessionManager {
                         "checkpoint file mode requires a cursor_id",
                     ));
                 }
-                (None, None)
+                (None, None, parent_acp_id)
             }
         };
 
@@ -592,7 +771,7 @@ impl SessionManager {
         self.ctx.bus.publish(BusMsg::SessionChanged(s.clone()));
         let fork_start = ForkStart {
             parent_session_id: parent.session_id,
-            parent_acp_id,
+            parent_acp_id: fork_parent_acp_id,
             parent_cwd,
             parent_worktree: parent.worktree,
             parent_scratch: (ws.kind == WorkspaceKind::Scratch)
@@ -844,8 +1023,9 @@ impl SessionManager {
             }
         };
         let seq = ev.seq;
-        // Images stay with the session, for clients to show again.
-        for a in attachments.iter().filter(|a| a.is_image() && self.ctx.uploads.get(&a.attachment_id).is_ok()) {
+        // Prompt attachments stay with the session so clients can show images
+        // again and editing a sent prompt preserves its attached files.
+        for a in attachments.iter().filter(|a| self.ctx.uploads.get(&a.attachment_id).is_ok()) {
             if let Err(e) = self.ctx.uploads.keep(&p.session_id, &a.attachment_id) {
                 tracing::warn!(session = %p.session_id, "keep {}: {e}", a.attachment_id);
             }
@@ -959,6 +1139,114 @@ impl SessionManager {
             seq: p.prompt_seq,
             reply: tx,
         });
+        await_reply(rx).await
+    }
+
+    /// Inspect whether a sent prompt can be edited in-place and whether
+    /// workspace files changed since its pre-turn git checkpoint.
+    pub async fn edit_preview(
+        &self,
+        p: SessionEditPreviewParams,
+    ) -> Result<SessionEditPreview, RpcError> {
+        let s = self.get(&p.session_id)?;
+        if self.handle(&p.session_id).is_none() {
+            return Ok(SessionEditPreview {
+                can_edit: false,
+                reason: Some("session is not running".into()),
+                has_checkpoint: false,
+                files_changed: false,
+                changed_files: 0,
+            });
+        }
+        let plan = match resolve_edit_plan(&self.ctx.store, &s, p.prompt_seq)? {
+            Ok(plan) => plan,
+            Err(reason) => {
+                return Ok(SessionEditPreview {
+                    can_edit: false,
+                    reason: Some(reason),
+                    has_checkpoint: false,
+                    files_changed: false,
+                    changed_files: 0,
+                });
+            }
+        };
+        if let (Some(wt), Some((head_commit, tree_sha))) = (&s.worktree, &plan.file_checkpoint) {
+            let dir = Path::new(&wt.path);
+            if dir.join(".git").exists() {
+                if let Ok(diff) =
+                    crate::worktree::diff_checkpoint(dir, head_commit, tree_sha).await
+                {
+                    return Ok(SessionEditPreview {
+                        can_edit: true,
+                        reason: None,
+                        has_checkpoint: true,
+                        files_changed: diff.files_changed,
+                        changed_files: diff.changed_files,
+                    });
+                }
+            }
+        }
+        Ok(SessionEditPreview {
+            can_edit: true,
+            reason: None,
+            has_checkpoint: false,
+            files_changed: false,
+            changed_files: 0,
+        })
+    }
+
+    /// Rewind a live session to before a sent prompt, optionally restoring
+    /// pre-turn workspace files, and submit the replacement prompt.
+    pub async fn edit_prompt(
+        &self,
+        p: SessionEditPromptParams,
+        origin: &str,
+    ) -> Result<SessionPromptResult, RpcError> {
+        let s = self.get(&p.session_id)?;
+        if s.state.is_terminal() {
+            return Err(RpcError::invalid_state(format!("session is {}", s.state)));
+        }
+        if matches!(s.state, SessionState::Created | SessionState::Starting) {
+            return Err(RpcError::invalid_state("session is still starting"));
+        }
+        if p.text.trim().is_empty() && p.attachments.is_empty() {
+            return Err(RpcError::invalid_params("empty prompt"));
+        }
+        if p.attachments.len() > MAX_ATTACHMENTS_PER_PROMPT {
+            return Err(RpcError::invalid_params(format!(
+                "at most {MAX_ATTACHMENTS_PER_PROMPT} attachments per message"
+            )));
+        }
+        if let Ok(Some(seq)) = self.ctx.store.prompt_seq(&p.session_id, &p.prompt_id) {
+            return Ok(SessionPromptResult {
+                seq,
+                accepted: false,
+            });
+        }
+        let h = self
+            .handle(&p.session_id)
+            .ok_or_else(|| RpcError::invalid_state("session is not running"))?;
+        let mut attachments = vec![];
+        for id in &p.attachments {
+            let (a, _) = self.ctx.uploads.get_for(&p.session_id, id)?;
+            attachments.push(a);
+        }
+        if let Err(reason) = resolve_edit_plan(&self.ctx.store, &s, p.prompt_seq)? {
+            return Err(RpcError::invalid_state(reason));
+        }
+        let (tx, rx) = oneshot::channel();
+        let sent = h.send(Cmd::EditPrompt(Box::new(PendingEdit {
+            prompt_seq: p.prompt_seq,
+            prompt_id: p.prompt_id,
+            text: p.text,
+            attachments,
+            origin: origin.to_string(),
+            restore_files: p.restore_files,
+            reply: tx,
+        })));
+        if !sent {
+            return Err(RpcError::invalid_state("session is not running"));
+        }
         await_reply(rx).await
     }
 
@@ -1478,6 +1766,8 @@ struct Actor {
     pre_turn_checkpoint: Option<crate::worktree::Checkpoint>,
     /// Event `seq` immediately preceding the current turn's `prompt` event.
     pre_turn_cutoff_seq: i64,
+    /// An in-place prompt edit waiting for an active turn to cancel before rewinding.
+    pending_edit: Option<PendingEdit>,
 }
 
 /// Asking the agent for a title, in a conversation of its own that no client
@@ -1610,6 +1900,7 @@ impl Actor {
             turn_had_output: false,
             pre_turn_checkpoint: None,
             pre_turn_cutoff_seq: 0,
+            pending_edit: None,
         }
     }
 
@@ -1758,6 +2049,11 @@ impl Actor {
     }
 
     async fn finish(&mut self, exit: Exit) {
+        if let Some(edit) = self.pending_edit.take() {
+            let _ = edit
+                .reply
+                .send(Err(RpcError::invalid_state("session stopped before edit completed")));
+        }
         self.end_sides(match exit {
             Exit::Shutdown => "the host restarted; ask again",
             _ => "the session ended",
@@ -2422,7 +2718,11 @@ impl Actor {
 
     async fn main_loop(&mut self) -> Exit {
         loop {
-            if self.turn.is_none() && self.state == SessionState::Idle && (!self.paused || self.run_next) {
+            if self.turn.is_none()
+                && self.pending_edit.is_none()
+                && self.state == SessionState::Idle
+                && (!self.paused || self.run_next)
+            {
                 self.run_next = false;
                 if let Some(q) = self.queue.pop_front() {
                     if self.queue.is_empty() {
@@ -2503,6 +2803,19 @@ impl Actor {
                         None => Err(RpcError::invalid_state("the agent already has this message")),
                     };
                     let _ = reply.send(r);
+                }
+                Step::Cmd(Some(Cmd::EditPrompt(edit))) => {
+                    let edit = *edit;
+                    if self.pending_edit.is_some() {
+                        let _ = edit
+                            .reply
+                            .send(Err(RpcError::invalid_state("another edit is already in progress")));
+                    } else if self.turn.is_some() {
+                        self.pending_edit = Some(edit);
+                        self.request_cancel(None).await;
+                    } else {
+                        self.execute_edit(edit).await;
+                    }
                 }
                 Step::Cmd(Some(Cmd::ResumeQueue)) => self.set_paused(false),
                 Step::Settled => {
@@ -2608,6 +2921,9 @@ impl Actor {
                 Step::Turn(r) => {
                     self.turn = None;
                     self.finish_turn(r);
+                    if let Some(edit) = self.pending_edit.take() {
+                        self.execute_edit(edit).await;
+                    }
                 }
                 Step::CancelTimeout => {
                     // The agent ignored session/cancel: restart it and resume.
@@ -2637,6 +2953,9 @@ impl Actor {
                             format!("restart after cancel failed: {reason}"),
                             detail,
                         );
+                    }
+                    if let Some(edit) = self.pending_edit.take() {
+                        self.execute_edit(edit).await;
                     }
                 }
             }
@@ -2964,29 +3283,269 @@ impl Actor {
         }
     }
 
+    /// Rewind the session's ACP conversation to right before `edit.prompt_seq`,
+    /// optionally restore pre-turn worktree files, append a `session.rewound`
+    /// marker, and enqueue the replacement prompt.
+    async fn execute_edit(&mut self, edit: PendingEdit) {
+        let sid = self.session.session_id.clone();
+        // Refresh session snapshot so `resolve_edit_plan` sees the latest state.
+        let latest = self
+            .ctx
+            .store
+            .session_get(&sid)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| self.session.clone());
+        let plan = match resolve_edit_plan(&self.ctx.store, &latest, edit.prompt_seq) {
+            Ok(Ok(p)) => p,
+            Ok(Err(reason)) => {
+                let _ = edit.reply.send(Err(RpcError::invalid_state(reason)));
+                return;
+            }
+            Err(e) => {
+                let _ = edit.reply.send(Err(e));
+                return;
+            }
+        };
+
+        self.flush_all();
+        self.drop_queue("stopped");
+        self.set_paused(false);
+        self.end_sides("the conversation was rewound");
+
+        let prev_config: Vec<(String, String)> = self
+            .session
+            .config_options
+            .iter()
+            .map(|o| (o.id.clone(), o.current_value.clone()))
+            .collect();
+        let mcp_servers = self.mcp_servers();
+        let cwd = self.workspace.path.clone();
+
+        let (acp_result, is_fresh) = match &plan.rewind {
+            RewindKind::FreshSession => {
+                let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
+                if let Some(m) = &self.spec.session_meta {
+                    params["_meta"] = m.clone();
+                }
+                self.loading = true;
+                let r = self.call_during_start("session/new", params).await;
+                self.loading = false;
+                (r, true)
+            }
+            RewindKind::ForkCursor {
+                cursor_id,
+                source_acp_id,
+            } => {
+                let mut params = json!({
+                    "sessionId": source_acp_id,
+                    "cursorId": cursor_id,
+                    "cwd": cwd,
+                    "mcpServers": mcp_servers,
+                });
+                if let Some(m) = &self.spec.session_meta {
+                    params["_meta"] = m.clone();
+                }
+                self.loading = true;
+                let r = self.call_during_start("session/fork", params).await;
+                self.loading = false;
+                (r, false)
+            }
+        };
+
+        let r = match acp_result {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = match e.downcast::<StartFailure>() {
+                    Ok(f) => f.reason,
+                    Err(e) => e.to_string(),
+                };
+                let _ = edit.reply.send(Err(RpcError::new(
+                    jsonrpc::codes::UNAVAILABLE,
+                    format!("rewind failed: {msg}"),
+                )));
+                return;
+            }
+        };
+        let Some(new_acp_id) = r["sessionId"].as_str().map(str::to_string) else {
+            let _ = edit
+                .reply
+                .send(Err(RpcError::internal("agent rewind returned no sessionId")));
+            return;
+        };
+        if let Err(e) = self.ctx.store.session_set_acp_id(&sid, &new_acp_id) {
+            let _ = edit.reply.send(Err(RpcError::internal(e.to_string())));
+            return;
+        }
+        self.session.acp_session_id = Some(new_acp_id.clone());
+        if let Some(opts) = parse_config_options(&r["configOptions"]) {
+            self.set_config_options(opts);
+        }
+        if let Err(e) = self.apply_session_mode().await {
+            tracing::warn!(session = %sid, "apply session mode after rewind: {e:#}");
+        }
+        // Preserve the user's current model / thought-level choices on the rewound conversation.
+        for (cid, wanted) in prev_config {
+            let differs = self
+                .session
+                .config_options
+                .iter()
+                .find(|o| o.id == cid)
+                .is_some_and(|o| o.current_value != wanted && o.options.iter().any(|v| v.value == wanted));
+            if differs {
+                if let Ok(v) = self
+                    .call_during_start(
+                        "session/set_config_option",
+                        json!({"sessionId": new_acp_id, "configId": cid, "value": wanted}),
+                    )
+                    .await
+                {
+                    self.config_changed(&cid, &wanted, &v);
+                }
+            }
+        }
+        if is_fresh {
+            self.memory_due = true;
+            self.title_asked = false;
+            self.title_ask = None;
+            let _ = self.ctx.store.session_clear_auto_title(&sid);
+        }
+
+        let mut restored_files = false;
+        if edit.restore_files {
+            if let (Some(wt), Some((head_commit, tree_sha))) =
+                (&self.session.worktree, &plan.file_checkpoint)
+            {
+                let dir = Path::new(&wt.path);
+                if dir.join(".git").exists() {
+                    match crate::worktree::restore_checkpoint_in_place(dir, head_commit, tree_sha)
+                        .await
+                    {
+                        Ok(()) => restored_files = true,
+                        Err(e) => {
+                            tracing::warn!(session = %sid, "restore checkpoint on edit: {e:#}");
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Err(e) =
+            self.ctx
+                .store
+                .checkpoints_prune_after(&sid, plan.cutoff_seq, edit.prompt_seq)
+        {
+            tracing::warn!(session = %sid, "prune checkpoints on edit: {e:#}");
+        }
+
+        self.append(
+            EventType::SessionRewound,
+            json!({
+                "cutoff_seq": plan.cutoff_seq,
+                "replaced_prompt_seq": edit.prompt_seq,
+                "restored_files": restored_files,
+            }),
+        );
+
+        let mut payload = json!({
+            "text": edit.text,
+            "prompt_id": edit.prompt_id,
+            "device": edit.origin,
+            "tracked": true,
+        });
+        if !edit.attachments.is_empty() {
+            payload["attachments"] = serde_json::to_value(&edit.attachments).unwrap();
+        }
+        let ev = match self
+            .ctx
+            .store
+            .append_prompt(&sid, &edit.prompt_id, payload, MAX_QUEUED_PROMPTS)
+        {
+            Ok(PromptAppend::New(ev)) => ev,
+            Ok(PromptAppend::Known(seq)) => {
+                let _ = edit
+                    .reply
+                    .send(Ok(SessionPromptResult { seq, accepted: false }));
+                return;
+            }
+            Ok(PromptAppend::Full) => {
+                let _ = edit.reply.send(Err(RpcError::invalid_state(
+                    "prompt queue is full",
+                )));
+                return;
+            }
+            Err(e) => {
+                let _ = edit.reply.send(Err(RpcError::internal(e.to_string())));
+                return;
+            }
+        };
+        let seq = ev.seq;
+        for a in edit
+            .attachments
+            .iter()
+            .filter(|a| self.ctx.uploads.get(&a.attachment_id).is_ok())
+        {
+            if let Err(e) = self.ctx.uploads.keep(&sid, &a.attachment_id) {
+                tracing::warn!(session = %sid, "keep {}: {e}", a.attachment_id);
+            }
+        }
+        self.ctx.bus.publish(BusMsg::Event(ev));
+        if is_fresh {
+            let t = title::from_prompt(&edit.text).or_else(|| {
+                edit.attachments
+                    .first()
+                    .and_then(|a| title::from_prompt(&a.name))
+            });
+            if let Some(t) = t {
+                let _ = self
+                    .ctx
+                    .store
+                    .session_set_auto_title(&sid, &t, TitleSource::Prompt);
+            }
+        }
+        self.ctx.publish_session(&sid);
+        self.queue.push_back(Queued {
+            seq,
+            text: edit.text,
+            attachments: edit.attachments,
+        });
+        let _ = edit
+            .reply
+            .send(Ok(SessionPromptResult { seq, accepted: true }));
+    }
+
     async fn start_turn(&mut self, q: Queued) -> Result<()> {
         if !self.title_asked {
             self.ask_title(&q.text).await;
         }
         let seq = q.seq;
         // Capture a lightweight git tree snapshot before this turn touches any
-        // files, so a cursor emitted before this turn can restore exact files.
+        // files, so either an ACP cursor or an in-place prompt edit can restore
+        // exact files.
         self.turn_had_output = false;
-        self.pre_turn_cutoff_seq = seq.saturating_sub(1);
-        self.pre_turn_checkpoint = if self.session.side_questions {
-            if let Some(wt) = &self.session.worktree {
-                let dir = Path::new(&wt.path);
-                if dir.join(".git").exists() {
-                    let cp_id = format!("pre-{seq}");
-                    match crate::worktree::capture_checkpoint(dir, &self.session.session_id, &cp_id).await {
-                        Ok(cp) => Some(cp),
-                        Err(e) => {
-                            tracing::debug!(session = %self.session.session_id, "pre-turn checkpoint: {e:#}");
-                            None
-                        }
+        let last_seq = self
+            .ctx
+            .store
+            .session_get(&self.session.session_id)
+            .ok()
+            .flatten()
+            .map(|s| s.last_seq)
+            .unwrap_or(seq);
+        self.pre_turn_cutoff_seq = if last_seq == seq {
+            seq.saturating_sub(1)
+        } else {
+            last_seq
+        };
+        self.pre_turn_checkpoint = if let Some(wt) = &self.session.worktree {
+            let dir = Path::new(&wt.path);
+            if dir.join(".git").exists() {
+                let cp_id = format!("pre-{seq}");
+                match crate::worktree::capture_checkpoint(dir, &self.session.session_id, &cp_id).await {
+                    Ok(cp) => Some(cp),
+                    Err(e) => {
+                        tracing::debug!(session = %self.session.session_id, "pre-turn checkpoint: {e:#}");
+                        None
                     }
-                } else {
-                    None
                 }
             } else {
                 None
@@ -2994,6 +3553,18 @@ impl Actor {
         } else {
             None
         };
+        let tc = crate::store::TurnCheckpoint {
+            session_id: self.session.session_id.clone(),
+            prompt_seq: seq,
+            cutoff_seq: self.pre_turn_cutoff_seq,
+            head_commit: self.pre_turn_checkpoint.as_ref().map(|c| c.head_commit.clone()),
+            tree_sha: self.pre_turn_checkpoint.as_ref().map(|c| c.tree_sha.clone()),
+            ref_name: self.pre_turn_checkpoint.as_ref().map(|c| c.ref_name.clone()),
+            created_at: now_ms(),
+        };
+        if let Err(e) = self.ctx.store.turn_checkpoint_upsert(&tc) {
+            tracing::debug!(session = %self.session.session_id, "store pre-turn checkpoint: {e:#}");
+        }
         let acp_id = self.session.acp_session_id.clone().unwrap_or_default();
         let conn = self.agent.as_ref().unwrap().conn.clone();
         let memory = if std::mem::take(&mut self.memory_due) { self.memory_block() } else { None };
@@ -3400,6 +3971,7 @@ impl Actor {
             cursor_id: cursor_id.to_string(),
             cutoff_seq,
             prompt_seq,
+            acp_session_id: self.session.acp_session_id.clone(),
             head_commit: checkpoint.as_ref().map(|c| c.head_commit.clone()),
             tree_sha: checkpoint.as_ref().map(|c| c.tree_sha.clone()),
             ref_name: checkpoint.as_ref().map(|c| c.ref_name.clone()),

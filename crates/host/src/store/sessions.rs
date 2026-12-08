@@ -217,6 +217,25 @@ impl Store {
         Ok(n)
     }
 
+    /// Clear the host's auto-generated title (keeping any user-given `title`),
+    /// used when rewinding the very first prompt of a session.
+    pub fn session_clear_auto_title(&self, id: &str) -> Result<bool> {
+        let db = self.db();
+        let has_user: Option<String> = db
+            .query_row(
+                "SELECT title FROM sessions WHERE session_id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let changed = db.execute(
+            "UPDATE sessions SET auto_title = NULL, auto_title_source = NULL WHERE session_id = ?1 AND auto_title IS NOT NULL",
+            params![id],
+        )? > 0;
+        Ok(changed && has_user.is_none())
+    }
+
     /// Archive (`Some(time)`) or unarchive (`None`) a session.
     pub fn session_set_archived(&self, id: &str, at: Option<i64>) -> Result<bool> {
         Ok(self.db().execute(
@@ -375,25 +394,25 @@ impl Store {
             .unwrap_or(0))
     }
 
-    /// Whether the session has at least one completed turn or agent message.
+    /// Whether the session has at least one active (non-rewound) completed turn
+    /// or agent message.
     pub fn session_has_turns(&self, session_id: &str) -> Result<bool> {
-        let n: i64 = self.db().query_row(
-            "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND type IN ('turn.end', 'agent.message')",
-            params![session_id],
-            |r| r.get(0),
-        )?;
-        Ok(n > 0)
+        let events = self.events_after(session_id, 0, usize::MAX)?;
+        Ok(agenthost_proto::active_events(&events).into_iter().any(|e| {
+            matches!(e.kind, EventType::TurnEnd | EventType::AgentMessage)
+        }))
     }
 
     /// Record a forkable cursor (and optional git tree checkpoint) for a session.
     pub fn checkpoint_upsert(&self, cp: &SessionCheckpoint) -> Result<()> {
         self.db().execute(
             "INSERT INTO session_checkpoints
-                (session_id, cursor_id, cutoff_seq, prompt_seq, head_commit, tree_sha, ref_name, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                (session_id, cursor_id, cutoff_seq, prompt_seq, acp_session_id, head_commit, tree_sha, ref_name, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(session_id, cursor_id) DO UPDATE SET
                 cutoff_seq = excluded.cutoff_seq,
                 prompt_seq = excluded.prompt_seq,
+                acp_session_id = COALESCE(excluded.acp_session_id, session_checkpoints.acp_session_id),
                 head_commit = COALESCE(excluded.head_commit, session_checkpoints.head_commit),
                 tree_sha = COALESCE(excluded.tree_sha, session_checkpoints.tree_sha),
                 ref_name = COALESCE(excluded.ref_name, session_checkpoints.ref_name)",
@@ -402,6 +421,7 @@ impl Store {
                 cp.cursor_id,
                 cp.cutoff_seq,
                 cp.prompt_seq,
+                cp.acp_session_id,
                 cp.head_commit,
                 cp.tree_sha,
                 cp.ref_name,
@@ -416,7 +436,7 @@ impl Store {
         Ok(self
             .db()
             .query_row(
-                "SELECT session_id, cursor_id, cutoff_seq, prompt_seq, head_commit, tree_sha, ref_name, created_at
+                "SELECT session_id, cursor_id, cutoff_seq, prompt_seq, acp_session_id, head_commit, tree_sha, ref_name, created_at
                  FROM session_checkpoints WHERE session_id = ?1 AND cursor_id = ?2",
                 params![session_id, cursor_id],
                 |r| {
@@ -425,22 +445,96 @@ impl Store {
                         cursor_id: r.get(1)?,
                         cutoff_seq: r.get(2)?,
                         prompt_seq: r.get(3)?,
-                        head_commit: r.get(4)?,
-                        tree_sha: r.get(5)?,
-                        ref_name: r.get(6)?,
-                        created_at: r.get(7)?,
+                        acp_session_id: r.get(4)?,
+                        head_commit: r.get(5)?,
+                        tree_sha: r.get(6)?,
+                        ref_name: r.get(7)?,
+                        created_at: r.get(8)?,
                     })
                 },
             )
             .optional()?)
     }
 
+    /// Record a pre-turn git checkpoint keyed by `prompt_seq` (captured before
+    /// every turn, even for agents that do not emit ACP cursors).
+    pub fn turn_checkpoint_upsert(&self, cp: &TurnCheckpoint) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO session_turn_checkpoints
+                (session_id, prompt_seq, cutoff_seq, head_commit, tree_sha, ref_name, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(session_id, prompt_seq) DO UPDATE SET
+                cutoff_seq = excluded.cutoff_seq,
+                head_commit = COALESCE(excluded.head_commit, session_turn_checkpoints.head_commit),
+                tree_sha = COALESCE(excluded.tree_sha, session_turn_checkpoints.tree_sha),
+                ref_name = COALESCE(excluded.ref_name, session_turn_checkpoints.ref_name)",
+            params![
+                cp.session_id,
+                cp.prompt_seq,
+                cp.cutoff_seq,
+                cp.head_commit,
+                cp.tree_sha,
+                cp.ref_name,
+                cp.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Look up the pre-turn checkpoint for a sent prompt.
+    pub fn turn_checkpoint_get(&self, session_id: &str, prompt_seq: i64) -> Result<Option<TurnCheckpoint>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT session_id, prompt_seq, cutoff_seq, head_commit, tree_sha, ref_name, created_at
+                 FROM session_turn_checkpoints WHERE session_id = ?1 AND prompt_seq = ?2",
+                params![session_id, prompt_seq],
+                |r| {
+                    Ok(TurnCheckpoint {
+                        session_id: r.get(0)?,
+                        prompt_seq: r.get(1)?,
+                        cutoff_seq: r.get(2)?,
+                        head_commit: r.get(3)?,
+                        tree_sha: r.get(4)?,
+                        ref_name: r.get(5)?,
+                        created_at: r.get(6)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Delete cursor and turn checkpoint rows invalidated by an in-place rewind
+    /// back to `cutoff_seq` (keeping cursors at or before `cutoff_seq`).
+    pub fn checkpoints_prune_after(
+        &self,
+        session_id: &str,
+        cutoff_seq: i64,
+        replaced_prompt_seq: i64,
+    ) -> Result<()> {
+        let db = self.db();
+        db.execute(
+            "DELETE FROM session_checkpoints WHERE session_id = ?1 AND cutoff_seq > ?2",
+            params![session_id, cutoff_seq],
+        )?;
+        db.execute(
+            "DELETE FROM session_turn_checkpoints WHERE session_id = ?1 AND (cutoff_seq > ?2 OR prompt_seq > ?2 OR prompt_seq = ?3)",
+            params![session_id, cutoff_seq, replaced_prompt_seq],
+        )?;
+        Ok(())
+    }
+
     /// Clear git tree pointers for a session's checkpoints (called when its
     /// private checkpoint refs are deleted on archive; the cursor rows stay so
     /// conversation-only forks still know `cutoff_seq`).
     pub fn checkpoint_clear_trees(&self, session_id: &str) -> Result<()> {
-        self.db().execute(
+        let db = self.db();
+        db.execute(
             "UPDATE session_checkpoints SET head_commit = NULL, tree_sha = NULL, ref_name = NULL WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        db.execute(
+            "UPDATE session_turn_checkpoints SET head_commit = NULL, tree_sha = NULL, ref_name = NULL WHERE session_id = ?1",
             params![session_id],
         )?;
         Ok(())
@@ -456,6 +550,20 @@ pub struct SessionCheckpoint {
     pub cutoff_seq: i64,
     /// Prompt event `seq` that this cursor sits before/after, if known.
     pub prompt_seq: Option<i64>,
+    /// ACP session id that emitted this cursor.
+    pub acp_session_id: Option<String>,
+    pub head_commit: Option<String>,
+    pub tree_sha: Option<String>,
+    pub ref_name: Option<String>,
+    pub created_at: i64,
+}
+
+/// A pre-turn git tree snapshot captured right before a prompt began executing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnCheckpoint {
+    pub session_id: String,
+    pub prompt_seq: i64,
+    pub cutoff_seq: i64,
     pub head_commit: Option<String>,
     pub tree_sha: Option<String>,
     pub ref_name: Option<String>,

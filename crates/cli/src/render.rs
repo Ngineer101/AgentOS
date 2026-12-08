@@ -297,6 +297,14 @@ impl Renderer {
                 return true;
             }
             EventType::SessionCursor => {}
+            EventType::SessionRewound => {
+                let files = if p["restored_files"] == true {
+                    " (files restored)"
+                } else {
+                    ""
+                };
+                println!("\x1b[2m[conversation rewound{files}]\x1b[0m");
+            }
         }
         false
     }

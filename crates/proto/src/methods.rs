@@ -24,6 +24,14 @@ pub const SESSION_CANCEL: &str = "session.cancel";
 /// Take back a message that is still waiting for the agent (protocol 15): a
 /// `SessionPromptRemoveParams`. Refused once the agent has it.
 pub const SESSION_PROMPT_REMOVE: &str = "session.prompt_remove";
+/// Check whether a sent prompt can be edited in-place and whether workspace
+/// files changed since its pre-turn checkpoint (protocol 30):
+/// `SessionEditPreviewParams`, returns `SessionEditPreview`.
+pub const SESSION_EDIT_PREVIEW: &str = "session.edit_preview";
+/// Rewind a session to before a sent prompt, optionally restoring pre-turn
+/// workspace files, and send the edited prompt in its place (protocol 30):
+/// `SessionEditPromptParams`, returns `SessionPromptResult`.
+pub const SESSION_EDIT_PROMPT: &str = "session.edit_prompt";
 /// Send the waiting messages of a session whose queue is paused
 /// (`Session::queue_paused`, protocol 15): a `SessionRef`.
 pub const SESSION_QUEUE_RESUME: &str = "session.queue_resume";
@@ -371,7 +379,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_PAGES
         | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET => Read,
-        SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
+        SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_EDIT_PREVIEW | SESSION_EDIT_PROMPT | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
         // What the session's agent can already read out in the conversation.
@@ -500,6 +508,8 @@ mod tests {
             SESSION_SIDE_ASK,
             SESSION_FORK,
             SESSION_FORK_PREVIEW,
+            SESSION_EDIT_PREVIEW,
+            SESSION_EDIT_PROMPT,
             SESSION_RENAME,
             SESSION_PIN,
             SESSION_SET_APPROVAL_MODE,

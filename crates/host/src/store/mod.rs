@@ -21,7 +21,7 @@ pub use events::{PromptAppend, StatEvent, StatWhat};
 #[cfg(test)]
 pub(crate) use events::parse_usage;
 pub use memory::{MemoryPageOp, MemoryStoreError};
-pub use sessions::SessionCheckpoint;
+pub use sessions::{SessionCheckpoint, TurnCheckpoint};
 pub use workspaces::SkillRow;
 
 use anyhow::{anyhow, Context, Result};

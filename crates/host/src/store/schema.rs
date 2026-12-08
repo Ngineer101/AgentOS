@@ -222,11 +222,22 @@ CREATE TABLE IF NOT EXISTS session_checkpoints (
     cursor_id TEXT NOT NULL,
     cutoff_seq INTEGER NOT NULL,
     prompt_seq INTEGER,
+    acp_session_id TEXT,
     head_commit TEXT,
     tree_sha TEXT,
     ref_name TEXT,
     created_at INTEGER NOT NULL,
     PRIMARY KEY (session_id, cursor_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS session_turn_checkpoints (
+    session_id TEXT NOT NULL REFERENCES sessions(session_id),
+    prompt_seq INTEGER NOT NULL,
+    cutoff_seq INTEGER NOT NULL,
+    head_commit TEXT,
+    tree_sha TEXT,
+    ref_name TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, prompt_seq)
 ) WITHOUT ROWID;
 "#;
 
@@ -284,4 +295,7 @@ pub(super) const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("sessions", "forked_from_title", "TEXT"),
     ("sessions", "forked_from_branch", "TEXT"),
     ("sessions", "forked_base_seq", "INTEGER"),
+    // Which ACP session emitted a forkable cursor, so earlier cursors stay
+    // usable even after an in-place prompt edit swaps `sessions.acp_session_id`.
+    ("session_checkpoints", "acp_session_id", "TEXT"),
 ];

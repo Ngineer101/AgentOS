@@ -86,6 +86,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(alert) = crate::session::confirm_fork(s, &t) {
         root = root.child(alert);
     }
+    if let Some(alert) = crate::session::confirm_edit(s, &t) {
+        root = root.child(alert);
+    }
     if let Some(v) = crate::session::image_viewer(s, &t) {
         root = root.child(v);
     }

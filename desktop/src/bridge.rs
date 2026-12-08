@@ -87,6 +87,21 @@ pub enum Tag {
     /// `session.prompt_remove` of a message that was waiting for the agent. `edit`: its
     /// words, to put back in the composer once the host has taken it out of the queue.
     PromptRemoved { session: String, edit: Option<String> },
+    /// `session.edit_preview` before rewinding and replacing a sent prompt.
+    EditPreview {
+        session: String,
+        prompt_seq: i64,
+        prompt_id: String,
+        text: String,
+        attachments: Vec<agenthost_proto::Attachment>,
+    },
+    /// `session.edit_prompt`: answered with the replacement prompt's result.
+    PromptEdited {
+        session: String,
+        prompt_seq: i64,
+        text: String,
+        attachments: Vec<agenthost_proto::Attachment>,
+    },
     /// `automation.list`.
     Automations,
     /// `automation.create` or `automation.update` from the editor: errors show in it.

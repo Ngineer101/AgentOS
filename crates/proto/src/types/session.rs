@@ -491,6 +491,50 @@ pub struct SessionPromptRemoveParams {
     pub prompt_seq: i64,
 }
 
+/// `session.edit_preview` (protocol 30).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionEditPreviewParams {
+    pub session_id: String,
+    pub prompt_seq: i64,
+}
+
+/// What a client needs before submitting an in-place prompt edit (protocol 30).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionEditPreview {
+    /// Whether this sent prompt can be rewound and edited in-place.
+    pub can_edit: bool,
+    /// Why it cannot be edited, when `can_edit` is false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Whether a pre-turn git file checkpoint exists for this prompt.
+    #[serde(default)]
+    pub has_checkpoint: bool,
+    /// Whether workspace files (tracked, untracked, or HEAD) changed since the checkpoint.
+    #[serde(default)]
+    pub files_changed: bool,
+    /// Number of files differing from the checkpoint.
+    #[serde(default)]
+    pub changed_files: usize,
+}
+
+/// `session.edit_prompt` (protocol 30).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionEditPromptParams {
+    pub session_id: String,
+    /// The sent `prompt` event's `seq` to rewind and replace.
+    pub prompt_seq: i64,
+    /// Client-generated idempotency key for the replacement prompt.
+    pub prompt_id: String,
+    /// Replacement prompt text (may be empty when attachments are present).
+    pub text: String,
+    /// Attachment ids (newly uploaded or already kept on the session).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+    /// Restore the worktree files back to the prompt's pre-turn git checkpoint.
+    #[serde(default)]
+    pub restore_files: bool,
+}
+
 /// Most messages that can wait for the agent in one session.
 pub const MAX_QUEUED_PROMPTS: usize = 20;
 

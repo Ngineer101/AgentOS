@@ -379,9 +379,9 @@ async fn handle_request(
                     return Err((-32002, format!("unknown session {source}")));
                 }
             };
-            // Side questions (`/btw`) fork in-process with no MCP servers;
-            // standalone session forks run in their own process with full tools.
-            data.fork = in_memory && mcp_servers.is_empty();
+            // Side questions (`/btw`) fork in-process at tip with no MCP servers;
+            // standalone session forks and cursor rewinds keep full main behavior.
+            data.fork = in_memory && mcp_servers.is_empty() && cursor_id.is_none();
 
             let mut history = agent.load_history(&source);
             if let Some(cid) = cursor_id {

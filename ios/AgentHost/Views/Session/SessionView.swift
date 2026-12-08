@@ -57,6 +57,10 @@ private struct SessionScreen: View {
     @State private var resuming = false
     /// Pending fork triggered from the menu or an earlier message cursor.
     @State private var forkRequest: ForkRequest?
+    /// Active composer edit mode for an already-sent prompt (protocol 30).
+    @State private var editingPrompt: EditingPromptState?
+    /// Pending confirmation when submitting an edited prompt and files changed.
+    @State private var editConfirm: EditConfirmState?
     /// The host wants the Run Everything warning confirmed (once per host).
     @State private var confirmRunEverything = false
     /// Whether the transcript is currently pinned to its latest message.
@@ -76,6 +80,10 @@ private struct SessionScreen: View {
     /// Over (ended, failed or archived) and able to start again where it stopped.
     private var canResume: Bool { session.map { model.canResume($0) } ?? false }
     private var canFork: Bool { session.map { model.canFork($0) } ?? false }
+    private var editablePrompts: Set<Int64> {
+        guard model.hostSupportsPromptEdit, model.link.isOnline, let s = session else { return [] }
+        return editablePromptSeqs(session: s, events: model.transcripts[sessionId]?.events ?? [])
+    }
     private var isTerminal: Bool { SessionStateName.isTerminal(session?.state ?? "") }
     private var isBusy: Bool { SessionStateName.isBusy(session?.state ?? "") }
     private var canPrompt: Bool { model.link.isOnline && !isTerminal }
@@ -387,6 +395,35 @@ private struct SessionScreen: View {
         } message: {
             Text("Agents can run any command, install tools and push as you on \(model.hostName), with your logins. A web page or file they read could tell them to do something you didn't want. Force-push, logins and secrets still ask.")
         }
+        .confirmationDialog(
+            "Revert file changes?",
+            isPresented: Binding(
+                get: { editConfirm != nil },
+                set: { if !$0 { editConfirm = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let c = editConfirm {
+                Button("Revert Files & Resend") {
+                    submitEdit(c, restoreFiles: true)
+                }
+                Button("Keep Current Files & Resend") {
+                    submitEdit(c, restoreFiles: false)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                editConfirm = nil
+            }
+        } message: {
+            if let c = editConfirm {
+                if c.preview.changedFiles > 0 {
+                    let n = c.preview.changedFiles
+                    Text("\(n) file\(n == 1 ? "" : "s") changed after this message. Revert workspace files back to before this message, or keep your current files?")
+                } else {
+                    Text("The branch changed after this message. Revert workspace files back to before this message, or keep your current files?")
+                }
+            }
+        }
     }
 
     // MARK: Composer
@@ -540,7 +577,30 @@ private struct SessionScreen: View {
     private var composerBox: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         let hasChips = !composer.attachments.isEmpty
+        let isEditing = editingPrompt != nil
         return VStack(alignment: .leading, spacing: 0) {
+            if isEditing {
+                HStack(spacing: 8) {
+                    Image(systemName: "pencil")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Editing message")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Rewinds conversation to this point")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Cancel") { cancelEditingPrompt() }
+                        .font(.caption.weight(.medium))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.accentColor.opacity(0.10))
+                Divider()
+            }
             if hasChips {
                 AttachmentChipsRow(attachments: composer.attachments) { composer.remove($0) }
                     .contentMargins(.horizontal, 12, for: .scrollContent)
@@ -551,7 +611,7 @@ private struct SessionScreen: View {
                 isFocused: $promptFocused,
                 placeholder: placeholder,
                 isEnabled: canPrompt,
-                insets: UIEdgeInsets(top: hasChips ? 6 : 13, left: 16, bottom: 6, right: 16),
+                insets: UIEdgeInsets(top: (hasChips || isEditing) ? 6 : 13, left: 16, bottom: 6, right: 16),
                 tokenPrefix: commandToken,
                 onPasteItems: canAttach ? { providers in
                     reportSkipped(composer.addItemProviders(providers, model: model))
@@ -564,7 +624,8 @@ private struct SessionScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemBackground), in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(isEditing ? Color.accentColor.opacity(0.55) : Color.white.opacity(0.1), lineWidth: isEditing ? 1 : 0.5))
         .contentShape(shape)
         .onTapGesture {
             if canPrompt { promptFocused = true }
@@ -690,7 +751,7 @@ private struct SessionScreen: View {
                 .padding(.trailing, 6)
             }
 
-            if session?.state == SessionStateName.running && draft.isEmpty && composer.attachments.isEmpty {
+            if session?.state == SessionStateName.running && draft.isEmpty && composer.attachments.isEmpty && editingPrompt == nil {
                 Button {
                     Task { await run { try await model.cancel(sessionId) } }
                 } label: {
@@ -836,11 +897,14 @@ private struct SessionScreen: View {
                         sessionId: sessionId,
                         row: row,
                         canFork: canFork && model.link.isOnline,
+                        editablePrompts: editablePrompts,
+                        editingPromptSeq: editingPrompt?.promptSeq,
                         onApproval: { a in approvalShown = a },
                         onSubagent: { id in subagentShown = SubagentRef(id: id) },
                         onSignIn: { t in signInTarget = t },
                         onForkCursor: { cid in forkRequest = ForkRequest(sessionId: sessionId, cursorId: cid) },
-                        onOpenSession: { id in model.openSessionRequest = id }
+                        onOpenSession: { id in model.openSessionRequest = id },
+                        onEditPrompt: { seq, text, atts in beginEditingPrompt(seq: seq, text: text, attachments: atts) }
                     )
                 case let .activity(_, group):
                     ActivityGroupRow(rows: group)
@@ -940,6 +1004,33 @@ private struct SessionScreen: View {
     /// A prompt, or a side question for `/btw …` (attachments stay for the
     /// next prompt: side questions take none).
     private func send() {
+        if let editing = editingPrompt {
+            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let attachments = composer.ready
+            guard !text.isEmpty || !attachments.isEmpty else { return }
+            let seq = editing.promptSeq
+            Task {
+                await run {
+                    let preview = try await model.editPreview(sessionId, promptSeq: seq)
+                    guard preview.canEdit else {
+                        actionError = preview.reason ?? "This message cannot be edited."
+                        return
+                    }
+                    let req = EditConfirmState(
+                        promptSeq: seq,
+                        text: text,
+                        attachments: attachments,
+                        preview: preview
+                    )
+                    if preview.hasCheckpoint && preview.filesChanged {
+                        editConfirm = req
+                    } else {
+                        submitEdit(req, restoreFiles: false)
+                    }
+                }
+            }
+            return
+        }
         if let q = sideQuestion {
             let text = draft
             draft = ""
@@ -1049,6 +1140,55 @@ private struct SessionScreen: View {
         }
     }
 
+    private func beginEditingPrompt(seq: Int64, text: String, attachments: [AttachmentInfo]) {
+        let savedDraft = editingPrompt?.savedDraft ?? draft
+        let savedAttachments = editingPrompt?.savedAttachments ?? composer.attachments
+        editConfirm = nil
+        editingPrompt = EditingPromptState(
+            promptSeq: seq,
+            savedDraft: savedDraft,
+            savedAttachments: savedAttachments
+        )
+        draft = text
+        composer.replace(with: attachments)
+        promptFocused = true
+    }
+
+    private func cancelEditingPrompt() {
+        editConfirm = nil
+        guard let ed = editingPrompt else { return }
+        editingPrompt = nil
+        draft = ed.savedDraft
+        composer.restore(ed.savedAttachments)
+    }
+
+    private func submitEdit(_ req: EditConfirmState, restoreFiles: Bool) {
+        editConfirm = nil
+        let prevEditing = editingPrompt
+        editingPrompt = nil
+        draft = ""
+        composer.clear()
+        Task {
+            do {
+                try await model.editPrompt(
+                    sessionId: sessionId,
+                    promptSeq: req.promptSeq,
+                    text: req.text,
+                    attachments: req.attachments,
+                    restoreFiles: restoreFiles
+                )
+                actionError = nil
+            } catch {
+                if draft.isEmpty {
+                    editingPrompt = prevEditing
+                    draft = req.text
+                    composer.replace(with: req.attachments)
+                }
+                actionError = userMessage(for: error)
+            }
+        }
+    }
+
     private func run(_ op: @escaping () async throws -> Void) async {
         do {
             try await op()
@@ -1057,6 +1197,19 @@ private struct SessionScreen: View {
             actionError = userMessage(for: error)
         }
     }
+}
+
+private struct EditingPromptState {
+    var promptSeq: Int64
+    var savedDraft: String
+    var savedAttachments: [ComposerAttachment]
+}
+
+private struct EditConfirmState {
+    var promptSeq: Int64
+    var text: String
+    var attachments: [AttachmentInfo]
+    var preview: SessionEditPreviewModel
 }
 
 // MARK: - Title bar

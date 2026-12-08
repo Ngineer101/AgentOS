@@ -189,4 +189,40 @@ final class CoreTests: XCTestCase {
             XCTFail("expected forkedFrom divider at seq 5, got \(rows)")
         }
     }
+
+    func testBuildRowsHidesRewoundEventsAndTracksEditablePrompts() {
+        let events: [HostEvent] = [
+            HostEvent(sessionId: "s", seq: 1, type: EventKind.sessionState, payload: .object(["state": .string("idle")]), ts: 10),
+            HostEvent(sessionId: "s", seq: 2, type: EventKind.prompt, payload: .object(["text": .string("turn 1"), "tracked": .bool(true)]), ts: 20),
+            HostEvent(sessionId: "s", seq: 3, type: EventKind.sessionState, payload: .object(["state": .string("running"), "prompt_seq": .number(2)]), ts: 25),
+            HostEvent(sessionId: "s", seq: 4, type: EventKind.agentMessage, payload: .object(["text": .string("reply 1")]), ts: 30),
+            HostEvent(sessionId: "s", seq: 5, type: EventKind.sessionCursor, payload: .object([
+                "cursor_id": .string("cur_1"),
+                "cutoff_seq": .number(4),
+                "can_fork": .bool(true),
+            ]), ts: 35),
+            HostEvent(sessionId: "s", seq: 6, type: EventKind.prompt, payload: .object(["text": .string("turn 2 typo"), "tracked": .bool(true)]), ts: 40),
+            HostEvent(sessionId: "s", seq: 7, type: EventKind.sessionState, payload: .object(["state": .string("running"), "prompt_seq": .number(6)]), ts: 45),
+            HostEvent(sessionId: "s", seq: 8, type: EventKind.agentMessage, payload: .object(["text": .string("wrong reply")]), ts: 50),
+            HostEvent(sessionId: "s", seq: 9, type: EventKind.sessionRewound, payload: .object([
+                "cutoff_seq": .number(4),
+                "replaced_prompt_seq": .number(6),
+                "restored_files": .bool(true),
+            ]), ts: 55),
+            HostEvent(sessionId: "s", seq: 10, type: EventKind.prompt, payload: .object(["text": .string("turn 2 fixed"), "tracked": .bool(true)]), ts: 60),
+            HostEvent(sessionId: "s", seq: 11, type: EventKind.sessionState, payload: .object(["state": .string("running"), "prompt_seq": .number(10)]), ts: 65),
+            HostEvent(sessionId: "s", seq: 12, type: EventKind.agentMessage, payload: .object(["text": .string("good reply")]), ts: 70),
+        ]
+        let rows = buildRows(events)
+        let promptTexts = rows.compactMap { row -> String? in
+            if case let .prompt(_, text, _, _, _) = row { return text }
+            return nil
+        }
+        XCTAssertEqual(promptTexts, ["turn 1", "turn 2 fixed"])
+        let replyTexts = rows.compactMap { row -> String? in
+            if case let .agentMessage(_, text) = row { return text }
+            return nil
+        }
+        XCTAssertEqual(replyTexts, ["reply 1", "good reply"])
+    }
 }

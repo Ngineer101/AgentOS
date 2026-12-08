@@ -39,6 +39,11 @@ enum RPC {
     /// Inspect worktree dirty state and checkpoint availability before forking (protocol 28).
     static let sessionForkPreview = "session.fork_preview"
     static let forkProtocolVersion: UInt32 = 28
+    /// Check whether a sent prompt can be edited in-place and if workspace files changed (protocol 30).
+    static let sessionEditPreview = "session.edit_preview"
+    /// Rewind a session to before a sent prompt and send the edited prompt in-place (protocol 30).
+    static let sessionEditPrompt = "session.edit_prompt"
+    static let editPromptProtocolVersion: UInt32 = 30
     /// The host's connectors (names and icons, for approvals).
     static let connectorList = "connector.list"
     /// The login new sessions in a workspace start with.
@@ -119,6 +124,9 @@ enum EventKind {
     /// `{cursor_id, cutoff_seq, can_fork, has_checkpoint?, prompt_seq?}`: a
     /// forkable conversation position reported by the agent (protocol 28).
     static let sessionCursor = "session.cursor"
+    /// `{cutoff_seq, replaced_prompt_seq, restored_files}`: the session was
+    /// rewound in-place to edit an earlier prompt (protocol 30).
+    static let sessionRewound = "session.rewound"
 }
 
 /// `SessionState` values.
@@ -320,6 +328,46 @@ struct SessionForkPreviewModel: Codable, Hashable {
         case uncommittedFiles = "uncommitted_files"
         case untrackedFiles = "untracked_files"
         case hasCheckpoint = "has_checkpoint"
+    }
+}
+
+/// `session.edit_preview` result (`SessionEditPreview` in `crates/proto`).
+struct SessionEditPreviewModel: Codable, Hashable {
+    var canEdit: Bool
+    var reason: String?
+    var hasCheckpoint: Bool
+    var filesChanged: Bool
+    var changedFiles: Int
+
+    enum CodingKeys: String, CodingKey {
+        case canEdit = "can_edit"
+        case reason
+        case hasCheckpoint = "has_checkpoint"
+        case filesChanged = "files_changed"
+        case changedFiles = "changed_files"
+    }
+
+    init(
+        canEdit: Bool,
+        reason: String? = nil,
+        hasCheckpoint: Bool = false,
+        filesChanged: Bool = false,
+        changedFiles: Int = 0
+    ) {
+        self.canEdit = canEdit
+        self.reason = reason
+        self.hasCheckpoint = hasCheckpoint
+        self.filesChanged = filesChanged
+        self.changedFiles = changedFiles
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        canEdit = try c.decode(Bool.self, forKey: .canEdit)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        hasCheckpoint = try c.decodeIfPresent(Bool.self, forKey: .hasCheckpoint) ?? false
+        filesChanged = try c.decodeIfPresent(Bool.self, forKey: .filesChanged) ?? false
+        changedFiles = try c.decodeIfPresent(Int.self, forKey: .changedFiles) ?? 0
     }
 }
 

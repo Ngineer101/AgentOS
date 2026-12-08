@@ -473,6 +473,14 @@ impl Conn {
                 h.sessions.remove_prompt(r).await?;
                 Ok(json!({"ok": true}))
             }
+            m::SESSION_EDIT_PREVIEW => {
+                let ep: SessionEditPreviewParams = params(p)?;
+                to_value(h.sessions.edit_preview(ep).await?)
+            }
+            m::SESSION_EDIT_PROMPT => {
+                let ep: SessionEditPromptParams = params(p)?;
+                to_value(h.sessions.edit_prompt(ep, &self.principal.label).await?)
+            }
             m::SESSION_QUEUE_RESUME => {
                 let r: SessionRef = params(p)?;
                 h.sessions.resume_queue(&r.session_id)?;

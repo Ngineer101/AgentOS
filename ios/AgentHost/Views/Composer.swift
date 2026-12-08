@@ -157,6 +157,21 @@ final class ComposerModel: ObservableObject {
         attachments = []
     }
 
+    /// Replace the composer's attachments with already-uploaded session attachments
+    /// (used when loading an existing prompt into the composer for editing).
+    func replace(with existing: [AttachmentInfo]) {
+        clear()
+        attachments = existing.map { info in
+            ComposerAttachment(name: info.name, state: .ready(info), preview: nil)
+        }
+    }
+
+    /// Snapshot and restore raw `ComposerAttachment` chips (for Cancel in edit mode).
+    func restore(_ saved: [ComposerAttachment]) {
+        clear()
+        attachments = saved
+    }
+
     /// Prepare a temporary file, upload it, delete it; the chip follows along.
     private func start(
         name: String,

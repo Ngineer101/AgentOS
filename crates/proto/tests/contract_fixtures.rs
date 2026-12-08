@@ -237,6 +237,14 @@ fn build_contract() -> Value {
         has_checkpoint: true,
     };
 
+    let edit_preview = SessionEditPreview {
+        can_edit: true,
+        reason: None,
+        has_checkpoint: true,
+        files_changed: true,
+        changed_files: 3,
+    };
+
     let project_browse = ProjectBrowse {
         roots: vec!["/home/user/code".into()],
         path: Some("/home/user/code".into()),
@@ -514,6 +522,8 @@ fn build_contract() -> Value {
         ("session_side_ask", m::SESSION_SIDE_ASK),
         ("session_fork", m::SESSION_FORK),
         ("session_fork_preview", m::SESSION_FORK_PREVIEW),
+        ("session_edit_preview", m::SESSION_EDIT_PREVIEW),
+        ("session_edit_prompt", m::SESSION_EDIT_PROMPT),
         ("session_set_approval_mode", m::SESSION_SET_APPROVAL_MODE),
         ("session_allow_host", m::SESSION_ALLOW_HOST),
         ("connector_list", m::CONNECTOR_LIST),
@@ -589,6 +599,7 @@ fn build_contract() -> Value {
         "agent_file": EventType::AgentFile.as_str(),
         "prompt_dropped": EventType::PromptDropped.as_str(),
         "session_cursor": EventType::SessionCursor.as_str(),
+        "session_rewound": EventType::SessionRewound.as_str(),
     });
 
     let session_states = json!({
@@ -639,6 +650,7 @@ fn build_contract() -> Value {
         "subscribe_result": subscribe_result,
         "side_ask_result": side_ask_result,
         "fork_preview": fork_preview,
+        "edit_preview": edit_preview,
         "project_browse": project_browse,
         "agent_login": agent_login,
         "automation": automation,

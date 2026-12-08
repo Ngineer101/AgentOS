@@ -94,7 +94,10 @@ pub use types::*;
 /// and per-turn git checkpoints).
 /// 29: expanded Home screen stats in `stats.get` (parallelism, autonomy,
 /// remote activity, off-hours work, per-project breakdown and token usage).
-pub const PROTOCOL_VERSION: u32 = 29;
+/// 30: in-place prompt editing (`session.edit_preview`, `session.edit_prompt`,
+/// `session.rewound` events) that rewinds conversation context and optionally
+/// restores pre-turn workspace files.
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

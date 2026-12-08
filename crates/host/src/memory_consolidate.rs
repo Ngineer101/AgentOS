@@ -80,15 +80,16 @@ impl Drop for RunGuard<'_> {
 /// Whether an ended session did enough substantive work to count toward the
 /// next consolidation batch.
 pub fn worth_consolidating(events: &[Event], automation: bool) -> bool {
-    let prompts = events.iter().filter(|e| e.kind == EventType::Prompt).count();
+    let active = agenthost_proto::active_events(events);
+    let prompts = active.iter().filter(|e| e.kind == EventType::Prompt).count();
     if automation {
-        let failed = events
+        let failed = active
             .iter()
             .filter(|e| e.kind == EventType::ToolResult && e.payload["status"] == "failed")
             .count();
         return failed >= 1 || prompts >= 2;
     }
-    let tools = events.iter().filter(|e| e.kind == EventType::ToolCall).count();
+    let tools = active.iter().filter(|e| e.kind == EventType::ToolCall).count();
     prompts >= 2 || (prompts == 1 && tools >= 5)
 }
 
@@ -319,7 +320,7 @@ fn cut(s: &str, max: usize) -> String {
 /// and prompt injection from external content.
 pub fn session_transcript(events: &[Event]) -> String {
     let mut lines: Vec<String> = vec![];
-    for e in events {
+    for e in agenthost_proto::active_events(events) {
         let p = &e.payload;
         match e.kind {
             EventType::Prompt => {

@@ -653,6 +653,176 @@ fn session_forking_prompts_for_dirty_and_checkpoint_and_opens_fork() {
     assert!(has(&ui, "forked-from-divider"));
 }
 
+/// Editing a sent prompt loads it into the bottom composer (saving any draft for Cancel),
+/// calls `session.edit_preview`, asks before reverting files when files changed, sends
+/// `session.edit_prompt`, and hides superseded events when `session.rewound` arrives.
+#[test]
+fn editing_sent_prompt_rewinds_and_asks_on_file_changes() {
+    use agenthost_proto::methods::{SESSION_EDIT_PREVIEW, SESSION_EDIT_PROMPT};
+    use agenthost_proto::*;
+
+    let has = |ui: &rune::Runtime<model::App>, key: &str| ui.elements().iter().any(|e| e.key.as_deref() == Some(key));
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let b = ui.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+        let (x, y) = (b.rect[0] + b.rect[2] / 2.0, b.rect[1] + b.rect[3] / 2.0);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+    };
+
+    let mut ui = crate::app_offline().headless_runtime((1280.0, 900.0), rune::Env::default());
+    let (fake, _from_host, mut to_host) = bridge::Bridge::fake();
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+    let sid_cell = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let sid_out = sid_cell.clone();
+    ui.update(move |s, _| {
+        f(s);
+        s.info.as_mut().unwrap().protocol_version = PROTOCOL_VERSION;
+        s.bridge = Some(fake);
+        s.conn = model::Conn::Connected;
+        // Paired non-admin desktop can edit prompts too (`Sessions` capability).
+        s.admin = false;
+        let sid = match &s.screen {
+            model::Screen::Session(id) => id.clone(),
+            _ => panic!("expected session screen"),
+        };
+        *sid_out.borrow_mut() = sid.clone();
+        if let Some(sess) = s.sessions.iter_mut().find(|x| x.session_id == sid) {
+            sess.state = SessionState::Idle;
+            sess.side_questions = true;
+            sess.acp_session_id = Some("acp_1".into());
+        }
+        s.prompt.replace_text("unsent draft");
+        s.transcripts.insert(
+            sid.clone(),
+            model::Transcript {
+                events: vec![
+                    Event { session_id: sid.clone(), seq: 1, kind: EventType::Prompt, payload: serde_json::json!({"text": "turn one", "tracked": true}), ts: 1000 },
+                    Event { session_id: sid.clone(), seq: 2, kind: EventType::SessionState, payload: serde_json::json!({"state": "running", "prompt_seq": 1}), ts: 1050 },
+                    Event { session_id: sid.clone(), seq: 3, kind: EventType::AgentMessage, payload: serde_json::json!({"text": "reply one"}), ts: 1100 },
+                    Event { session_id: sid.clone(), seq: 4, kind: EventType::SessionCursor, payload: serde_json::json!({"cursor_id": "cur_1", "cutoff_seq": 3, "can_fork": true, "has_checkpoint": true}), ts: 1150 },
+                    Event { session_id: sid.clone(), seq: 5, kind: EventType::Prompt, payload: serde_json::json!({"text": "turn two typo", "tracked": true}), ts: 1200 },
+                    Event { session_id: sid.clone(), seq: 6, kind: EventType::SessionState, payload: serde_json::json!({"state": "running", "prompt_seq": 5}), ts: 1250 },
+                    Event { session_id: sid.clone(), seq: 7, kind: EventType::AgentMessage, payload: serde_json::json!({"text": "wrong reply"}), ts: 1300 },
+                ],
+                last_seq: 7,
+                ..Default::default()
+            },
+        );
+    });
+    let sid = sid_cell.borrow().clone();
+    for _ in 0..3 {
+        ui.frame(0.016);
+    }
+
+    assert!(has(&ui, "edit-sent-1"));
+    assert!(has(&ui, "edit-sent-5"));
+
+    // Click Edit on Turn 2: composer loads its text and shows the edit banner.
+    click(&mut ui, "edit-sent-5");
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+    assert!(has(&ui, "edit-prompt-bar"));
+    ui.update(|s, _| assert_eq!(s.prompt.text, "turn two typo"));
+
+    // Cancel restores the previous unsent draft.
+    click(&mut ui, "cancel-edit-prompt");
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+    assert!(!has(&ui, "edit-prompt-bar"));
+    ui.update(|s, _| assert_eq!(s.prompt.text, "unsent draft"));
+
+    // Re-enter edit mode on Turn 2, edit the text, and submit.
+    click(&mut ui, "edit-sent-5");
+    ui.update(|s, _| {
+        s.prompt.replace_text("turn two corrected");
+        s.send_prompt();
+    });
+    let mut preview_call = None;
+    let mut preview_tag = None;
+    while let Ok(cmd) = to_host.try_recv() {
+        if let bridge::ToHost::Call { tag, method, params } = cmd {
+            if method == SESSION_EDIT_PREVIEW {
+                preview_call = Some(params);
+                preview_tag = Some(tag);
+            }
+        }
+    }
+    let preview_params = preview_call.expect("expected session.edit_preview call");
+    assert_eq!(preview_params["prompt_seq"], 5);
+
+    // Host reports 2 changed files: confirmation dialog opens.
+    ui.update(|s, _| {
+        s.apply(bridge::FromHost::Reply {
+            tag: preview_tag.unwrap(),
+            result: Ok(serde_json::to_value(SessionEditPreview {
+                can_edit: true,
+                reason: None,
+                has_checkpoint: true,
+                files_changed: true,
+                changed_files: 2,
+            })
+            .unwrap()),
+        });
+    });
+    for _ in 0..2 {
+        ui.frame(0.016);
+    }
+    assert!(has(&ui, "edit-confirm-alert"));
+    assert!(has(&ui, "edit-revert-files"));
+    assert!(has(&ui, "edit-keep-files"));
+
+    // Choose "Revert Files & Resend": sends `session.edit_prompt` with `restore_files: true`.
+    click(&mut ui, "edit-revert-files");
+    let mut edit_call = None;
+    while let Ok(cmd) = to_host.try_recv() {
+        if let bridge::ToHost::Call { method, params, .. } = cmd {
+            if method == SESSION_EDIT_PROMPT {
+                edit_call = Some(params);
+            }
+        }
+    }
+    let edit_params = edit_call.expect("expected session.edit_prompt call");
+    assert_eq!(edit_params["prompt_seq"], 5);
+    assert_eq!(edit_params["text"], "turn two corrected");
+    assert_eq!(edit_params["restore_files"], true);
+
+    // Host emits `session.rewound` + new prompt: superseded prompt #5 disappears cleanly.
+    ui.update(|s, _| {
+        let tr = s.transcripts.get_mut(&sid).unwrap();
+        tr.events.push(Event {
+            session_id: sid.clone(),
+            seq: 8,
+            kind: EventType::SessionRewound,
+            payload: serde_json::json!({"cutoff_seq": 3, "replaced_prompt_seq": 5, "restored_files": true}),
+            ts: 1400,
+        });
+        tr.events.push(Event {
+            session_id: sid.clone(),
+            seq: 9,
+            kind: EventType::Prompt,
+            payload: serde_json::json!({"text": "turn two corrected", "tracked": true}),
+            ts: 1450,
+        });
+        tr.events.push(Event {
+            session_id: sid.clone(),
+            seq: 10,
+            kind: EventType::SessionState,
+            payload: serde_json::json!({"state": "running", "prompt_seq": 9}),
+            ts: 1500,
+        });
+        tr.last_seq = 10;
+    });
+    for _ in 0..3 {
+        ui.frame(0.016);
+    }
+    assert!(!has(&ui, "ev-5"));
+    assert!(has(&ui, "ev-9"));
+    assert!(has(&ui, "edit-sent-9"));
+}
+
 /// The message box styles Markdown as it is typed: code between backticks is drawn monospaced
 /// (wider, for a row of `i`s) and bold text bold (wider too), while half-written Markdown is
 /// drawn as plain text; and the text itself, which is what gets sent, is never changed.

@@ -316,12 +316,13 @@ impl Store {
             rows
         };
 
+        let active_parent = agenthost_proto::active_events(&parent_events);
         let mut seq_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
         let mut new_seq: i64 = 0;
         let mut attachments: Vec<String> = Vec::new();
         let mut last_ts = now_ms();
 
-        for ev in parent_events {
+        for ev in active_parent {
             match ev.kind {
                 EventType::SideQuestion
                 | EventType::SideMessage

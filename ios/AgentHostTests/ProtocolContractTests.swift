@@ -70,6 +70,7 @@ final class ProtocolContractTests: XCTestCase {
             let subscribeResult: SubscribeResultModel
             let sideAskResult: SideAskResultModel
             let forkPreview: SessionForkPreviewModel
+            let editPreview: SessionEditPreviewModel
             let projectBrowse: ProjectBrowseInfo
             let agentLogin: AgentLoginModel
             let automation: AutomationModel
@@ -104,6 +105,7 @@ final class ProtocolContractTests: XCTestCase {
                 case subscribeResult = "subscribe_result"
                 case sideAskResult = "side_ask_result"
                 case forkPreview = "fork_preview"
+                case editPreview = "edit_preview"
                 case projectBrowse = "project_browse"
                 case agentLogin = "agent_login"
                 case automation
@@ -171,6 +173,10 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(m.forkPreview.uncommittedFiles, 2)
         XCTAssertEqual(m.forkPreview.untrackedFiles, 1)
         XCTAssertEqual(m.forkPreview.hasCheckpoint, true)
+        XCTAssertEqual(m.editPreview.canEdit, true)
+        XCTAssertEqual(m.editPreview.hasCheckpoint, true)
+        XCTAssertEqual(m.editPreview.filesChanged, true)
+        XCTAssertEqual(m.editPreview.changedFiles, 3)
         XCTAssertEqual(m.projectBrowse.folders.first?.name, "AgentOS")
         XCTAssertEqual(m.agentLogin.wantsKey, true)
         XCTAssertEqual(m.automation.automationId, "auto_1")
@@ -232,6 +238,8 @@ final class ProtocolContractTests: XCTestCase {
             "session_side_ask": RPC.sessionSideAsk,
             "session_fork": RPC.sessionFork,
             "session_fork_preview": RPC.sessionForkPreview,
+            "session_edit_preview": RPC.sessionEditPreview,
+            "session_edit_prompt": RPC.sessionEditPrompt,
             "session_set_approval_mode": RPC.sessionSetApprovalMode,
             "session_allow_host": RPC.sessionAllowHost,
             "connector_list": RPC.connectorList,
@@ -307,6 +315,7 @@ final class ProtocolContractTests: XCTestCase {
             "agent_file": EventKind.agentFile,
             "prompt_dropped": EventKind.promptDropped,
             "session_cursor": EventKind.sessionCursor,
+            "session_rewound": EventKind.sessionRewound,
         ]
         XCTAssertEqual(expectedEvents, c.eventTypes)
 

@@ -698,6 +698,72 @@ async fn restore_tree(dir: &Path, tree_sha: &str) -> Result<()> {
     Ok(())
 }
 
+/// Difference between a live worktree and a previously captured checkpoint.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CheckpointDiff {
+    pub files_changed: bool,
+    pub changed_files: usize,
+}
+
+/// Compare `dir`'s current working tree and `HEAD` against a captured
+/// `(head_commit, tree_sha)` checkpoint without modifying `dir`.
+pub async fn diff_checkpoint(
+    dir: &Path,
+    head_commit: &str,
+    tree_sha: &str,
+) -> Result<CheckpointDiff> {
+    let (cur_head, cur_tree, _) =
+        snapshot_worktree(dir, Some(CHECKPOINT_MAX_FILE_BYTES)).await?;
+    if cur_head == head_commit && cur_tree == tree_sha {
+        return Ok(CheckpointDiff {
+            files_changed: false,
+            changed_files: 0,
+        });
+    }
+    if cur_tree == tree_sha {
+        return Ok(CheckpointDiff {
+            files_changed: true,
+            changed_files: 0,
+        });
+    }
+    let raw = git_bytes(
+        dir,
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", tree_sha, &cur_tree],
+        &[],
+        None,
+    )
+    .await?;
+    let changed_files = raw.split(|b| *b == 0).filter(|p| !p.is_empty()).count();
+    Ok(CheckpointDiff {
+        files_changed: true,
+        changed_files,
+    })
+}
+
+/// Restore `dir` in-place to a previously captured `(head_commit, tree_sha)`
+/// checkpoint. Reverts tracked files, resets `HEAD` to `head_commit`, removes
+/// non-ignored untracked files created after the checkpoint (keeping ignored
+/// build/dependency caches), and restores the exact tracked + untracked state
+/// from `tree_sha` as uncommitted changes over `head_commit`.
+pub async fn restore_checkpoint_in_place(
+    dir: &Path,
+    head_commit: &str,
+    tree_sha: &str,
+) -> Result<()> {
+    let commit = git(
+        dir,
+        &["rev-parse", "--verify", "--quiet", &format!("{head_commit}^{{commit}}")],
+    )
+    .await
+    .context("checkpoint base commit is no longer present in the repository")?;
+    git(dir, &["reset", "--hard", "--quiet", &commit]).await?;
+    git(dir, &["clean", "-fd", "--quiet"]).await?;
+    restore_tree(dir, tree_sha)
+        .await
+        .context("could not restore checkpoint files into the worktree")?;
+    Ok(())
+}
+
 /// Create a forked session's worktree from a parent session's worktree/branch
 /// according to `mode`. A no-op if `child_wt` already exists on disk.
 pub async fn add_from_session(
@@ -1400,5 +1466,55 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(sh(Path::new(&child_arch.path), &["rev-parse", "HEAD"]), c2);
+    }
+
+    #[tokio::test]
+    async fn checkpoint_diff_and_restore_in_place_reverts_commits_and_untracked_files() {
+        let t = tempdir();
+        let work = t.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        sh(&work, &["init", "-q", "-b", "main"]);
+        std::fs::write(work.join(".gitignore"), "*.ignored\n").unwrap();
+        let _ = commit(&work, "a.txt", "v1");
+
+        let wt = worktree_in(t.path(), "ses_edit");
+        add(&work, &wt).await.unwrap();
+        let dir = Path::new(&wt.path);
+        let c1 = sh(dir, &["rev-parse", "HEAD"]);
+
+        // Pre-turn state: one uncommitted edit, one untracked file, one ignored cache file.
+        std::fs::write(dir.join("a.txt"), "v1-dirty").unwrap();
+        std::fs::write(dir.join("keep.txt"), "before-turn").unwrap();
+        std::fs::write(dir.join("cache.ignored"), "keep-cache").unwrap();
+        let cp = capture_checkpoint(dir, "ses_edit", "pre-2").await.unwrap();
+
+        // Immediately after capture: nothing changed.
+        let d0 = diff_checkpoint(dir, &cp.head_commit, &cp.tree_sha).await.unwrap();
+        assert_eq!(d0, CheckpointDiff { files_changed: false, changed_files: 0 });
+
+        // Agent edits a.txt, deletes keep.txt, commits, and creates a new untracked file.
+        std::fs::write(dir.join("a.txt"), "v2-agent").unwrap();
+        std::fs::remove_file(dir.join("keep.txt")).unwrap();
+        sh(dir, &["add", "-A"]);
+        sh(dir, &["commit", "-m", "agent commit"]);
+        std::fs::write(dir.join("new_by_agent.txt"), "stray").unwrap();
+
+        let d1 = diff_checkpoint(dir, &cp.head_commit, &cp.tree_sha).await.unwrap();
+        assert!(d1.files_changed);
+        assert_eq!(d1.changed_files, 3); // a.txt, keep.txt, new_by_agent.txt
+
+        // Restore in-place: HEAD returns to c1, stray untracked file gone, ignored file kept,
+        // pre-turn dirty + untracked files restored exactly.
+        restore_checkpoint_in_place(dir, &cp.head_commit, &cp.tree_sha)
+            .await
+            .unwrap();
+        assert_eq!(sh(dir, &["rev-parse", "HEAD"]), c1);
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "v1-dirty");
+        assert_eq!(std::fs::read_to_string(dir.join("keep.txt")).unwrap(), "before-turn");
+        assert!(!dir.join("new_by_agent.txt").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("cache.ignored")).unwrap(), "keep-cache");
+
+        let d2 = diff_checkpoint(dir, &cp.head_commit, &cp.tree_sha).await.unwrap();
+        assert_eq!(d2, CheckpointDiff { files_changed: false, changed_files: 0 });
     }
 }

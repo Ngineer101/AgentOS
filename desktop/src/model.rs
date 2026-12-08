@@ -148,7 +148,11 @@ pub struct PromptFates<'a> {
 impl<'a> PromptFates<'a> {
     pub fn of(events: &'a [Event]) -> Self {
         let mut f = PromptFates::default();
-        for e in events {
+        let rewound = agenthost_proto::rewound_mask(events);
+        for (i, e) in events.iter().enumerate() {
+            if rewound[i] {
+                continue;
+            }
             match e.kind {
                 EventType::Prompt if e.payload["tracked"] == true => {
                     f.tracked.insert(e.seq, e);
@@ -685,6 +689,27 @@ pub struct ForkConfirm {
     pub preview: SessionForkPreview,
 }
 
+/// Composer state while editing an already-sent prompt in-place (protocol 30).
+pub struct EditingPrompt {
+    pub session_id: String,
+    pub prompt_seq: i64,
+    /// Draft text and attachments saved before entering edit mode, restored on Cancel.
+    pub saved_draft: String,
+    pub saved_files: Vec<PendingFile>,
+}
+
+/// Waiting for the user to choose whether to revert workspace file changes made
+/// after the prompt being edited (protocol 30).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditConfirm {
+    pub session_id: String,
+    pub prompt_seq: i64,
+    pub prompt_id: String,
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+    pub preview: SessionEditPreview,
+}
+
 pub struct App {
     pub bridge: Option<Bridge>,
     pub conn: Conn,
@@ -968,6 +993,10 @@ pub struct App {
     pub confirm_run_everything: Option<String>,
     /// A fork waiting for the user to pick how to handle uncommitted changes or a checkpoint.
     pub confirm_fork: Option<ForkConfirm>,
+    /// Composer edit mode for an already-sent prompt (protocol 30).
+    pub editing_prompt: Option<EditingPrompt>,
+    /// File-revert choice dialog shown when submitting a prompt edit and files changed.
+    pub confirm_edit: Option<EditConfirm>,
     /// The New Session sheet starts a session from this note: (note id, workspace, text).
     pub start_note: Option<(String, String, String)>,
     /// Workspace memory (protocol 19): the Memory screen, suggestions, undone saves.
@@ -1196,6 +1225,8 @@ pub fn init() -> App {
         confirm_delete_note: None,
         confirm_run_everything: None,
         confirm_fork: None,
+        editing_prompt: None,
+        confirm_edit: None,
         start_note: None,
         mem: Default::default(),
         search_open: false,
@@ -1433,9 +1464,122 @@ impl App {
         );
     }
 
+    /// Whether the host supports in-place prompt editing (protocol 30).
+    pub fn host_can_edit_prompts(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 30)
+    }
+
+    /// Load an already-sent prompt into the bottom composer to edit and resend it in-place.
+    pub fn begin_edit_prompt(&mut self, session: &str, prompt_seq: i64) {
+        if !self.host_can_edit_prompts() {
+            return;
+        }
+        let Some(ev) = self
+            .transcripts
+            .get(session)
+            .and_then(|t| t.events.iter().find(|e| e.seq == prompt_seq && e.kind == EventType::Prompt))
+            .cloned()
+        else {
+            return;
+        };
+        let text = ev.payload["text"].as_str().unwrap_or("").to_string();
+        let atts: Vec<Attachment> = ev.payload["attachments"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| serde_json::from_value::<Attachment>(v.clone()).ok()).collect())
+            .unwrap_or_default();
+
+        // Keep any pre-edit composer draft if switching directly from editing another prompt.
+        let (saved_draft, saved_files) = match self.editing_prompt.take() {
+            Some(prev) if prev.session_id == session => (prev.saved_draft, prev.saved_files),
+            _ => (self.prompt.text.clone(), self.files.remove(session).unwrap_or_default()),
+        };
+        self.confirm_edit = None;
+        self.editing_prompt = Some(EditingPrompt {
+            session_id: session.to_string(),
+            prompt_seq,
+            saved_draft,
+            saved_files,
+        });
+        self.prompt.replace_text(&text);
+        self.prompt.focused = true;
+        self.prompt_focus_wanted = true;
+        if atts.is_empty() {
+            self.files.remove(session);
+        } else {
+            let mut list = Vec::with_capacity(atts.len());
+            for a in atts {
+                let local_id = self.next_local_id;
+                self.next_local_id += 1;
+                list.push(PendingFile {
+                    local_id,
+                    name: a.name.clone(),
+                    state: FileState::Ready(a),
+                    preview: None,
+                });
+            }
+            self.files.insert(session.to_string(), list);
+        }
+    }
+
+    /// Leave composer edit mode and restore whatever draft was in the composer before.
+    pub fn cancel_edit_prompt(&mut self) {
+        self.confirm_edit = None;
+        let Some(ed) = self.editing_prompt.take() else {
+            return;
+        };
+        if self.screen == Screen::Session(ed.session_id.clone()) {
+            self.prompt.replace_text(&ed.saved_draft);
+        }
+        if ed.saved_files.is_empty() {
+            self.files.remove(&ed.session_id);
+        } else {
+            self.files.insert(ed.session_id, ed.saved_files);
+        }
+    }
+
+    /// Execute `session.edit_prompt` after checking file changes (and confirming if needed).
+    pub fn execute_edit_prompt(
+        &mut self,
+        session: &str,
+        prompt_seq: i64,
+        prompt_id: String,
+        text: String,
+        attachments: Vec<Attachment>,
+        restore_files: bool,
+    ) {
+        self.confirm_edit = None;
+        self.editing_prompt = None;
+        let ids: Vec<String> = attachments.iter().map(|a| a.attachment_id.clone()).collect();
+        let mut params = json!({
+            "session_id": session,
+            "prompt_seq": prompt_seq,
+            "prompt_id": prompt_id,
+            "text": text,
+            "restore_files": restore_files,
+        });
+        if !ids.is_empty() {
+            params["attachments"] = json!(ids);
+        }
+        self.call(
+            Tag::PromptEdited {
+                session: session.to_string(),
+                prompt_seq,
+                text,
+                attachments,
+            },
+            m::SESSION_EDIT_PROMPT,
+            params,
+        );
+        if self.screen == Screen::Session(session.to_string()) {
+            self.prompt.clear();
+        }
+        self.files.remove(session);
+    }
+
     /// Run `session.fork` with the chosen file mode.
     pub fn execute_fork(&mut self, id: &str, cursor_id: Option<String>, files: ForkFilesMode) {
         self.confirm_fork = None;
+        self.confirm_edit = None;
         let mut params = json!({"session_id": id, "files": files});
         if let Some(cid) = cursor_id {
             params["cursor_id"] = json!(cid);
@@ -1518,6 +1662,7 @@ impl App {
         self.confirm_delete_note = None;
         self.confirm_run_everything = None;
         self.confirm_fork = None;
+        self.confirm_edit = None;
         self.mem.confirm_delete = None;
     }
 
@@ -2114,6 +2259,7 @@ impl App {
         self.confirm_delete_note = None;
         self.confirm_run_everything = None;
         self.confirm_fork = None;
+        self.confirm_edit = None;
         self.adding_profile = false;
         self.adding_connector = false;
         self.adding_workspace = false;
@@ -2358,6 +2504,9 @@ impl App {
         if self.session_rename.as_deref() != Some(id) {
             self.session_rename = None;
         }
+        if self.editing_prompt.as_ref().is_some_and(|e| e.session_id != id) {
+            self.cancel_edit_prompt();
+        }
         self.swap_draft(id);
         if self.screen != Screen::Session(id.to_string()) {
             self.opened_at = Some(std::time::Instant::now());
@@ -2519,6 +2668,28 @@ impl App {
         if text.is_empty() && ids.is_empty() {
             return;
         }
+        // Editing a sent prompt in-place: preview file changes first, then rewind & resend.
+        if let Some(prompt_seq) = self
+            .editing_prompt
+            .as_ref()
+            .filter(|e| e.session_id == id)
+            .map(|e| e.prompt_seq)
+        {
+            let prompt_id = uuid::Uuid::new_v4().to_string();
+            let attachments: Vec<Attachment> = ready.into_iter().cloned().collect();
+            self.call(
+                Tag::EditPreview {
+                    session: id.clone(),
+                    prompt_seq,
+                    prompt_id,
+                    text,
+                    attachments,
+                },
+                m::SESSION_EDIT_PREVIEW,
+                json!({"session_id": id, "prompt_seq": prompt_seq}),
+            );
+            return;
+        }
         // `/btw <question>` asks on the side, when the agent can.
         let side = self.session(&id).is_some_and(|x| x.side_questions);
         if let Some(q) = parse_btw(&text).filter(|_| side) {
@@ -2630,10 +2801,20 @@ impl App {
         }
     }
 
-    /// Put the open session's last prompt back in the empty composer. True if there was one.
+    /// Put the open session's last active prompt back in the empty composer. True if there was one.
     pub fn recall_last_prompt(&mut self) -> bool {
         let Screen::Session(id) = &self.screen else { return false };
-        let last = self.transcripts.get(id).and_then(|t| t.events.iter().rev().find(|e| e.kind == EventType::Prompt)).and_then(|e| e.payload["text"].as_str()).map(String::from);
+        let last = self
+            .transcripts
+            .get(id)
+            .and_then(|t| {
+                agenthost_proto::active_events(&t.events)
+                    .into_iter()
+                    .rev()
+                    .find(|e| e.kind == EventType::Prompt)
+            })
+            .and_then(|e| e.payload["text"].as_str())
+            .map(String::from);
         match last.filter(|t| !t.is_empty()) {
             Some(t) => {
                 self.prompt.replace_text(&t);
@@ -3487,6 +3668,82 @@ impl App {
                 }
                 // The agent got it first.
                 (Tag::PromptRemoved { .. }, Err(e)) => self.notice = Some(format!("Too late to change it: {}.", e.message)),
+                (
+                    Tag::EditPreview {
+                        session,
+                        prompt_seq,
+                        prompt_id,
+                        text,
+                        attachments,
+                    },
+                    Ok(v),
+                ) => {
+                    if let Some(preview) = parse::<SessionEditPreview>(v) {
+                        if !preview.can_edit {
+                            self.error = Some(
+                                preview
+                                    .reason
+                                    .unwrap_or_else(|| "This message cannot be edited.".into()),
+                            );
+                        } else if preview.has_checkpoint && preview.files_changed {
+                            self.confirm_edit = Some(EditConfirm {
+                                session_id: session,
+                                prompt_seq,
+                                prompt_id,
+                                text,
+                                attachments,
+                                preview,
+                            });
+                        } else {
+                            self.execute_edit_prompt(
+                                &session,
+                                prompt_seq,
+                                prompt_id,
+                                text,
+                                attachments,
+                                false,
+                            );
+                        }
+                    }
+                }
+                (Tag::EditPreview { .. }, Err(e)) => {
+                    self.error = Some(format!("Could not check edit: {}", e.message));
+                }
+                (Tag::PromptEdited { .. }, Ok(_)) => {}
+                (
+                    Tag::PromptEdited {
+                        session,
+                        prompt_seq,
+                        text,
+                        attachments,
+                    },
+                    Err(e),
+                ) => {
+                    if self.screen == Screen::Session(session.clone()) && self.prompt.text.is_empty() {
+                        self.editing_prompt = Some(EditingPrompt {
+                            session_id: session.clone(),
+                            prompt_seq,
+                            saved_draft: String::new(),
+                            saved_files: vec![],
+                        });
+                        self.prompt.replace_text(&text);
+                        if !attachments.is_empty() {
+                            let mut list = Vec::with_capacity(attachments.len());
+                            for a in attachments {
+                                let local_id = self.next_local_id;
+                                self.next_local_id += 1;
+                                list.push(PendingFile {
+                                    local_id,
+                                    name: a.name.clone(),
+                                    state: FileState::Ready(a),
+                                    preview: None,
+                                });
+                            }
+                            self.files.insert(session, list);
+                        }
+                    }
+                    self.error = Some(format!("Could not edit message: {}", e.message));
+                }
                 (Tag::Automations, Ok(v)) => {
                     self.automations = parse(v).unwrap_or_default();
                     // On screen without its runs (the first list, a reconnect): fetch them.
@@ -4270,7 +4527,7 @@ impl App {
                     return; // already have it
                 }
                 t.last_seq = e.seq;
-                if matches!(kind, EventType::AgentMessage | EventType::TurnEnd) {
+                if matches!(kind, EventType::AgentMessage | EventType::TurnEnd | EventType::SessionRewound) {
                     t.live.clear();
                 }
 
