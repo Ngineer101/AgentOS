@@ -143,7 +143,11 @@ fn mcp_result_json(events: &[Event]) -> Value {
         .as_str()
         .unwrap();
     let json_str = text.strip_prefix("mcp result: ").expect(text);
-    serde_json::from_str(json_str).expect(json_str)
+    let parsed: Value = serde_json::from_str(json_str).expect(json_str);
+    match parsed {
+        Value::String(inner) => serde_json::from_str(&inner).expect(&inner),
+        other => other,
+    }
 }
 
 #[tokio::test]
