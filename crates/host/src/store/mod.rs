@@ -18,6 +18,8 @@ pub use automations::AutomationRow;
 pub use connectors::{ConnectorRow, RawTool};
 pub use devices::{caps_to_json, DeviceRecord, PushRow};
 pub use events::{PromptAppend, StatEvent, StatWhat};
+#[cfg(test)]
+pub(crate) use events::parse_usage;
 pub use memory::{MemoryPageOp, MemoryStoreError};
 pub use sessions::SessionCheckpoint;
 pub use workspaces::SkillRow;
@@ -397,8 +399,9 @@ mod tests {
         let (st, sid) = setup();
         st.set_state(&sid, SessionState::Starting, None, None).unwrap();
         st.set_state(&sid, SessionState::Idle, None, None).unwrap();
-        st.append_event(&sid, EventType::Prompt, json!({"text": "hi"})).unwrap();
+        st.append_event(&sid, EventType::Prompt, json!({"text": "hi", "device": "local"})).unwrap();
         st.set_state(&sid, SessionState::Running, None, Some(json!({"prompt_seq": 3}))).unwrap();
+        st.append_event(&sid, EventType::ToolCall, json!({"tool_call_id": "tc_1", "name": "read", "source": "sandbox"})).unwrap();
         st.append_event(
             &sid,
             EventType::ApprovalRequested,
@@ -409,17 +412,19 @@ mod tests {
         st.append_event(&sid, EventType::ApprovalResolved, json!({"approval_id": "ap_1", "decision": ApprovalDecision::Approve, "timed_out": false, "device": "d"})).unwrap();
         st.append_event(&sid, EventType::ApprovalRequested, json!({"approval_id": "ap_2", "connector_id": "con_1", "connector_name": "nano", "tool": "write_html", "arguments": {}})).unwrap();
         st.append_event(&sid, EventType::ApprovalResolved, json!({"approval_id": "ap_2", "decision": ApprovalDecision::Deny, "device": "", "withdrawn": true})).unwrap();
-        st.append_event(&sid, EventType::TurnEnd, json!({"stop_reason": "end_turn", "prompt_seq": 3})).unwrap();
+        st.append_event(&sid, EventType::TurnEnd, json!({"stop_reason": "end_turn", "prompt_seq": 3, "usage": {"inputTokens": 1000, "cachedReadTokens": 800, "outputTokens": 200, "totalTokens": 1200}})).unwrap();
         let what: Vec<StatWhat> = st.stat_events(None).unwrap().into_iter().map(|e| e.what).collect();
         assert_eq!(
             what,
             vec![
+                StatWhat::Prompt { remote: false },
                 StatWhat::TurnBegan(3),
+                StatWhat::ToolCall,
                 StatWhat::Asked { approval_id: "ap_1".into(), connector: "AgentOS".into(), builtin: true, tool: "run_command".into(), command: vec!["cargo".into(), "test".into()] },
-                StatWhat::Answered { approval_id: "ap_1".into(), approved: true, by_person: true },
+                StatWhat::Answered { approval_id: "ap_1".into(), approved: true, by_person: true, remote: true },
                 StatWhat::Asked { approval_id: "ap_2".into(), connector: "nano".into(), builtin: false, tool: "write_html".into(), command: vec![] },
-                StatWhat::Answered { approval_id: "ap_2".into(), approved: false, by_person: false },
-                StatWhat::TurnEnded(3),
+                StatWhat::Answered { approval_id: "ap_2".into(), approved: false, by_person: false, remote: false },
+                StatWhat::TurnEnded { seq: 3, tokens: TokenStats { input: 200, cached: 800, output: 200 } },
             ]
         );
         assert!(st.stat_events(Some(i64::MAX)).unwrap().is_empty());

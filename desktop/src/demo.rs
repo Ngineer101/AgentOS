@@ -805,12 +805,12 @@ fn transcript(s: &mut App) {
     s.expanded.insert("t1".into());
 }
 
-/// Home on a host that counts (protocol 23): a request waiting, a reply not read, an open
-/// pull request, and a week's numbers.
+/// Home on a host that counts (protocol 29): a request waiting, a reply not read, an open
+/// pull request, and a week's numbers including flow, projects and tokens.
 fn home_numbers(s: &mut App) {
     session(s);
     if let Some(i) = &mut s.info {
-        i.protocol_version = 23;
+        i.protocol_version = 29;
     }
     s.screen = Screen::Home;
     // ses_q's reply arrived after everything was last seen.
@@ -819,6 +819,13 @@ fn home_numbers(s: &mut App) {
         x.last_seq += 3;
     }
     let t = now();
+    let claude_tok = TokenStats { input: 5_100_000, cached: 34_800_000, output: 1_900_000 };
+    let opencode_tok = TokenStats { input: 950_000, cached: 3_350_000, output: 300_000 };
+    let agy_tok = TokenStats { input: 350_000, cached: 1_350_000, output: 100_000 };
+    let mut total_tok = TokenStats::default();
+    total_tok.add(&claude_tok);
+    total_tok.add(&opencode_tok);
+    total_tok.add(&agy_tok);
     s.stats = Some(Stats {
         since: Some(t - 7 * 86_400_000),
         until: t,
@@ -832,9 +839,9 @@ fn home_numbers(s: &mut App) {
         prs_closed: 1,
         prs_unknown: 0,
         agents: vec![
-            AgentStats { agent: AgentKind::Claude, sessions: 15, turns: 96, turn_ms: 96 * 200_000 },
-            AgentStats { agent: AgentKind::Opencode, sessions: 6, turns: 38, turn_ms: 38 * 291_000 },
-            AgentStats { agent: AgentKind::Antigravity, sessions: 2, turns: 8, turn_ms: 8 * 128_000 },
+            AgentStats { agent: AgentKind::Claude, sessions: 15, turns: 96, turn_ms: 96 * 200_000, tokens: claude_tok },
+            AgentStats { agent: AgentKind::Opencode, sessions: 6, turns: 38, turn_ms: 38 * 291_000, tokens: opencode_tok },
+            AgentStats { agent: AgentKind::Antigravity, sessions: 2, turns: 8, turn_ms: 8 * 128_000, tokens: agy_tok },
         ],
         asked_most: vec![
             AskedCount { label: "git_push".into(), code: true, count: 21 },
@@ -842,6 +849,19 @@ fn home_numbers(s: &mut App) {
             AskedCount { label: "nano · write_html".into(), code: false, count: 9 },
         ],
         daily: vec![2, 4, 3, 0, 1, 5, 3, 4, 6, 2, 0, 1, 4, 3],
+        wall_ms: 16_500_000,
+        peak_concurrent: 4,
+        off_hours_ms: 6_930_000,
+        tool_calls: 1_600,
+        prompts_by_person: 96,
+        remote_prompts: 14,
+        remote_approvals: 39,
+        projects: vec![
+            ProjectStats { workspace_id: "ws_1".into(), name: "relay".into(), scratch: false, sessions: 12, pull_requests: 9, turns: 78, turn_ms: 17_400_000 },
+            ProjectStats { workspace_id: "ws_2".into(), name: "demo".into(), scratch: false, sessions: 7, pull_requests: 5, turns: 44, turn_ms: 10_200_000 },
+            ProjectStats { workspace_id: "ws_quick".into(), name: "Quick tasks".into(), scratch: true, sessions: 4, pull_requests: 0, turns: 20, turn_ms: 3_924_000 },
+        ],
+        tokens: total_tok,
     });
 }
 

@@ -21,6 +21,10 @@ pub struct StatsParams {
     /// How many days `daily` covers, today included.
     #[serde(default)]
     pub days: u32,
+    /// Client's local UTC offset (ms, e.g. +3_600_000 for UTC+1): used for
+    /// off-hours work outside weekday 09:00–18:00 local time (protocol 29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz_offset_ms: Option<i64>,
 }
 
 /// What `stats.get` answers.
@@ -54,6 +58,74 @@ pub struct Stats {
     /// Sessions started on each of the `days` days ending today, oldest first.
     #[serde(default)]
     pub daily: Vec<u32>,
+    /// Merged non-overlapping wall-clock time across turns finished in `now`
+    /// (ms), for parallelism (`now.turn_ms / wall_ms`). Protocol 29.
+    #[serde(default)]
+    pub wall_ms: i64,
+    /// Most turns running at the same instant in `now`. Protocol 29.
+    #[serde(default)]
+    pub peak_concurrent: u32,
+    /// Agent turn time in `now` falling outside weekday 09:00–18:00 local time
+    /// (ms), when `tz_offset_ms` was supplied. Protocol 29.
+    #[serde(default)]
+    pub off_hours_ms: i64,
+    /// Tool calls recorded in `now`, for autonomy (`(tool_calls - approvals_asked) / tool_calls`).
+    /// Protocol 29.
+    #[serde(default)]
+    pub tool_calls: u32,
+    /// Human prompts sent in `now` (excluding automations). Protocol 29.
+    #[serde(default)]
+    pub prompts_by_person: u32,
+    /// Human prompts sent from paired remote devices in `now`. Protocol 29.
+    #[serde(default)]
+    pub remote_prompts: u32,
+    /// Approvals answered by a person from paired remote devices in `now`. Protocol 29.
+    #[serde(default)]
+    pub remote_approvals: u32,
+    /// Per workspace / project, busiest first. Protocol 29.
+    #[serde(default)]
+    pub projects: Vec<ProjectStats>,
+    /// Total token usage across turns finished in `now`. Protocol 29.
+    #[serde(default)]
+    pub tokens: TokenStats,
+}
+
+impl Stats {
+    /// Agent work divided by non-overlapping wall-clock time (`>= 1.0`).
+    pub fn parallelism(&self) -> Option<f64> {
+        (self.now.turns > 0 && self.wall_ms > 0)
+            .then(|| (self.now.turn_ms as f64 / self.wall_ms as f64).max(1.0))
+    }
+
+    /// Share of tool calls that ran without asking for approval (`0..=100`).
+    pub fn autonomy_pct(&self) -> Option<u32> {
+        (self.tool_calls > 0).then(|| {
+            let auto = self.tool_calls.saturating_sub(self.now.approvals_asked);
+            (auto as f64 * 100.0 / self.tool_calls as f64).round() as u32
+        })
+    }
+
+    /// Average finished turns per approval asked.
+    pub fn turns_per_approval(&self) -> Option<f64> {
+        (self.now.turns > 0 && self.now.approvals_asked > 0)
+            .then(|| self.now.turns as f64 / self.now.approvals_asked as f64)
+    }
+
+    /// Share of human interactions (prompts + approval answers) handled from
+    /// paired remote devices (`0..=100`).
+    pub fn remote_pct(&self) -> Option<u32> {
+        let total = self.now.approvals_answered + self.prompts_by_person;
+        let remote = (self.remote_approvals + self.remote_prompts).min(total);
+        (total > 0).then(|| (remote as f64 * 100.0 / total as f64).round() as u32)
+    }
+
+    /// Share of agent turn time outside weekday 09:00–18:00 local time (`0..=100`).
+    pub fn off_hours_pct(&self) -> Option<u32> {
+        (self.now.turn_ms > 0).then(|| {
+            let off = self.off_hours_ms.clamp(0, self.now.turn_ms);
+            (off as f64 * 100.0 / self.now.turn_ms as f64).round() as u32
+        })
+    }
 }
 
 /// The numbers that compare between two periods.
@@ -93,6 +165,57 @@ pub struct AgentStats {
     pub sessions: u32,
     pub turns: u32,
     pub turn_ms: i64,
+    /// Token usage across turns finished by this agent in `now` (protocol 29).
+    #[serde(default)]
+    pub tokens: TokenStats,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectStats {
+    pub workspace_id: String,
+    pub name: String,
+    /// True for the Quick tasks / scratch workspace.
+    #[serde(default)]
+    pub scratch: bool,
+    pub sessions: u32,
+    pub pull_requests: u32,
+    pub turns: u32,
+    pub turn_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TokenStats {
+    /// Fresh (non-cached) input tokens.
+    #[serde(default)]
+    pub input: u64,
+    /// Input tokens served from prompt cache.
+    #[serde(default)]
+    pub cached: u64,
+    /// Generated output (including reasoning/thought) tokens.
+    #[serde(default)]
+    pub output: u64,
+}
+
+impl TokenStats {
+    pub fn total(&self) -> u64 {
+        self.input + self.cached + self.output
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total() == 0
+    }
+
+    /// Share of input tokens served from prompt cache (`0..=100`).
+    pub fn cache_hit_pct(&self) -> Option<u32> {
+        let denom = self.input + self.cached;
+        (denom > 0).then(|| (self.cached as f64 * 100.0 / denom as f64).round() as u32)
+    }
+
+    pub fn add(&mut self, other: &TokenStats) {
+        self.input += other.input;
+        self.cached += other.cached;
+        self.output += other.output;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

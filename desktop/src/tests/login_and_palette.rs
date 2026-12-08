@@ -1209,7 +1209,9 @@ fn home_shows_what_needs_you_and_the_numbers() {
         "nav-home", "nav-home-count", "home-new", "home-needs", "need-approval-apr_1", "need-deny-apr_1", "need-approve-apr_1", "need-unread-ses_q",
         "home-range", "home-range-today", "home-range-7-days", "home-range-30-days", "home-range-all",
         "home-tile-sessions", "home-tile-prs", "home-tile-worked", "home-tile-waited",
+        "home-flow", "home-flow-parallel", "home-flow-autonomy", "home-flow-phone", "home-flow-off-hours",
         "home-chart", "home-bars", "home-bar-0", "home-bar-13", "home-agents", "home-agent-claude", "home-agent-opencode", "home-approvals", "home-asked-0", "home-asked-2",
+        "home-bottom", "home-projects", "home-project-ws_1", "home-project-ws_quick", "home-tokens", "home-tokens-agent-claude",
     ];
     for look in [Look::Mac, Look::Gnome] {
         let mut ui = open("home-numbers", look);
@@ -1217,6 +1219,12 @@ fn home_shows_what_needs_you_and_the_numbers() {
             assert!(ui.find(k).is_some(), "{look:?}: {k} is not on screen");
         }
         assert!(ui.find("home-old-host").is_none() && ui.find("home-quick").is_none(), "{look:?}");
+        // A host on protocol 23..28 keeps the classic 4+3 layout without empty extended rows.
+        ui.update(|s, _| s.info.as_mut().unwrap().protocol_version = 28);
+        ui.frame(0.016);
+        assert!(ui.find("home-tile-sessions").is_some() && ui.find("home-flow").is_none() && ui.find("home-bottom").is_none(), "{look:?}");
+        ui.update(|s, _| s.info.as_mut().unwrap().protocol_version = 29);
+        ui.frame(0.016);
         // A session is listed once, for its most pressing reason, whether or not its pull
         // request is open.
         assert!(ui.find("need-pr-ses_3").is_some(), "{look:?}");

@@ -163,6 +163,18 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every workspace including removed ones, so historical stats keep real names.
+    pub fn workspace_list_all(&self) -> Result<Vec<Workspace>> {
+        let db = self.db();
+        let mut st = db.prepare(&format!(
+            "SELECT {WS_COLS} FROM workspaces ORDER BY created_at"
+        ))?;
+        let rows = st
+            .query_map([], row_workspace)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     pub fn workspace_set_default_agent(
         &self,
         id: &str,

@@ -92,7 +92,9 @@ pub use types::*;
 /// 28: session forking (`session.fork`, `session.fork_preview`,
 /// `Session::forked_from`, `session.cursor` events for earlier-message forks
 /// and per-turn git checkpoints).
-pub const PROTOCOL_VERSION: u32 = 28;
+/// 29: expanded Home screen stats in `stats.get` (parallelism, autonomy,
+/// remote activity, off-hours work, per-project breakdown and token usage).
+pub const PROTOCOL_VERSION: u32 = 29;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

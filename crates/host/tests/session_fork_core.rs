@@ -301,11 +301,7 @@ async fn fork_copies_history_supports_dirty_clean_and_rewinds_files_at_cursor() 
     let stats = agenthost_host::stats::compute(
         &all_sessions,
         &stat_events,
-        &StatsParams {
-            since: None,
-            day_start: None,
-            days: 0,
-        },
+        &StatsParams::default(),
         agenthost_host::util::now_ms(),
     );
     assert_eq!(

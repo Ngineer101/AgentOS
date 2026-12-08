@@ -22,8 +22,12 @@ pub struct StatEvent {
 pub enum StatWhat {
     /// The agent started on the message with this sequence number.
     TurnBegan(i64),
-    /// Its turn for that message finished.
-    TurnEnded(i64),
+    /// Its turn for that message finished, with any token usage reported.
+    TurnEnded { seq: i64, tokens: TokenStats },
+    /// A tool call was made (counted toward autonomy ratio).
+    ToolCall,
+    /// A person sent a prompt (`remote`: paired remote device rather than local).
+    Prompt { remote: bool },
     Asked {
         approval_id: String,
         connector: String,
@@ -34,7 +38,12 @@ pub enum StatWhat {
         /// the command's first two words.
         command: Vec<String>,
     },
-    Answered { approval_id: String, approved: bool, by_person: bool },
+    Answered {
+        approval_id: String,
+        approved: bool,
+        by_person: bool,
+        remote: bool,
+    },
 }
 
 /// What [`Store::append_prompt`] did.
@@ -406,18 +415,25 @@ impl Store {
         Ok((boundary.seq, attachments))
     }
 
-    /// What `stats.get` counts from: when turns began and ended and when
-    /// approvals were asked and answered, from `since` (ms) on, oldest first.
-    /// Inherited events copied into a forked session (`seq <= forked_base_seq`)
-    /// are excluded so turns and approvals are never double-counted.
+    /// What `stats.get` counts from: when turns began and ended, approvals
+    /// asked and answered, tool calls, and human prompts, from `since` (ms) on,
+    /// oldest first. Inherited events copied into a forked session
+    /// (`seq <= forked_base_seq`) are excluded so turns and approvals are never
+    /// double-counted.
     pub fn stat_events(&self, since: Option<i64>) -> Result<Vec<StatEvent>> {
         let db = self.db();
         let mut st = db.prepare(
-            "SELECT e.session_id, e.type, e.ts, e.payload FROM events e
+            "SELECT e.session_id, e.type, e.ts,
+                    CASE
+                        WHEN e.type = 'tool.call' THEN NULL
+                        WHEN e.type = 'prompt' THEN json_extract(e.payload, '$.device')
+                        ELSE e.payload
+                    END
+             FROM events e
              JOIN sessions s ON s.session_id = e.session_id
              WHERE e.ts >= ?1
                AND e.seq > COALESCE(s.forked_base_seq, 0)
-               AND e.type IN ('session.state', 'turn.end', 'approval.requested', 'approval.resolved')
+               AND e.type IN ('session.state', 'turn.end', 'approval.requested', 'approval.resolved', 'tool.call', 'prompt')
              ORDER BY e.ts, e.seq",
         )?;
         let rows = st
@@ -425,34 +441,50 @@ impl Store {
                 let session_id: String = r.get(0)?;
                 let kind: String = r.get(1)?;
                 let ts: i64 = r.get(2)?;
-                let p: Value = json_parse(&r.get::<_, String>(3)?)?;
+                let raw: Option<String> = r.get(3)?;
                 let what = match kind.as_str() {
-                    "session.state" => match p["prompt_seq"].as_i64() {
-                        Some(seq) => StatWhat::TurnBegan(seq),
-                        None => return Ok(None),
+                    "tool.call" => StatWhat::ToolCall,
+                    "prompt" => match raw.as_deref() {
+                        Some("") | Some("automation") | None => return Ok(None),
+                        Some(device) => StatWhat::Prompt { remote: device != "local" },
                     },
-                    "turn.end" => match p["prompt_seq"].as_i64() {
-                        Some(seq) => StatWhat::TurnEnded(seq),
-                        None => return Ok(None),
-                    },
-                    "approval.requested" => StatWhat::Asked {
-                        approval_id: p["approval_id"].as_str().unwrap_or_default().to_string(),
-                        connector: p["connector_name"].as_str().unwrap_or_default().to_string(),
-                        builtin: p["connector_id"].as_str() == Some(BUILTIN_CONNECTOR_ID),
-                        tool: p["tool"].as_str().unwrap_or_default().to_string(),
-                        command: {
-                            let words = |v: &Value| -> Vec<String> {
-                                v.as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(str::to_string)).collect()).unwrap_or_default()
-                            };
-                            let rule = words(&p["arguments"]["allow_rule"]);
-                            if rule.is_empty() { words(&p["arguments"]["argv"]).into_iter().take(2).collect() } else { rule }
-                        },
-                    },
-                    _ => StatWhat::Answered {
-                        approval_id: p["approval_id"].as_str().unwrap_or_default().to_string(),
-                        approved: p["decision"].as_str() == Some("approve"),
-                        by_person: p["timed_out"].as_bool() != Some(true) && p["withdrawn"].as_bool() != Some(true),
-                    },
+                    _ => {
+                        let p: Value = json_parse(raw.as_deref().unwrap_or("{}"))?;
+                        match kind.as_str() {
+                            "session.state" => match p["prompt_seq"].as_i64() {
+                                Some(seq) => StatWhat::TurnBegan(seq),
+                                None => return Ok(None),
+                            },
+                            "turn.end" => match p["prompt_seq"].as_i64() {
+                                Some(seq) => StatWhat::TurnEnded { seq, tokens: parse_usage(&p["usage"]) },
+                                None => return Ok(None),
+                            },
+                            "approval.requested" => StatWhat::Asked {
+                                approval_id: p["approval_id"].as_str().unwrap_or_default().to_string(),
+                                connector: p["connector_name"].as_str().unwrap_or_default().to_string(),
+                                builtin: p["connector_id"].as_str() == Some(BUILTIN_CONNECTOR_ID),
+                                tool: p["tool"].as_str().unwrap_or_default().to_string(),
+                                command: {
+                                    let words = |v: &Value| -> Vec<String> {
+                                        v.as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(str::to_string)).collect()).unwrap_or_default()
+                                    };
+                                    let rule = words(&p["arguments"]["allow_rule"]);
+                                    if rule.is_empty() { words(&p["arguments"]["argv"]).into_iter().take(2).collect() } else { rule }
+                                },
+                            },
+                            _ => {
+                                let by_person = p["timed_out"].as_bool() != Some(true) && p["withdrawn"].as_bool() != Some(true);
+                                let device = p["device"].as_str().unwrap_or_default();
+                                let remote = by_person && !device.is_empty() && device != "local" && device != "automation";
+                                StatWhat::Answered {
+                                    approval_id: p["approval_id"].as_str().unwrap_or_default().to_string(),
+                                    approved: p["decision"].as_str() == Some("approve"),
+                                    by_person,
+                                    remote,
+                                }
+                            }
+                        }
+                    }
                 };
                 Ok(Some(StatEvent { session_id, ts, what }))
             })?
@@ -468,4 +500,59 @@ impl Store {
         )?;
         Ok(n.max(0) as usize)
     }
+}
+
+/// Parse ACP / provider `usage` objects from a `turn.end` event into
+/// non-overlapping `(input, cached, output)` counts.
+pub(crate) fn parse_usage(v: &Value) -> TokenStats {
+    let Some(obj) = v.as_object() else { return TokenStats::default() };
+    let get = |keys: &[&str]| -> u64 {
+        keys.iter().find_map(|k| obj.get(*k).and_then(Value::as_u64)).unwrap_or(0)
+    };
+    let raw_in = get(&["inputTokens", "input_tokens"]);
+    let raw_out = get(&["outputTokens", "output_tokens"]);
+    let cached_read = get(&[
+        "cachedReadTokens",
+        "cached_read_tokens",
+        "cacheReadInputTokens",
+        "cache_read_input_tokens",
+    ]);
+    let cached_write = get(&[
+        "cachedWriteTokens",
+        "cached_write_tokens",
+        "cacheCreationInputTokens",
+        "cache_creation_input_tokens",
+    ]);
+    let thought = get(&["thoughtTokens", "thought_tokens", "reasoningTokens", "reasoning_tokens"]);
+    let raw_total = get(&["totalTokens", "total_tokens"]);
+
+    // Disambiguate whether `raw_in` already includes `cached_read` (ACP / OpenAI style)
+    // or excludes it (Anthropic raw SDK style).
+    let in_includes_cached = if cached_read == 0 {
+        false
+    } else if raw_total > 0 {
+        let sum_included = raw_in.saturating_add(raw_out).saturating_add(thought);
+        let sum_excluded = sum_included.saturating_add(cached_read).saturating_add(cached_write);
+        raw_total.abs_diff(sum_included) <= raw_total.abs_diff(sum_excluded) && raw_in >= cached_read
+    } else {
+        raw_in >= cached_read
+    };
+
+    let input = if in_includes_cached {
+        raw_in.saturating_sub(cached_read)
+    } else {
+        raw_in.saturating_add(cached_write)
+    };
+    // Include thought tokens in output when they aren't already folded into `raw_out`.
+    let output = if thought > 0 && raw_total > 0 {
+        let base = input.saturating_add(cached_read).saturating_add(raw_out);
+        if raw_total.abs_diff(base.saturating_add(thought)) < raw_total.abs_diff(base) {
+            raw_out.saturating_add(thought)
+        } else {
+            raw_out
+        }
+    } else {
+        raw_out.saturating_add(thought)
+    };
+    TokenStats { input, cached: cached_read, output }
 }

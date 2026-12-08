@@ -13,7 +13,10 @@ use agenthost_proto::jsonrpc::RpcError;
 use agenthost_proto::*;
 use std::collections::HashMap;
 
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * HOUR_MS;
+const WORK_START_MS: i64 = 9 * HOUR_MS;
+const WORK_END_MS: i64 = 18 * HOUR_MS;
 /// How many of the things that ask most are named.
 const ASKED_MOST: usize = 5;
 
@@ -27,13 +30,24 @@ pub fn get(ctx: &Ctx, p: &StatsParams) -> Result<Stats, RpcError> {
         return Err(RpcError::invalid_params("since is in the future"));
     }
     let sessions = ctx.store.session_list(None).map_err(internal)?;
+    let workspaces = ctx.store.workspace_list_all().map_err(internal)?;
     // The period before is counted too, so read from its start.
     let from = p.since.map(|s| s - (now - s));
     let events = ctx.store.stat_events(from).map_err(internal)?;
-    Ok(compute(&sessions, &events, p, now))
+    Ok(compute_with_workspaces(&sessions, &workspaces, &events, p, now))
 }
 
 pub fn compute(sessions: &[Session], events: &[StatEvent], p: &StatsParams, now: i64) -> Stats {
+    compute_with_workspaces(sessions, &[], events, p, now)
+}
+
+pub fn compute_with_workspaces(
+    sessions: &[Session],
+    workspaces: &[Workspace],
+    events: &[StatEvent],
+    p: &StatsParams,
+    now: i64,
+) -> Stats {
     let since = p.since;
     let before_from = since.map(|s| s - (now - s));
     // 0: the period asked for; 1: the one before it; None: neither.
@@ -50,12 +64,47 @@ pub fn compute(sessions: &[Session], events: &[StatEvent], p: &StatsParams, now:
     let mut agents: Vec<AgentStats> = vec![];
     fn agent_of(agents: &mut Vec<AgentStats>, agent: AgentKind) -> &mut AgentStats {
         let i = agents.iter().position(|a| a.agent == agent).unwrap_or_else(|| {
-            agents.push(AgentStats { agent, sessions: 0, turns: 0, turn_ms: 0 });
+            agents.push(AgentStats { agent, sessions: 0, turns: 0, turn_ms: 0, tokens: TokenStats::default() });
             agents.len() - 1
         });
         &mut agents[i]
     }
-    let agent_by_session: HashMap<&str, AgentKind> = sessions.iter().map(|s| (s.session_id.as_str(), s.agent)).collect();
+    let ws_meta: HashMap<&str, (String, bool)> = workspaces
+        .iter()
+        .map(|w| {
+            let scratch = w.kind == WorkspaceKind::Scratch;
+            let name = if scratch { "Quick tasks".to_string() } else { w.name.clone() };
+            (w.workspace_id.as_str(), (name, scratch))
+        })
+        .collect();
+    let mut projects: Vec<ProjectStats> = vec![];
+    fn project_of<'a>(
+        projects: &'a mut Vec<ProjectStats>,
+        ws_meta: &HashMap<&str, (String, bool)>,
+        workspace_id: &str,
+    ) -> &'a mut ProjectStats {
+        let i = projects.iter().position(|p| p.workspace_id == workspace_id).unwrap_or_else(|| {
+            let (name, scratch) = ws_meta
+                .get(workspace_id)
+                .cloned()
+                .unwrap_or_else(|| (workspace_id.to_string(), false));
+            projects.push(ProjectStats {
+                workspace_id: workspace_id.to_string(),
+                name,
+                scratch,
+                sessions: 0,
+                pull_requests: 0,
+                turns: 0,
+                turn_ms: 0,
+            });
+            projects.len() - 1
+        });
+        &mut projects[i]
+    }
+    let session_info: HashMap<&str, (AgentKind, &str)> = sessions
+        .iter()
+        .map(|s| (s.session_id.as_str(), (s.agent, s.workspace_id.as_str())))
+        .collect();
 
     let days = if p.day_start.is_some() { p.days as usize } else { 0 };
     out.daily = vec![0; days];
@@ -88,17 +137,23 @@ pub fn compute(sessions: &[Session], events: &[StatEvent], p: &StatsParams, now:
             None => {}
         }
         agent_of(&mut agents, s.agent).sessions += 1;
+        let proj = project_of(&mut projects, &ws_meta, &s.workspace_id);
+        proj.sessions += 1;
+        if s.pull_request.is_some() {
+            proj.pull_requests += 1;
+        }
     }
 
     let mut began: HashMap<(&str, i64), i64> = HashMap::new();
     let mut asked_at: HashMap<&str, i64> = HashMap::new();
     let mut asked: Vec<AskedCount> = vec![];
+    let mut turn_intervals: Vec<(i64, i64)> = vec![];
     for e in events {
         match &e.what {
             StatWhat::TurnBegan(seq) => {
                 began.insert((e.session_id.as_str(), *seq), e.ts);
             }
-            StatWhat::TurnEnded(seq) => {
+            StatWhat::TurnEnded { seq, tokens } => {
                 // A turn ends once: a second end for the same message (the
                 // agent exiting after it) finds no beginning.
                 let Some(start) = began.remove(&(e.session_id.as_str(), *seq)) else { continue };
@@ -107,10 +162,34 @@ pub fn compute(sessions: &[Session], events: &[StatEvent], p: &StatsParams, now:
                 periods[i].turns += 1;
                 periods[i].turn_ms += ms;
                 if i == 0 {
-                    if let Some(agent) = agent_by_session.get(e.session_id.as_str()) {
-                        let a = agent_of(&mut agents, *agent);
+                    if e.ts > start {
+                        turn_intervals.push((start, e.ts));
+                    }
+                    if let Some(offset) = p.tz_offset_ms {
+                        out.off_hours_ms += off_hours_overlap_ms(start, e.ts, offset);
+                    }
+                    out.tokens.add(tokens);
+                    if let Some(&(agent, ws_id)) = session_info.get(e.session_id.as_str()) {
+                        let a = agent_of(&mut agents, agent);
                         a.turns += 1;
                         a.turn_ms += ms;
+                        a.tokens.add(tokens);
+                        let proj = project_of(&mut projects, &ws_meta, ws_id);
+                        proj.turns += 1;
+                        proj.turn_ms += ms;
+                    }
+                }
+            }
+            StatWhat::ToolCall => {
+                if period(e.ts) == Some(0) {
+                    out.tool_calls += 1;
+                }
+            }
+            StatWhat::Prompt { remote } => {
+                if period(e.ts) == Some(0) {
+                    out.prompts_by_person += 1;
+                    if *remote {
+                        out.remote_prompts += 1;
                     }
                 }
             }
@@ -126,7 +205,7 @@ pub fn compute(sessions: &[Session], events: &[StatEvent], p: &StatsParams, now:
                     }
                 }
             }
-            StatWhat::Answered { approval_id, approved, by_person } => {
+            StatWhat::Answered { approval_id, approved, by_person, remote } => {
                 let Some(at) = asked_at.remove(approval_id.as_str()) else { continue };
                 if !by_person {
                     continue;
@@ -137,20 +216,99 @@ pub fn compute(sessions: &[Session], events: &[StatEvent], p: &StatsParams, now:
                 if *approved {
                     periods[i].approvals_approved += 1;
                 }
+                if i == 0 && *remote {
+                    out.remote_approvals += 1;
+                }
             }
         }
     }
+    let (wall_ms, peak_concurrent) = parallelism_sweep(&turn_intervals);
+    out.wall_ms = wall_ms;
+    out.peak_concurrent = peak_concurrent;
     // Stable: equal counts stay in the order they were first asked.
     asked.sort_by_key(|a| std::cmp::Reverse(a.count));
     asked.truncate(ASKED_MOST);
     agents.retain(|a| a.sessions > 0 || a.turns > 0);
     agents.sort_by(|a, b| b.sessions.cmp(&a.sessions).then(b.turns.cmp(&a.turns)));
+    projects.retain(|p| p.sessions > 0 || p.turns > 0);
+    projects.sort_by(|a, b| {
+        b.sessions
+            .cmp(&a.sessions)
+            .then(b.turn_ms.cmp(&a.turn_ms))
+            .then(a.scratch.cmp(&b.scratch))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
     let [now_p, before_p] = periods;
     out.now = now_p;
     out.before = since.map(|_| before_p);
     out.agents = agents;
+    out.projects = projects;
     out.asked_most = asked;
     out
+}
+
+/// Union length (wall-clock ms) and peak concurrency across `[start, end)` intervals.
+fn parallelism_sweep(intervals: &[(i64, i64)]) -> (i64, u32) {
+    if intervals.is_empty() {
+        return (0, 0);
+    }
+    let mut pts: Vec<(i64, i32)> = Vec::with_capacity(intervals.len() * 2);
+    for &(s, e) in intervals {
+        if e > s {
+            pts.push((s, 1));
+            pts.push((e, -1));
+        }
+    }
+    if pts.is_empty() {
+        return (0, 0);
+    }
+    // Sort ends (-1) before starts (+1) at identical timestamps so back-to-back
+    // turns don't falsely register as concurrent.
+    pts.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut active: i32 = 0;
+    let mut peak: u32 = 0;
+    let mut wall_ms: i64 = 0;
+    let mut prev_ts = pts[0].0;
+    for (ts, delta) in pts {
+        if active > 0 {
+            wall_ms += (ts - prev_ts).max(0);
+        }
+        active += delta;
+        if active > 0 {
+            peak = peak.max(active as u32);
+        }
+        prev_ts = ts;
+    }
+    (wall_ms, peak)
+}
+
+/// Milliseconds of `[start, end)` falling outside weekday 09:00–18:00 local time.
+fn off_hours_overlap_ms(start: i64, end: i64, tz_offset_ms: i64) -> i64 {
+    if end <= start {
+        return 0;
+    }
+    let mut cur = start + tz_offset_ms;
+    let stop = end + tz_offset_ms;
+    let mut off = 0i64;
+    while cur < stop {
+        let day = cur.div_euclid(DAY_MS);
+        let day_start = day * DAY_MS;
+        let day_end = day_start + DAY_MS;
+        let seg_end = stop.min(day_end);
+        let seg_len = seg_end - cur;
+        // 1970-01-01 (day 0) was Thursday (3 with Monday = 0).
+        let weekday = (day + 3).rem_euclid(7);
+        if weekday >= 5 {
+            off += seg_len;
+        } else {
+            let work_s = day_start + WORK_START_MS;
+            let work_e = day_start + WORK_END_MS;
+            let work_overlap = (seg_end.min(work_e) - cur.max(work_s)).max(0);
+            off += seg_len - work_overlap;
+        }
+        cur = seg_end;
+    }
+    off
 }
 
 /// What an approval was for, as the list of what asks most names it.
@@ -199,6 +357,9 @@ mod tests {
     fn ev(session: &str, ts: i64, what: StatWhat) -> StatEvent {
         StatEvent { session_id: session.into(), ts, what }
     }
+    fn turn_end(seq: i64) -> StatWhat {
+        StatWhat::TurnEnded { seq, tokens: TokenStats::default() }
+    }
     fn asked(id: &str, connector: &str, builtin: bool, tool: &str, command: &[&str]) -> StatWhat {
         StatWhat::Asked {
             approval_id: id.into(),
@@ -208,8 +369,8 @@ mod tests {
             command: command.iter().map(|s| s.to_string()).collect(),
         }
     }
-    fn answered(id: &str, approved: bool, by_person: bool) -> StatWhat {
-        StatWhat::Answered { approval_id: id.into(), approved, by_person }
+    fn answered(id: &str, approved: bool, by_person: bool, remote: bool) -> StatWhat {
+        StatWhat::Answered { approval_id: id.into(), approved, by_person, remote }
     }
 
     #[test]
@@ -224,26 +385,26 @@ mod tests {
         ];
         let events = vec![
             ev("d", 600, StatWhat::TurnBegan(1)),
-            ev("d", 700, StatWhat::TurnEnded(1)),
+            ev("d", 700, turn_end(1)),
             // Began before the period, ended in it: counted in it.
             ev("d", 900, StatWhat::TurnBegan(4)),
-            ev("d", 1200, StatWhat::TurnEnded(4)),
+            ev("d", 1200, turn_end(4)),
             ev("a", 1100, StatWhat::TurnBegan(1)),
             ev("a", 1150, asked("ap1", "AgentOS", true, "run_command", &["cargo", "test"])),
-            ev("a", 1250, answered("ap1", true, true)),
-            ev("a", 1300, StatWhat::TurnEnded(1)),
+            ev("a", 1250, answered("ap1", true, true, true)),
+            ev("a", 1300, turn_end(1)),
             // The same turn ending twice counts once.
-            ev("a", 1301, StatWhat::TurnEnded(1)),
+            ev("a", 1301, turn_end(1)),
             ev("c", 1900, StatWhat::TurnBegan(1)),
             ev("c", 1910, asked("ap2", "AgentOS", true, "run_command", &["cargo", "test"])),
-            ev("c", 1920, answered("ap2", false, true)),
+            ev("c", 1920, answered("ap2", false, true, false)),
             ev("c", 1930, asked("ap3", "nano", false, "write_html", &[])),
             // Timed out: asked, but nobody answered.
-            ev("c", 1940, answered("ap3", false, false)),
+            ev("c", 1940, answered("ap3", false, false, false)),
             ev("c", 1950, asked("ap4", "AgentOS", true, "git_push", &[])),
             // Still running: no end, not a turn yet.
         ];
-        let p = StatsParams { since: Some(1000), day_start: None, days: 14 };
+        let p = StatsParams { since: Some(1000), day_start: None, days: 14, tz_offset_ms: None };
         let s = compute(&sessions, &events, &p, 2000);
         assert_eq!(s.since, Some(1000));
         assert_eq!(s.until, 2000);
@@ -265,12 +426,16 @@ mod tests {
         assert_eq!(s.before, Some(StatsPeriod { sessions: 1, pull_requests: 1, turns: 1, turn_ms: 100, ..Default::default() }));
         assert_eq!((s.sessions_ended, s.sessions_failed, s.sessions_live), (1, 1, 1));
         assert_eq!((s.prs_merged, s.prs_open, s.prs_closed, s.prs_unknown), (1, 1, 0, 0));
+        // Turns [900, 1200] and [1100, 1300] overlap across [1100, 1200]: wall = 400ms, peak = 2.
+        assert_eq!(s.wall_ms, 400);
+        assert_eq!(s.peak_concurrent, 2);
+        assert_eq!(s.remote_approvals, 1);
         assert_eq!(
             s.agents,
             vec![
                 // d's turn that ended in the period counts for Claude.
-                AgentStats { agent: AgentKind::Claude, sessions: 2, turns: 2, turn_ms: 500 },
-                AgentStats { agent: AgentKind::Opencode, sessions: 1, turns: 0, turn_ms: 0 },
+                AgentStats { agent: AgentKind::Claude, sessions: 2, turns: 2, turn_ms: 500, tokens: TokenStats::default() },
+                AgentStats { agent: AgentKind::Opencode, sessions: 1, turns: 0, turn_ms: 0, tokens: TokenStats::default() },
             ]
         );
         assert_eq!(
@@ -287,11 +452,12 @@ mod tests {
     #[test]
     fn everything_has_no_period_before() {
         let sessions = vec![session("a", AgentKind::Claude, 5, SessionState::Ended, None)];
-        let events = vec![ev("a", 10, StatWhat::TurnBegan(1)), ev("a", 40, StatWhat::TurnEnded(1))];
+        let events = vec![ev("a", 10, StatWhat::TurnBegan(1)), ev("a", 40, turn_end(1))];
         let s = compute(&sessions, &events, &StatsParams::default(), 2000);
         assert_eq!(s.before, None);
         assert_eq!((s.now.sessions, s.now.turns, s.now.turn_ms), (1, 1, 30));
         assert_eq!(s.now.avg_wait_ms(), None);
+        assert_eq!((s.wall_ms, s.peak_concurrent), (30, 1));
     }
 
     #[test]
@@ -308,9 +474,115 @@ mod tests {
             // Older than the three days asked for.
             session("o", AgentKind::Claude, today - 3 * day, SessionState::Idle, None),
         ];
-        let p = StatsParams { since: None, day_start: Some(today), days: 3 };
+        let p = StatsParams { since: None, day_start: Some(today), days: 3, tz_offset_ms: None };
         assert_eq!(compute(&sessions, &[], &p, today + day / 2).daily, vec![1, 1, 2]);
-        let none = StatsParams { since: None, day_start: None, days: 3 };
+        let none = StatsParams { since: None, day_start: None, days: 3, tz_offset_ms: None };
         assert!(compute(&sessions, &[], &none, today).daily.is_empty());
+    }
+
+    #[test]
+    fn computes_parallelism_autonomy_remote_off_hours_projects_and_tokens() {
+        // 2026-12-07 is a Monday (day 20_794 since 1970-01-01 Thursday).
+        let mon = 20_794 * DAY_MS;
+        let sat = (20_794 + 5) * DAY_MS;
+        let ws = |id: &str, name: &str, kind: WorkspaceKind| Workspace {
+            workspace_id: id.into(),
+            name: name.into(),
+            path: format!("/tmp/{id}"),
+            kind,
+            network: NetworkProfile::default(),
+            connectors: vec![],
+            created_at: 0,
+            default_agent: None,
+            default_profile_id: None,
+            skills: WorkspaceSkills::default(),
+            memory: WorkspaceMemory::default(),
+        };
+        let workspaces = vec![
+            ws("ws_a", "agenthost", WorkspaceKind::Repo),
+            ws("ws_s", "scratch", WorkspaceKind::Scratch),
+        ];
+        let mut s1 = session("s1", AgentKind::Claude, mon + 10 * HOUR_MS, SessionState::Ended, Some(Some(PullRequestState::Merged)));
+        s1.workspace_id = "ws_a".into();
+        let mut s2 = session("s2", AgentKind::Opencode, mon + 17 * HOUR_MS, SessionState::Ended, None);
+        s2.workspace_id = "ws_s".into();
+        let mut s3 = session("s3", AgentKind::Claude, sat + 12 * HOUR_MS, SessionState::Ended, None);
+        s3.workspace_id = "ws_a".into();
+        let sessions = vec![s1, s2, s3];
+
+        let events = vec![
+            // Monday 10:00..11:00 (all work hours), 1 local prompt + 4 tool calls.
+            ev("s1", mon + 10 * HOUR_MS, StatWhat::Prompt { remote: false }),
+            ev("s1", mon + 10 * HOUR_MS, StatWhat::TurnBegan(1)),
+            ev("s1", mon + 10 * HOUR_MS + 10, StatWhat::ToolCall),
+            ev("s1", mon + 10 * HOUR_MS + 20, StatWhat::ToolCall),
+            ev("s1", mon + 10 * HOUR_MS + 30, StatWhat::ToolCall),
+            ev("s1", mon + 10 * HOUR_MS + 40, StatWhat::ToolCall),
+            ev("s1", mon + 11 * HOUR_MS, StatWhat::TurnEnded { seq: 1, tokens: TokenStats { input: 200, cached: 800, output: 100 } }),
+            // Monday 17:30..18:30 (30m work, 30m off-hours), 1 remote prompt + 1 approval answered remotely.
+            ev("s2", mon + 17 * HOUR_MS + 30 * 60_000, StatWhat::Prompt { remote: true }),
+            ev("s2", mon + 17 * HOUR_MS + 30 * 60_000, StatWhat::TurnBegan(1)),
+            ev("s2", mon + 17 * HOUR_MS + 35 * 60_000, StatWhat::ToolCall),
+            ev("s2", mon + 17 * HOUR_MS + 35 * 60_000, asked("ap1", "AgentOS", true, "git_push", &[])),
+            ev("s2", mon + 17 * HOUR_MS + 36 * 60_000, answered("ap1", true, true, true)),
+            ev("s2", mon + 18 * HOUR_MS + 30 * 60_000, StatWhat::TurnEnded { seq: 1, tokens: TokenStats { input: 100, cached: 300, output: 50 } }),
+            // Saturday 12:00..13:00 (all off-hours) overlapping with another s1 turn 12:30..13:30.
+            ev("s3", sat + 12 * HOUR_MS, StatWhat::TurnBegan(1)),
+            ev("s1", sat + 12 * HOUR_MS + 30 * 60_000, StatWhat::TurnBegan(2)),
+            ev("s3", sat + 13 * HOUR_MS, StatWhat::TurnEnded { seq: 1, tokens: TokenStats { input: 50, cached: 150, output: 25 } }),
+            ev("s1", sat + 13 * HOUR_MS + 30 * 60_000, StatWhat::TurnEnded { seq: 2, tokens: TokenStats::default() }),
+        ];
+
+        let p = StatsParams { since: None, day_start: None, days: 0, tz_offset_ms: Some(0) };
+        let st = compute_with_workspaces(&sessions, &workspaces, &events, &p, sat + 14 * HOUR_MS);
+
+        // 4 turns of 1h each = 4h agent time; wall = 1h + 1h + 1.5h = 3.5h; peak = 2.
+        assert_eq!(st.now.turn_ms, 4 * HOUR_MS);
+        assert_eq!(st.wall_ms, 3 * HOUR_MS + 30 * 60_000);
+        assert_eq!(st.peak_concurrent, 2);
+        // Off-hours: 30m on Monday evening + 1h + 1h on Saturday = 2.5h.
+        assert_eq!(st.off_hours_ms, 2 * HOUR_MS + 30 * 60_000);
+        assert_eq!(st.off_hours_pct(), Some(63));
+        // Autonomy: 5 tool calls, 1 approval asked -> 80%.
+        assert_eq!(st.tool_calls, 5);
+        assert_eq!(st.autonomy_pct(), Some(80));
+        // Remote: 2 prompts (1 remote) + 1 approval answered (1 remote) = 2/3 -> 67%.
+        assert_eq!((st.prompts_by_person, st.remote_prompts, st.remote_approvals), (2, 1, 1));
+        assert_eq!(st.remote_pct(), Some(67));
+        // Tokens: total = (350, 1250, 175) -> 1775, cache hit = 1250/1600 = 78%.
+        assert_eq!(st.tokens, TokenStats { input: 350, cached: 1250, output: 175 });
+        assert_eq!(st.tokens.cache_hit_pct(), Some(78));
+        // Projects: agenthost (2 sessions, 1 PR, 3h) before Quick tasks (1 session, 0 PR, 1h).
+        assert_eq!(
+            st.projects,
+            vec![
+                ProjectStats { workspace_id: "ws_a".into(), name: "agenthost".into(), scratch: false, sessions: 2, pull_requests: 1, turns: 3, turn_ms: 3 * HOUR_MS },
+                ProjectStats { workspace_id: "ws_s".into(), name: "Quick tasks".into(), scratch: true, sessions: 1, pull_requests: 0, turns: 1, turn_ms: HOUR_MS },
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_acp_and_anthropic_usage_shapes() {
+        use crate::store::parse_usage;
+        use serde_json::json;
+
+        // ACP style: inputTokens includes cachedReadTokens.
+        assert_eq!(
+            parse_usage(&json!({"inputTokens": 1000, "cachedReadTokens": 800, "outputTokens": 200, "totalTokens": 1200})),
+            TokenStats { input: 200, cached: 800, output: 200 }
+        );
+        // Anthropic SDK style: input_tokens excludes cache_read + cache_creation.
+        assert_eq!(
+            parse_usage(&json!({"input_tokens": 200, "cache_read_input_tokens": 800, "cache_creation_input_tokens": 100, "output_tokens": 200, "total_tokens": 1300})),
+            TokenStats { input: 300, cached: 800, output: 200 }
+        );
+        // Thought tokens folded into output when separate from outputTokens.
+        assert_eq!(
+            parse_usage(&json!({"inputTokens": 500, "outputTokens": 100, "thoughtTokens": 50, "totalTokens": 650})),
+            TokenStats { input: 500, cached: 0, output: 150 }
+        );
+        // Null / empty.
+        assert_eq!(parse_usage(&serde_json::Value::Null), TokenStats::default());
     }
 }

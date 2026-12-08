@@ -112,6 +112,21 @@ fn day_label(day_start: i64, offset: i64) -> String {
     format!("{d} {}", MONTHS[(month - 1) as usize])
 }
 
+/// "48.2M", "6.4M", "14.2K", "842".
+pub fn compact_tokens(n: u64) -> String {
+    if n >= 1_000_000_000 {
+        format!("{:.1}B", n as f64 / 1_000_000_000.0)
+    } else if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 100_000 {
+        format!("{}K", (n + 500) / 1_000)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
 /// "42s", "3m 42s", "21h 40m".
 pub fn span(ms: i64) -> String {
     let s = (ms.max(0) + 500) / 1000;
@@ -139,16 +154,28 @@ impl App {
         self.info.as_ref().is_some_and(|i| i.protocol_version >= 23)
     }
 
+    /// The host computes the expanded Home stats: parallelism, autonomy, remote,
+    /// off-hours, per-project breakdown and token usage (protocol 29).
+    pub fn host_has_extended_stats(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 29)
+    }
+
     /// Ask the host for Home's numbers, for the period chosen.
     pub fn refresh_stats(&mut self) {
         if !self.host_has_stats() {
             return;
         }
         let now = now_ms();
-        let day = day_start(now);
+        let offset = utc_offset_ms(now);
+        let day = day_start_at(now, offset);
         self.stats_gen += 1;
         self.stats_asked = Some(Instant::now());
-        let p = StatsParams { since: self.stats_range.since(now, day), day_start: Some(day), days: CHART_DAYS };
+        let p = StatsParams {
+            since: self.stats_range.since(now, day),
+            day_start: Some(day),
+            days: CHART_DAYS,
+            tz_offset_ms: Some(offset),
+        };
         self.call(Tag::Stats(self.stats_gen), m::STATS_GET, serde_json::to_value(p).unwrap_or_default());
     }
 
@@ -241,7 +268,15 @@ pub fn screen(s: &App, t: &Theme) -> El {
                 .child(t.small("This host does not count them yet. Update agenthostd to see sessions, pull requests and timings here.").wrap_anywhere()),
         )
     } else {
-        page.child(numbers(s, t)).child(lower(s, t))
+        let mut grid = col().w_full().gap(10.0).child(numbers(s, t));
+        if s.host_has_extended_stats() {
+            grid = grid.child(flow_strip(s, t));
+        }
+        grid = grid.child(lower(s, t));
+        if s.host_has_extended_stats() {
+            grid = grid.child(bottom_row(s, t));
+        }
+        page.child(grid)
     };
     col()
         .key("home")
@@ -726,6 +761,136 @@ fn waited_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPeriod
     tile_card(t, "waited", format!("Waited on you: {val}. {answered} replies"), tip).child(head).child(hero).child(foot)
 }
 
+// ---- Flow strip (Parallelism, Autonomy, From phone, Off-hours) ----------------------------
+
+fn plural(n: u32, one: &'static str, many: &'static str) -> &'static str {
+    if n == 1 { one } else { many }
+}
+
+fn flow_cell(t: &Theme, key: &str, title: &str, value: String, value_color: Color, sub: String, tip: String, divider: bool) -> El {
+    let mut cell = col()
+        .key(format!("home-flow-{key}"))
+        .grow(1.0)
+        .min_w(185.0)
+        .w(185.0)
+        .px(16.0)
+        .py(11.0)
+        .gap(3.0)
+        .label(format!("{title}: {value}. {sub}"))
+        .help(tip)
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .justify_between()
+                .child(t.small(title))
+                .child(text(value).font(TextStyle::new(15.0, 600.0).lh(18.0)).color(value_color)),
+        )
+        .child(t.small(sub).truncate());
+    if divider {
+        cell = cell.border_sides([0.0, 1.0, 0.0, 0.0], Color::WHITE.alpha(0.065));
+    }
+    cell
+}
+
+fn flow_strip(s: &App, t: &Theme) -> El {
+    let st = s.stats.as_ref();
+    let green_text = stat_green_text(t);
+
+    // 1. Parallelism
+    let (par_val, par_sub) = match st {
+        None => ("–".into(), "Counting…".into()),
+        Some(x) => match x.parallelism() {
+            Some(ratio) => {
+                let peak = x.peak_concurrent.max(1);
+                let sub = if peak <= 1 {
+                    format!("1 at a time · {} wall", span(x.wall_ms))
+                } else {
+                    format!("Up to {peak} at once · {} wall", span(x.wall_ms))
+                };
+                (format!("{ratio:.1}×"), sub)
+            }
+            None => ("–".into(), "No turns finished".into()),
+        },
+    };
+    let par_tip = "How much agent work overlapped: total agent time divided by active wall-clock time.".to_string();
+
+    // 2. Autonomy
+    let (auto_val, auto_color, auto_sub) = match st {
+        None => ("–".into(), t.text, "Counting…".into()),
+        Some(x) => match x.autonomy_pct() {
+            Some(pct) => {
+                let color = if pct >= 85 { green_text } else { t.warn };
+                let sub = if x.now.approvals_asked == 0 {
+                    "No approvals needed".into()
+                } else if let Some(tpa) = x.turns_per_approval() {
+                    format!("{tpa:.1} turns per approval")
+                } else {
+                    format!("{} tool {}", x.tool_calls, plural(x.tool_calls, "call", "calls"))
+                };
+                (format!("{pct}%"), color, sub)
+            }
+            None => (
+                "–".into(),
+                t.text,
+                if x.now.turns > 0 && x.now.approvals_asked == 0 {
+                    "No approvals needed".into()
+                } else if let Some(tpa) = x.turns_per_approval() {
+                    format!("{tpa:.1} turns per approval")
+                } else {
+                    "No tool calls".into()
+                },
+            ),
+        },
+    };
+    let auto_tip = "Share of tool calls that ran without asking for approval.".to_string();
+
+    // 3. From phone
+    let (phone_val, phone_sub) = match st {
+        None => ("–".into(), "Counting…".into()),
+        Some(x) => match x.remote_pct() {
+            Some(pct) => {
+                let ra = x.remote_approvals;
+                let rp = x.remote_prompts;
+                let sub = if ra + rp == 0 {
+                    "All on this computer".into()
+                } else {
+                    format!("{ra} {} · {rp} {}", plural(ra, "approval", "approvals"), plural(rp, "prompt", "prompts"))
+                };
+                (format!("{pct}%"), sub)
+            }
+            None => ("–".into(), "No activity".into()),
+        },
+    };
+    let phone_tip = "Share of your prompts and approval replies handled from paired remote devices.".to_string();
+
+    // 4. Off-hours
+    let (off_val, off_sub) = match st {
+        None => ("–".into(), "Counting…".into()),
+        Some(x) => match x.off_hours_pct() {
+            Some(pct) => (span(x.off_hours_ms), format!("{pct}% of agent work")),
+            None => ("–".into(), "No turns finished".into()),
+        },
+    };
+    let off_tip = "Agent work outside weekday 9am–6pm local time (evenings, nights and weekends).".to_string();
+
+    let radius = (t.card_radius - 1.0).max(6.0);
+    row()
+        .key("home-flow")
+        .w_full()
+        .radius(radius)
+        .fill(Color::WHITE.alpha(0.028))
+        .border(1.0, Color::WHITE.alpha(0.075))
+        .clip_rounded(radius)
+        .flex_wrap()
+        .items_stretch()
+        .child(flow_cell(t, "parallel", "Parallelism", par_val, t.text, par_sub, par_tip, true))
+        .child(flow_cell(t, "autonomy", "Autonomy", auto_val, auto_color, auto_sub, auto_tip, true))
+        .child(flow_cell(t, "phone", "From phone", phone_val, t.text, phone_sub, phone_tip, true))
+        .child(flow_cell(t, "off-hours", "Off-hours", off_val, t.text, off_sub, off_tip, false))
+}
+
 // ---- Sessions per day, by agent, approvals ------------------------------------------------
 
 fn lower(s: &App, t: &Theme) -> El {
@@ -933,6 +1098,194 @@ fn approvals(s: &App, t: &Theme) -> El {
     c.child(list)
 }
 
+// ---- Bottom 50 / 50 row: By project & Tokens ----------------------------------------------
+
+fn bottom_row(s: &App, t: &Theme) -> El {
+    row()
+        .key("home-bottom")
+        .w_full()
+        .gap(10.0)
+        .flex_wrap()
+        .items_stretch()
+        .child(by_project(s, t))
+        .child(tokens_card(s, t))
+}
+
+fn by_project(s: &App, t: &Theme) -> El {
+    let mut c = card(t)
+        .key("home-projects")
+        .grow(1.0)
+        .min_w(300.0)
+        .w(300.0)
+        .padding(15.0)
+        .gap(12.0)
+        .child(card_head(t, "By project", "sessions · PRs · agent time".into()));
+    let projects = s.stats.as_ref().map(|x| x.projects.as_slice()).unwrap_or_default();
+    if projects.is_empty() {
+        return c.child(t.small(if s.stats.is_some() { "No projects in this period" } else { "Counting…" }));
+    }
+    let most = projects.iter().map(|p| p.sessions).max().unwrap_or(1).max(1);
+    let soft_blue = if t.mac() { t.accent.alpha(0.58) } else { t.accent_text };
+    let green = stat_green(t);
+    let palette = [t.accent, green, soft_blue, green.alpha(0.55)];
+    let mut rows = col().w_full().gap(10.0);
+    for (idx, p) in projects.iter().take(5).enumerate() {
+        let color = if p.scratch { Color::WHITE.alpha(0.34) } else { palette[idx % palette.len()] };
+        let frac = (p.sessions as f32 / most as f32).clamp(0.0, 1.0);
+        let mut track = row().grow(1.0).min_w(48.0).h(6.0).radius(3.0).fill(Color::WHITE.alpha(0.07));
+        if p.sessions > 0 {
+            track = track.child(el().w_frac(frac).min_w(6.0).h(6.0).radius(3.0).fill(color));
+        }
+        let name_el = if p.scratch {
+            text(p.name.clone()).font(TextStyle::new(t.fs_small + 0.5, MEDIUM)).color(t.text2)
+        } else {
+            text(p.name.clone()).font(TextStyle::new(t.fs_small + 0.5, MEDIUM)).color(t.text)
+        };
+        let mut tail = String::new();
+        if p.pull_requests > 0 {
+            tail.push_str(&format!(" · {} {}", p.pull_requests, plural(p.pull_requests, "PR", "PRs")));
+        }
+        if p.turn_ms > 0 {
+            tail.push_str(&format!(" · {}", span(p.turn_ms)));
+        }
+        let stats = row()
+            .gap(0.0)
+            .center_y()
+            .child(text(p.sessions.to_string()).font(TextStyle::new(t.fs_small, MEDIUM)).color(if p.scratch { t.text2 } else { t.text }))
+            .child(t.small(tail));
+        let tip = format!(
+            "{}: {} {}, {} {}, {} agent time",
+            p.name,
+            p.sessions,
+            plural(p.sessions, "session", "sessions"),
+            p.pull_requests,
+            plural(p.pull_requests, "PR", "PRs"),
+            span(p.turn_ms)
+        );
+        rows = rows.child(
+            row()
+                .key(format!("home-project-{}", p.workspace_id))
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .help(tip)
+                .child(name_el.w(96.0).truncate())
+                .child(track)
+                .child(stats),
+        );
+    }
+    c = c.child(rows);
+    c
+}
+
+/// Scale `u64` token buckets into `u32` weights for `segmented_bar` without overflow.
+fn token_bar_weights(cached: u64, input: u64, output: u64) -> (u32, u32, u32) {
+    let total = cached.saturating_add(input).saturating_add(output);
+    if total == 0 {
+        return (0, 0, 0);
+    }
+    let scale = |n: u64| -> u32 {
+        if n == 0 {
+            0
+        } else {
+            ((n as f64 / total as f64) * 10_000.0).round().max(1.0) as u32
+        }
+    };
+    (scale(cached), scale(input), scale(output))
+}
+
+fn tokens_card(s: &App, t: &Theme) -> El {
+    let st = s.stats.as_ref();
+    let tok = st.map(|x| &x.tokens);
+    let total = tok.map(TokenStats::total).unwrap_or(0);
+    let green = stat_green(t);
+    let green_text = stat_green_text(t);
+    let soft_blue = if t.mac() { t.accent.alpha(0.58) } else { t.accent_text };
+
+    let mut left_head = row().gap(8.0).center_y().child(t.strong("Tokens"));
+    if total > 0 {
+        left_head = left_head.child(text(compact_tokens(total)).font(TextStyle::new(t.fs_small + 0.5, 600.0)).color(t.text2));
+    }
+    let mut head = row().w_full().gap(8.0).center_y().justify_between().child(left_head);
+    if let Some(pct) = tok.and_then(TokenStats::cache_hit_pct) {
+        head = head.child(
+            badge_pill(format!("{pct}% cached"), green_text, green.alpha(0.14), None)
+                .help(format!("{} of {} input tokens served from prompt cache", compact_tokens(tok.map_or(0, |x| x.cached)), compact_tokens(tok.map_or(0, |x| x.cached + x.input)))),
+        );
+    }
+
+    let c = card(t)
+        .key("home-tokens")
+        .grow(1.0)
+        .min_w(300.0)
+        .w(300.0)
+        .padding(15.0)
+        .gap(12.0)
+        .justify_between()
+        .child(head);
+
+    let Some(st) = st else {
+        return c.child(t.small("Counting…"));
+    };
+    if st.tokens.is_empty() {
+        return c.child(t.small("No token usage reported by agents in this period"));
+    }
+
+    let (w_cached, w_in, w_out) = token_bar_weights(st.tokens.cached, st.tokens.input, st.tokens.output);
+    let mut legend = row().w_full().gap(14.0).center_y().flex_wrap();
+    if st.tokens.cached > 0 {
+        legend = legend.child(dot_item(t, green, format!("{} cached", compact_tokens(st.tokens.cached)), None));
+    }
+    if st.tokens.input > 0 {
+        legend = legend.child(dot_item(t, t.accent, format!("{} in", compact_tokens(st.tokens.input)), None));
+    }
+    if st.tokens.output > 0 {
+        legend = legend.child(dot_item(t, soft_blue, format!("{} out", compact_tokens(st.tokens.output)), None));
+    }
+    let bar_block = col()
+        .w_full()
+        .gap(6.0)
+        .child(segmented_bar(&[(w_cached, green), (w_in, t.accent), (w_out, soft_blue)]))
+        .child(legend);
+
+    let palette = [t.accent, green, soft_blue, green.alpha(0.55)];
+    let mut per_agent = col().w_full().gap(6.0).pt(8.0).border_sides([1.0, 0.0, 0.0, 0.0], Color::WHITE.alpha(0.065));
+    let mut any_agent = false;
+    for (idx, a) in st.agents.iter().enumerate() {
+        if a.tokens.is_empty() {
+            continue;
+        }
+        any_agent = true;
+        let color = palette[idx % palette.len()];
+        let name = row()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(7.0)
+            .center_y()
+            .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+            .child(t.small(a.agent.display_name()).color(t.text).grow(1.0).min_w(0.0).truncate());
+        let mut right = row()
+            .gap(0.0)
+            .center_y()
+            .child(text(compact_tokens(a.tokens.total())).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.text));
+        if let Some(pct) = a.tokens.cache_hit_pct() {
+            right = right.child(t.small(format!(" · {pct}% cached")));
+        }
+        per_agent = per_agent.child(
+            row()
+                .key(format!("home-tokens-agent-{}", a.agent.as_str()))
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(name)
+                .child(right),
+        );
+    }
+
+    let c = c.child(bar_block);
+    if any_agent { c.child(per_agent) } else { c }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -978,5 +1331,15 @@ mod tests {
         assert_eq!(split_asked_label("Supabase-Supermeme · execute_sql"), (Some("Supabase"), "execute_sql"));
         assert_eq!(split_asked_label("nano · write_html"), (Some("nano"), "write_html"));
         assert_eq!(split_asked_label("git_fetch"), (None, "git_fetch"));
+    }
+
+    #[test]
+    fn compacts_token_counts() {
+        assert_eq!(compact_tokens(0), "0");
+        assert_eq!(compact_tokens(842), "842");
+        assert_eq!(compact_tokens(14_200), "14.2K");
+        assert_eq!(compact_tokens(420_000), "420K");
+        assert_eq!(compact_tokens(48_200_000), "48.2M");
+        assert_eq!(compact_tokens(1_250_000_000), "1.2B");
     }
 }
