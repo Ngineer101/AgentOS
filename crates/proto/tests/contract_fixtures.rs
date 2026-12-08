@@ -120,6 +120,11 @@ fn build_contract() -> Value {
         }],
         approval_mode: ApprovalMode::AskLess,
         allowed_hosts: vec!["api.example.com".into()],
+        forked_from: Some(SessionForkOrigin {
+            session_id: "ses_0".into(),
+            title: Some("Original task".into()),
+            branch: Some("agenthost/ses_0".into()),
+        }),
     };
 
     let event = Event {
@@ -222,6 +227,14 @@ fn build_contract() -> Value {
 
     let side_ask_result = SessionSideAskResult {
         side_id: "side_1".into(),
+    };
+
+    let fork_preview = SessionForkPreview {
+        has_worktree: true,
+        branch: Some("agenthost/ses_1".into()),
+        uncommitted_files: 2,
+        untracked_files: 1,
+        has_checkpoint: true,
     };
 
     let project_browse = ProjectBrowse {
@@ -499,6 +512,8 @@ fn build_contract() -> Value {
         ("session_rename", m::SESSION_RENAME),
         ("session_set_config", m::SESSION_SET_CONFIG),
         ("session_side_ask", m::SESSION_SIDE_ASK),
+        ("session_fork", m::SESSION_FORK),
+        ("session_fork_preview", m::SESSION_FORK_PREVIEW),
         ("session_set_approval_mode", m::SESSION_SET_APPROVAL_MODE),
         ("session_allow_host", m::SESSION_ALLOW_HOST),
         ("connector_list", m::CONNECTOR_LIST),
@@ -573,6 +588,7 @@ fn build_contract() -> Value {
         "subagent_message": EventType::SubagentMessage.as_str(),
         "agent_file": EventType::AgentFile.as_str(),
         "prompt_dropped": EventType::PromptDropped.as_str(),
+        "session_cursor": EventType::SessionCursor.as_str(),
     });
 
     let session_states = json!({
@@ -622,6 +638,7 @@ fn build_contract() -> Value {
         "attachment_read_result": attachment_read_result,
         "subscribe_result": subscribe_result,
         "side_ask_result": side_ask_result,
+        "fork_preview": fork_preview,
         "project_browse": project_browse,
         "agent_login": agent_login,
         "automation": automation,

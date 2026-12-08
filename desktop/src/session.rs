@@ -169,6 +169,8 @@ enum Row {
     Activity(Vec<(usize, Option<i64>, Option<usize>)>),
     /// One event's own row.
     Event { at: usize, next_ts: Option<i64>, result: Option<usize> },
+    /// A forkable point in the conversation (ACP `cursor_update`, protocol 28).
+    ForkPoint { cursor_id: String, has_checkpoint: bool },
     /// The reply arriving now.
     Live,
     Working(&'static str),
@@ -187,9 +189,17 @@ enum Row {
 fn shows(e: &Event) -> bool {
     let p = &e.payload;
     match e.kind {
-        EventType::ToolResult | EventType::SideQuestion | EventType::SideMessage | EventType::SideEnd | EventType::SubagentMessage | EventType::PromptDropped => false,
+        EventType::ToolResult
+        | EventType::SideQuestion
+        | EventType::SideMessage
+        | EventType::SideEnd
+        | EventType::SubagentMessage
+        | EventType::PromptDropped
+        | EventType::SessionCursor => false,
         EventType::AgentFile => crate::agentfile::parse(e).is_some(),
-        EventType::SessionState => matches!(p["state"].as_str(), Some("failed" | "ended")),
+        EventType::SessionState => {
+            matches!(p["state"].as_str(), Some("failed" | "ended")) || p.get("forked_from").is_some()
+        }
         EventType::TurnEnd => p["stop_reason"].as_str() != Some("end_turn"),
         _ => true,
     }
@@ -274,6 +284,34 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
     }
     flush(&mut rows, &mut agents, &agents_key);
     fold(&mut rows, &mut run);
+    // Place "Fork from here" dividers after the last visible row at or before each forkable cursor.
+    if s.can_fork(sess) {
+        let mut cursors: Vec<(i64, String, bool)> = events
+            .iter()
+            .filter(|e| e.kind == EventType::SessionCursor && e.payload["can_fork"] == true)
+            .filter_map(|e| {
+                let cid = e.payload["cursor_id"].as_str()?.to_string();
+                let cutoff = e.payload["cutoff_seq"].as_i64().unwrap_or(e.seq);
+                let has_cp = e.payload["has_checkpoint"] == true;
+                Some((cutoff, cid, has_cp))
+            })
+            .collect();
+        cursors.sort_by_key(|(c, _, _)| *c);
+        cursors.dedup_by_key(|(c, _, _)| *c);
+        let row_seq = |r: &Row| -> Option<i64> {
+            match r {
+                Row::Moved { prompt, .. } => events.get(*prompt).map(|e| e.seq),
+                Row::Event { at, .. } => events.get(*at).map(|e| e.seq),
+                Row::Activity(run) => run.last().and_then(|(at, ..)| events.get(*at)).map(|e| e.seq),
+                _ => None,
+            }
+        };
+        for (cutoff, cid, has_cp) in cursors.into_iter().rev() {
+            if let Some(pos) = rows.iter().rposition(|(_, r)| row_seq(r).is_some_and(|sq| sq <= cutoff)) {
+                rows.insert(pos + 1, (format!("row-fork-{cid}"), Row::ForkPoint { cursor_id: cid, has_checkpoint: has_cp }));
+            }
+        }
+    }
     let live = tr.is_some_and(|t| !t.live.is_empty());
     if live {
         rows.push(("row-live".into(), Row::Live));
@@ -346,6 +384,42 @@ fn transcript_row(s: &App, id: &str, what: &Row, t: &Theme, k: &Kit) -> El {
                 results.insert(c, r);
             }
             event_row(s, sess, e, *next_ts, &results, t, k).map(|r| r.key(format!("ev-{}", e.seq))).unwrap_or_else(el)
+        }
+        Row::ForkPoint { cursor_id, has_checkpoint } => {
+            let sid = id.to_string();
+            let cid = cursor_id.clone();
+            let help = if *has_checkpoint {
+                "Fork a new session from here (can also restore files to this point)"
+            } else {
+                "Fork a new session with the conversation up to here"
+            };
+            let line = el().grow(1.0).h(1.0).fill(t.sep);
+            let pill = row()
+                .key(format!("fork-cursor-{cursor_id}"))
+                .gap(5.0)
+                .px(8.0)
+                .py(2.0)
+                .center_y()
+                .radius(10.0)
+                .role("button")
+                .label("Fork from here")
+                .help(help)
+                .focusable(true)
+                .hover(Color::WHITE.alpha(0.08))
+                .press(Color::WHITE.alpha(0.14))
+                .on_press(move |s: &mut App| s.request_fork(&sid, Some(cid.clone())))
+                .child(icon(&ic::BRANCH, 11.0).color(t.text3))
+                .child(text("Fork from here").font(TextStyle::new(t.fs_small, 400.0)).color(t.text3));
+            row()
+                .key(format!("fork-point-{cursor_id}"))
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .opacity(0.65)
+                .hover(Color::TRANSPARENT)
+                .child(line.clone())
+                .child(pill)
+                .child(line)
         }
         Row::Live => match tr.map(|t| t.live.as_str()).filter(|l| !l.is_empty()) {
             Some(live) => reply(live, true, text_width("transcript-rows"), t, k).key("live"),
@@ -990,6 +1064,125 @@ pub fn confirm_run_everything(s: &App, t: &Theme) -> Option<El> {
         .child(buttons);
     panel = if mac { panel.radius(t.dialog_radius).border(0.5, Color::WHITE.alpha(0.18)) } else { panel.radius(t.dialog_radius).border(1.0, Color::BLACK.alpha(0.6)) };
     Some(crate::sheet::scrim("confirm-run-everything-layer", 0.32, cancel).center().child(panel))
+}
+
+/// Choice dialog shown when forking a session that has uncommitted changes or
+/// an earlier-message file checkpoint.
+pub fn confirm_fork(s: &App, t: &Theme) -> Option<El> {
+    let fc = s.confirm_fork.clone()?;
+    let mac = t.mac();
+    let cancel = |s: &mut App| s.confirm_fork = None;
+    let dirty_total = fc.preview.uncommitted_files + fc.preview.untracked_files;
+    let dirty_desc = match (fc.preview.uncommitted_files, fc.preview.untracked_files) {
+        (0, 0) => String::new(),
+        (m, 0) => format!("{m} uncommitted change{}", if m == 1 { "" } else { "s" }),
+        (0, u) => format!("{u} untracked file{}", if u == 1 { "" } else { "s" }),
+        (m, u) => format!("{m} uncommitted change{} and {u} untracked file{}", if m == 1 { "" } else { "s" }, if u == 1 { "" } else { "s" }),
+    };
+
+    let (title, body) = if fc.preview.has_checkpoint {
+        let extra = if dirty_total > 0 {
+            format!(" The session currently also has {dirty_desc}.")
+        } else {
+            String::new()
+        };
+        (
+            "Fork from this point".to_string(),
+            format!("Choose which workspace files the forked branch should start with.{extra}"),
+        )
+    } else {
+        let branch = fc.preview.branch.as_deref().unwrap_or("this session's branch");
+        let earlier = if fc.cursor_id.is_some() {
+            " Conversation context will branch from the chosen message; workspace files start from the current branch."
+        } else {
+            ""
+        };
+        (
+            "Include uncommitted changes?".to_string(),
+            format!("{branch} has {dirty_desc}.{earlier}"),
+        )
+    };
+
+    let mut actions = col().w_full().gap(8.0);
+    if fc.preview.has_checkpoint {
+        let (sid, cid) = (fc.session_id.clone(), fc.cursor_id.clone());
+        actions = actions.child(
+            t.button("Restore Files from This Point", Btn::Primary, None, move |s| {
+                s.execute_fork(&sid, cid.clone(), ForkFilesMode::Checkpoint);
+            })
+            .key("fork-checkpoint")
+            .w_full()
+            .default_button(),
+        );
+        if dirty_total > 0 {
+            let (sid1, cid1) = (fc.session_id.clone(), fc.cursor_id.clone());
+            let (sid2, cid2) = (fc.session_id.clone(), fc.cursor_id.clone());
+            actions = actions
+                .child(
+                    t.button("Keep Current Uncommitted Changes", Btn::Default, None, move |s| {
+                        s.execute_fork(&sid1, cid1.clone(), ForkFilesMode::IncludeUncommitted);
+                    })
+                    .key("fork-include-uncommitted")
+                    .w_full(),
+                )
+                .child(
+                    t.button("Branch from Current Last Commit", Btn::Default, None, move |s| {
+                        s.execute_fork(&sid2, cid2.clone(), ForkFilesMode::LastCommit);
+                    })
+                    .key("fork-last-commit")
+                    .w_full(),
+                );
+        } else {
+            let (sid, cid) = (fc.session_id.clone(), fc.cursor_id.clone());
+            actions = actions.child(
+                t.button("Keep Current Branch Files", Btn::Default, None, move |s| {
+                    s.execute_fork(&sid, cid.clone(), ForkFilesMode::LastCommit);
+                })
+                .key("fork-last-commit")
+                .w_full(),
+            );
+        }
+    } else {
+        let (sid1, cid1) = (fc.session_id.clone(), fc.cursor_id.clone());
+        let (sid2, cid2) = (fc.session_id.clone(), fc.cursor_id.clone());
+        actions = actions
+            .child(
+                t.button("Include Uncommitted Changes", Btn::Primary, None, move |s| {
+                    s.execute_fork(&sid1, cid1.clone(), ForkFilesMode::IncludeUncommitted);
+                })
+                .key("fork-include-uncommitted")
+                .w_full()
+                .default_button(),
+            )
+            .child(
+                t.button("Branch from Last Commit", Btn::Default, None, move |s| {
+                    s.execute_fork(&sid2, cid2.clone(), ForkFilesMode::LastCommit);
+                })
+                .key("fork-last-commit")
+                .w_full(),
+            );
+    }
+    actions = actions.child(t.button("Cancel", Btn::Default, None, cancel).key("cancel-fork").w_full());
+
+    let mut panel = col()
+        .key("fork-confirm-alert")
+        .role("alertdialog")
+        .label(title.clone())
+        .w(if mac { 360.0 } else { 400.0 })
+        .gap(if mac { 12.0 } else { 16.0 })
+        .padding(if mac { 20.0 } else { 24.0 })
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35))
+        .shadow(24.0, 64.0, Color::BLACK.alpha(0.55))
+        .box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
+        .modal(true, cancel)
+        .child(row().size(40.0, 40.0).radius(10.0).center().fill(t.accent.alpha(0.18)).child(icon(&ic::BRANCH, 18.0).color(t.accent_text)))
+        .child(text(title).font(TextStyle::new(if mac { 13.0 } else { 16.0 }, MEDIUM)).color(t.text).wrap_anywhere())
+        .child(t.small(body).wrap_anywhere())
+        .child(actions);
+    panel = if mac { panel.radius(t.dialog_radius).border(0.5, Color::WHITE.alpha(0.18)) } else { panel.radius(t.dialog_radius).border(1.0, Color::BLACK.alpha(0.6)) };
+    Some(crate::sheet::scrim("confirm-fork-layer", 0.32, cancel).center().child(panel))
 }
 
 /// The composer's model chip: the agent's mark, the model, a bolt with fast mode on. It opens
@@ -1856,7 +2049,7 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
         EventType::SideQuestion | EventType::SideMessage | EventType::SideEnd => return None,
         // A subagent's words are in its panel, never in the main reply.
         // Drawn by `screen`, with the message it is about.
-        EventType::SubagentMessage | EventType::PromptDropped => return None,
+        EventType::SubagentMessage | EventType::PromptDropped | EventType::SessionCursor => return None,
         // Its own item, wrapped so it keeps its key under the row's.
         EventType::AgentFile => col().w_full().child(crate::agentfile::item(s, &sess.session_id, &crate::agentfile::parse(e)?, t, k)),
         EventType::NetDenied => {
@@ -1932,6 +2125,37 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             t.faint(format!("{word}{by}"))
         }
         EventType::SessionState => {
+            if let Some(origin) = p.get("forked_from") {
+                let parent_id = origin["session_id"].as_str().unwrap_or_default().to_string();
+                let parent_title = origin["title"]
+                    .as_str()
+                    .filter(|t| !t.trim().is_empty())
+                    .map(str::to_string)
+                    .or_else(|| s.session(&parent_id).and_then(|x| x.title.clone()))
+                    .unwrap_or_else(|| "previous session".into());
+                let label = format!("Forked from {}", clip(&parent_title, 60));
+                let line = el().grow(1.0).h(1.0).fill(t.sep);
+                let mut badge = row()
+                    .key("forked-from-divider")
+                    .gap(5.0)
+                    .px(10.0)
+                    .py(3.0)
+                    .center_y()
+                    .radius(10.0)
+                    .fill(Color::WHITE.alpha(0.05))
+                    .child(icon(&ic::BRANCH, 11.0).color(t.text2))
+                    .child(text(label.clone()).font(TextStyle::new(t.fs_small, 400.0)).color(t.text2));
+                if !parent_id.is_empty() && s.session(&parent_id).is_some() {
+                    badge = badge
+                        .role("button")
+                        .label(label)
+                        .help("Open the original session")
+                        .focusable(true)
+                        .hover(Color::WHITE.alpha(0.10))
+                        .on_press(move |s: &mut App| s.open_session(&parent_id));
+                }
+                return Some(row().w_full().gap(10.0).center_y().py(4.0).child(line.clone()).child(badge).child(line));
+            }
             let st = str_of(&p["state"]);
             // Only an end or a failure is news; the host starting or resuming the agent isn't.
             if !matches!(st.as_str(), "failed" | "ended") {

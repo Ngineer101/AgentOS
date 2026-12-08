@@ -34,6 +34,11 @@ enum RPC {
     static let sessionSetConfig = "session.set_config"
     /// Ask a side question (`/btw`) in a fork of the conversation.
     static let sessionSideAsk = "session.side_ask"
+    /// Fork a session into a new standalone session (protocol 28).
+    static let sessionFork = "session.fork"
+    /// Inspect worktree dirty state and checkpoint availability before forking (protocol 28).
+    static let sessionForkPreview = "session.fork_preview"
+    static let forkProtocolVersion: UInt32 = 28
     /// The host's connectors (names and icons, for approvals).
     static let connectorList = "connector.list"
     /// The login new sessions in a workspace start with.
@@ -111,6 +116,9 @@ enum EventKind {
     /// agent will not be sent. `reason`: `stopped` (the turn was stopped),
     /// `removed` (its sender took it back) or `ended`. Protocol 15.
     static let promptDropped = "prompt.dropped"
+    /// `{cursor_id, cutoff_seq, can_fork, has_checkpoint?, prompt_seq?}`: a
+    /// forkable conversation position reported by the agent (protocol 28).
+    static let sessionCursor = "session.cursor"
 }
 
 /// `SessionState` values.
@@ -225,6 +233,8 @@ struct SessionInfo: Codable, Identifiable, Hashable {
     /// Hosts this session may reach besides its agent's and workspace's
     /// (`name:port`), allowed when it asked or after a refusal (protocol 24).
     var allowedHosts: [String]? = nil
+    /// Where this session was forked from (`session.fork`, protocol 28).
+    var forkedFrom: SessionForkOrigin? = nil
 
     var id: String { sessionId }
     /// Whether you already let this session reach `host` on `port`.
@@ -271,6 +281,45 @@ struct SessionInfo: Codable, Identifiable, Hashable {
         case queuePaused = "queue_paused"
         case approvalModeRaw = "approval_mode"
         case allowedHosts = "allowed_hosts"
+        case forkedFrom = "forked_from"
+    }
+}
+
+/// Where a forked session branched from (`SessionForkOrigin` in `crates/proto`).
+struct SessionForkOrigin: Codable, Hashable {
+    var sessionId: String
+    var title: String?
+    var branch: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+        case title, branch
+    }
+}
+
+/// Which workspace files a forked session starts with (`ForkFilesMode` in `crates/proto`).
+enum ForkFilesMode: String, Codable, Hashable {
+    case includeUncommitted = "include_uncommitted"
+    case lastCommit = "last_commit"
+    case checkpoint = "checkpoint"
+}
+
+/// `session.fork_preview` result (`SessionForkPreview` in `crates/proto`).
+struct SessionForkPreviewModel: Codable, Hashable {
+    var hasWorktree: Bool
+    var branch: String?
+    var uncommittedFiles: Int
+    var untrackedFiles: Int
+    var hasCheckpoint: Bool
+
+    var hasDirtyFiles: Bool { uncommittedFiles + untrackedFiles > 0 }
+
+    enum CodingKeys: String, CodingKey {
+        case hasWorktree = "has_worktree"
+        case branch
+        case uncommittedFiles = "uncommitted_files"
+        case untrackedFiles = "untracked_files"
+        case hasCheckpoint = "has_checkpoint"
     }
 }
 

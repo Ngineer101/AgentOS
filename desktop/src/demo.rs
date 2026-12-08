@@ -152,6 +152,7 @@ fn base(s: &mut App) {
         pinned_at: None,
         queue_paused: false,
         allowed_hosts: vec![],
+        forked_from: None,
         approval_mode: Default::default(),
         automation_id: None,
     };
@@ -644,6 +645,7 @@ fn automations_screen(s: &mut App, id: &str) {
         pinned_at: None,
         queue_paused: false,
         allowed_hosts: vec![],
+        forked_from: None,
         approval_mode: Default::default(),
     };
     s.sessions.push(run_session("ses_r3", "auto_deps", "Upgrade dependencies", 21 * H));
@@ -1328,6 +1330,7 @@ fn subagents(s: &mut App) {
             pinned_at: None,
             queue_paused: false,
             allowed_hosts: vec![],
+            forked_from: None,
             approval_mode: Default::default(),
             automation_id: None,
         },

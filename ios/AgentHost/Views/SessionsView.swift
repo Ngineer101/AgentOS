@@ -31,6 +31,8 @@ struct SessionsView: View {
     @State private var search = ""
     /// Asking before archiving a live session.
     @State private var archiving: SessionInfo?
+    /// Pending fork triggered from a session's context menu.
+    @State private var forkRequest: ForkRequest?
     /// The New Note sheet, from a workspace's menu.
     @State private var newNoteIn: NewNoteTarget?
     /// Workspaces collapsed on this phone: their ids, one per line.
@@ -122,6 +124,13 @@ struct SessionsView: View {
                                     .tint(.indigo)
                                 }
                                 .contextMenu {
+                                    if model.canFork(s) {
+                                        Button {
+                                            forkRequest = ForkRequest(sessionId: s.sessionId)
+                                        } label: {
+                                            Label("Fork Session", systemImage: "arrow.triangle.branch")
+                                        }
+                                    }
                                     Button {
                                         archiving = s
                                     } label: {
@@ -219,6 +228,9 @@ struct SessionsView: View {
                 }
             }
             .archiveFlow($archiving)
+            .forkFlow($forkRequest) { forked in
+                path.append(.session(forked.sessionId))
+            }
             .sheet(item: $newNoteIn) { target in
                 NewNoteView(workspaceId: target.workspaceId)
                     .environmentObject(model)

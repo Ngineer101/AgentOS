@@ -676,6 +676,15 @@ pub struct PairRemote {
     pub attempt: u64,
 }
 
+/// Waiting for the user to choose how a forked session initializes its files
+/// (when the parent worktree has uncommitted changes or an earlier-message checkpoint).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForkConfirm {
+    pub session_id: String,
+    pub cursor_id: Option<String>,
+    pub preview: SessionForkPreview,
+}
+
 pub struct App {
     pub bridge: Option<Bridge>,
     pub conn: Conn,
@@ -957,6 +966,8 @@ pub struct App {
     pub confirm_delete_note: Option<String>,
     /// A session waiting for the one-time Run everything warning to be confirmed.
     pub confirm_run_everything: Option<String>,
+    /// A fork waiting for the user to pick how to handle uncommitted changes or a checkpoint.
+    pub confirm_fork: Option<ForkConfirm>,
     /// The New Session sheet starts a session from this note: (note id, workspace, text).
     pub start_note: Option<(String, String, String)>,
     /// Workspace memory (protocol 19): the Memory screen, suggestions, undone saves.
@@ -1184,6 +1195,7 @@ pub fn init() -> App {
         notes_show_done: false,
         confirm_delete_note: None,
         confirm_run_everything: None,
+        confirm_fork: None,
         start_note: None,
         mem: Default::default(),
         search_open: false,
@@ -1378,6 +1390,59 @@ impl App {
         self.act("Resume session", m::SESSION_RESUME, json!({"session_id": id}), Refresh::Archived);
     }
 
+    /// The host can fork sessions (protocol 28).
+    pub fn host_can_fork(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 28)
+    }
+
+    /// Whether `x` can be forked into a new session: its agent supports `session/fork`,
+    /// it has a conversation, and no turn is currently running.
+    pub fn can_fork(&self, x: &Session) -> bool {
+        self.host_can_fork()
+            && x.side_questions
+            && x.acp_session_id.is_some()
+            && !matches!(
+                x.state,
+                SessionState::Created
+                    | SessionState::Starting
+                    | SessionState::Running
+                    | SessionState::WaitingApproval
+            )
+            && !self.archiving.contains(&x.session_id)
+    }
+
+    /// Begin forking `id` (optionally at an earlier ACP `cursor_id`): checks worktree
+    /// state / checkpoint availability first and prompts when there is a choice to make.
+    pub fn request_fork(&mut self, id: &str, cursor_id: Option<String>) {
+        let Some(x) = self.session(id) else { return };
+        if !self.can_fork(x) {
+            return;
+        }
+        self.close_overlays();
+        let mut params = json!({"session_id": id});
+        if let Some(cid) = &cursor_id {
+            params["cursor_id"] = json!(cid);
+        }
+        self.call(
+            Tag::ForkPreview {
+                session: id.to_string(),
+                cursor_id,
+            },
+            m::SESSION_FORK_PREVIEW,
+            params,
+        );
+    }
+
+    /// Run `session.fork` with the chosen file mode.
+    pub fn execute_fork(&mut self, id: &str, cursor_id: Option<String>, files: ForkFilesMode) {
+        self.confirm_fork = None;
+        let mut params = json!({"session_id": id, "files": files});
+        if let Some(cid) = cursor_id {
+            params["cursor_id"] = json!(cid);
+        }
+        self.call(Tag::SessionForked, m::SESSION_FORK, params);
+    }
+
     /// Open the New session sheet, preselecting Quick tasks for a quick task, else the last
     /// choice (or the first folder); and the workspace's default login, else the last login
     /// (or the first one that's ready).
@@ -1452,6 +1517,7 @@ impl App {
         self.confirm_rotate = None;
         self.confirm_delete_note = None;
         self.confirm_run_everything = None;
+        self.confirm_fork = None;
         self.mem.confirm_delete = None;
     }
 
@@ -2047,6 +2113,7 @@ impl App {
         self.confirm_rotate = None;
         self.confirm_delete_note = None;
         self.confirm_run_everything = None;
+        self.confirm_fork = None;
         self.adding_profile = false;
         self.adding_connector = false;
         self.adding_workspace = false;
@@ -3234,6 +3301,28 @@ impl App {
                         self.refresh(Refresh::Workspaces);
                     }
                 }
+                (Tag::ForkPreview { session, cursor_id }, Ok(v)) => {
+                    if let Some(preview) = parse::<SessionForkPreview>(v) {
+                        let dirty = preview.uncommitted_files + preview.untracked_files > 0;
+                        if dirty || preview.has_checkpoint {
+                            self.confirm_fork = Some(ForkConfirm {
+                                session_id: session,
+                                cursor_id,
+                                preview,
+                            });
+                        } else {
+                            self.execute_fork(&session, cursor_id, ForkFilesMode::LastCommit);
+                        }
+                    }
+                }
+                (Tag::SessionForked, Ok(v)) => {
+                    if let Some(s) = parse::<Session>(v) {
+                        let id = s.session_id.clone();
+                        self.upsert_session(s);
+                        self.open_session(&id);
+                        self.notice = Some("Forked session".into());
+                    }
+                }
                 // Started from a note: its text waits in the composer, to edit and send.
                 (Tag::SessionFromNote(text), Ok(v)) => {
                     if let Some(s) = parse::<Session>(v) {
@@ -3514,6 +3603,7 @@ impl App {
                 }
                 (Tag::PairStart, Err(e)) => self.error = Some(format!("Pairing could not start: {}", e.message)),
                 (Tag::SessionCreated, Err(e)) => self.error = Some(format!("Could not start the session: {}", e.message)),
+                (Tag::ForkPreview { .. } | Tag::SessionForked, Err(e)) => self.error = Some(format!("Could not fork the session: {}", e.message)),
                 (_, Err(e)) => self.error = Some(e.message),
             },
             FromHost::Note(n) => self.on_note(n),

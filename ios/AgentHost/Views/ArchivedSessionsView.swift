@@ -8,6 +8,7 @@ struct ArchivedSessionsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var search = ""
     @State private var error: String?
+    @State private var forkRequest: ForkRequest?
 
     private var sessions: [SessionInfo] {
         let all = model.archivedSessions ?? []
@@ -51,6 +52,13 @@ struct ArchivedSessionsView: View {
                         }
                     }
                     .contextMenu {
+                        if model.canFork(s) {
+                            Button {
+                                forkRequest = ForkRequest(sessionId: s.sessionId)
+                            } label: {
+                                Label("Fork Session", systemImage: "arrow.triangle.branch")
+                            }
+                        }
                         if model.canResume(s) {
                             Button {
                                 resume(s)
@@ -98,6 +106,9 @@ struct ArchivedSessionsView: View {
         }
         .task { await model.refreshArchived() }
         .refreshable { await model.refreshArchived() }
+        .forkFlow($forkRequest) { forked in
+            model.openSessionRequest = forked.sessionId
+        }
     }
 
     private func resume(_ s: SessionInfo) {
@@ -156,6 +167,144 @@ extension View {
     /// live session ends it). `onArchived` runs after the host confirmed.
     func archiveFlow(_ candidate: Binding<SessionInfo?>, onArchived: @escaping () -> Void = {}) -> some View {
         modifier(ArchiveFlow(candidate: candidate, onArchived: onArchived))
+    }
+
+    /// Fork `request` when set: inspects worktree dirty state / checkpoint availability,
+    /// prompts when there is a choice to make, and calls `onForked` with the new session.
+    func forkFlow(_ request: Binding<ForkRequest?>, onForked: @escaping (SessionInfo) -> Void = { _ in }) -> some View {
+        modifier(ForkFlow(request: request, onForked: onForked))
+    }
+}
+
+/// Identifies a pending fork (optionally anchored at an earlier ACP cursor).
+struct ForkRequest: Equatable {
+    var sessionId: String
+    var cursorId: String? = nil
+}
+
+private struct ForkConfirmation {
+    var request: ForkRequest
+    var preview: SessionForkPreviewModel
+}
+
+private struct ForkFlow: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    @Binding var request: ForkRequest?
+    var onForked: (SessionInfo) -> Void
+
+    @State private var confirmation: ForkConfirmation?
+    @State private var error: String?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: request) { _, next in
+                guard let next else { return }
+                request = nil
+                start(next)
+            }
+            .confirmationDialog(
+                dialogTitle,
+                isPresented: Binding(
+                    get: { confirmation != nil },
+                    set: { if !$0 { confirmation = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let c = confirmation {
+                    if c.preview.hasCheckpoint {
+                        Button("Restore Files from This Point") {
+                            perform(c.request, files: .checkpoint)
+                        }
+                        if c.preview.hasDirtyFiles {
+                            Button("Keep Current Uncommitted Changes") {
+                                perform(c.request, files: .includeUncommitted)
+                            }
+                            Button("Branch from Current Last Commit") {
+                                perform(c.request, files: .lastCommit)
+                            }
+                        } else {
+                            Button("Keep Current Branch Files") {
+                                perform(c.request, files: .lastCommit)
+                            }
+                        }
+                    } else {
+                        Button("Include Uncommitted Changes") {
+                            perform(c.request, files: .includeUncommitted)
+                        }
+                        Button("Branch from Last Commit") {
+                            perform(c.request, files: .lastCommit)
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
+            } message: {
+                Text(dialogMessage)
+            }
+            .alert("Couldn't Fork", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(error ?? "")
+            }
+    }
+
+    private var dialogTitle: String {
+        if confirmation?.preview.hasCheckpoint == true {
+            return "Fork from This Point"
+        }
+        return "Include Uncommitted Changes?"
+    }
+
+    private var dialogMessage: String {
+        guard let c = confirmation else { return "" }
+        let dirty = dirtySummary(c.preview)
+        if c.preview.hasCheckpoint {
+            if !dirty.isEmpty {
+                return "Choose which workspace files the forked branch should start with. The session currently also has \(dirty)."
+            }
+            return "Choose whether to restore workspace files to this point or keep the current branch files."
+        }
+        let branch = c.preview.branch ?? "This session's branch"
+        if c.request.cursorId != nil {
+            return "\(branch) has \(dirty). Conversation context will branch from the chosen message."
+        }
+        return "\(branch) has \(dirty)."
+    }
+
+    private func dirtySummary(_ p: SessionForkPreviewModel) -> String {
+        switch (p.uncommittedFiles, p.untrackedFiles) {
+        case (0, 0): return ""
+        case let (m, 0): return "\(m) uncommitted change\(m == 1 ? "" : "s")"
+        case let (0, u): return "\(u) untracked file\(u == 1 ? "" : "s")"
+        case let (m, u): return "\(m) uncommitted change\(m == 1 ? "" : "s") and \(u) untracked file\(u == 1 ? "" : "s")"
+        }
+    }
+
+    private func start(_ req: ForkRequest) {
+        Task {
+            do {
+                let preview = try await model.forkPreview(req.sessionId, cursorId: req.cursorId)
+                if preview.hasDirtyFiles || preview.hasCheckpoint {
+                    confirmation = ForkConfirmation(request: req, preview: preview)
+                } else {
+                    perform(req, files: .lastCommit)
+                }
+            } catch {
+                self.error = userMessage(for: error)
+            }
+        }
+    }
+
+    private func perform(_ req: ForkRequest, files: ForkFilesMode) {
+        confirmation = nil
+        Task {
+            do {
+                let forked = try await model.fork(req.sessionId, cursorId: req.cursorId, files: files)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onForked(forked)
+            } catch {
+                self.error = userMessage(for: error)
+            }
+        }
     }
 }
 

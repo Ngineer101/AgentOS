@@ -150,6 +150,7 @@ async fn changes_and_files_of_a_session_that_is_still_starting() {
         pinned_at: None,
         queue_paused: false,
         allowed_hosts: vec![],
+        forked_from: None,
         approval_mode: Default::default(),
         automation_id: None,
         state: SessionState::Created,

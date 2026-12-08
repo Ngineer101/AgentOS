@@ -134,6 +134,24 @@ pub struct SessionManager {
 /// How long `session.set_config` and `session.side_ask` wait for the actor.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How an actor starts its session.
+enum StartMode {
+    New,
+    Resume,
+    Fork(ForkStart),
+}
+
+struct ForkStart {
+    parent_session_id: String,
+    parent_acp_id: String,
+    parent_cwd: PathBuf,
+    parent_worktree: Option<SessionWorktree>,
+    parent_scratch: Option<PathBuf>,
+    cursor_id: Option<String>,
+    files: ForkFilesMode,
+    checkpoint: Option<(String, String)>,
+}
+
 impl SessionManager {
     pub fn new(ctx: Arc<Ctx>) -> Arc<Self> {
         Arc::new(Self {
@@ -148,7 +166,7 @@ impl SessionManager {
         self.live.lock().unwrap().get(session_id).cloned()
     }
 
-    fn spawn_actor(self: &Arc<Self>, session: Session, workspace: Workspace, resume: bool) {
+    fn spawn_actor(self: &Arc<Self>, session: Session, workspace: Workspace, mode: StartMode) {
         let (tx, rx) = mpsc::unbounded_channel();
         self.live
             .lock()
@@ -158,7 +176,7 @@ impl SessionManager {
         let sid = session.session_id.clone();
         tokio::spawn(async move {
             let actor = Actor::new(mgr.ctx.clone(), session, workspace, rx, tx, mgr.folders.clone());
-            actor.run(resume).await;
+            actor.run(mode).await;
             mgr.live.lock().unwrap().remove(&sid);
             // A prompt that reached the actor as it stopped for good.
             if let Ok(Some(s)) = mgr.ctx.store.session_get(&sid) {
@@ -260,6 +278,7 @@ impl SessionManager {
             pinned_at: None,
             queue_paused: false,
             allowed_hosts: vec![],
+            forked_from: None,
             approval_mode: Default::default(),
             automation_id: None,
             state: SessionState::Created,
@@ -306,7 +325,283 @@ impl SessionManager {
             }
         }
         self.ctx.bus.publish(BusMsg::SessionChanged(s.clone()));
-        self.spawn_actor(s.clone(), ws, false);
+        self.spawn_actor(s.clone(), ws, StartMode::New);
+        Ok(s)
+    }
+
+    /// Inspect a session's worktree state and checkpoint availability before
+    /// forking, so clients know whether to prompt the user for how to handle
+    /// uncommitted changes or restore files to an earlier cursor.
+    pub async fn fork_preview(
+        &self,
+        p: SessionForkPreviewParams,
+    ) -> Result<SessionForkPreview, RpcError> {
+        let parent = self.get(&p.session_id)?;
+        let has_checkpoint = match p.cursor_id.as_deref() {
+            Some(cid) => self
+                .ctx
+                .store
+                .checkpoint_get(&parent.session_id, cid)
+                .map_err(|e| RpcError::internal(e.to_string()))?
+                .is_some_and(|c| c.head_commit.is_some() && c.tree_sha.is_some()),
+            None => false,
+        };
+        if let Some(wt) = &parent.worktree {
+            let dir = Path::new(&wt.path);
+            let counts = if dir.join(".git").exists() {
+                crate::worktree::dirty_counts(dir).await.unwrap_or_default()
+            } else {
+                crate::worktree::DirtyCounts::default()
+            };
+            Ok(SessionForkPreview {
+                has_worktree: true,
+                branch: Some(wt.branch.clone()),
+                uncommitted_files: counts.uncommitted,
+                untracked_files: counts.untracked,
+                has_checkpoint,
+            })
+        } else {
+            Ok(SessionForkPreview {
+                has_worktree: false,
+                branch: None,
+                uncommitted_files: 0,
+                untracked_files: 0,
+                has_checkpoint: false,
+            })
+        }
+    }
+
+    /// Fork an existing session into a new standalone session, copying its
+    /// conversation history (up to `cursor_id`, if given) and branching its
+    /// workspace files according to `p.files`.
+    pub async fn fork(
+        self: &Arc<Self>,
+        p: SessionForkParams,
+        origin: Option<&str>,
+    ) -> Result<Session, RpcError> {
+        let parent = self.get(&p.session_id)?;
+        if !parent.side_questions {
+            return Err(RpcError::invalid_state(format!(
+                "{} does not support forking sessions",
+                parent.agent.display_name()
+            )));
+        }
+        let Some(parent_acp_id) = parent.acp_session_id.clone() else {
+            return Err(RpcError::invalid_state(
+                "this session has no conversation to fork yet",
+            ));
+        };
+        if matches!(
+            parent.state,
+            SessionState::Created
+                | SessionState::Starting
+                | SessionState::Running
+                | SessionState::WaitingApproval
+        ) {
+            return Err(RpcError::invalid_state(
+                "wait for the current turn to finish (or stop it) before forking",
+            ));
+        }
+        let has_turns = self
+            .ctx
+            .store
+            .session_has_turns(&parent.session_id)
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        if !has_turns {
+            return Err(RpcError::invalid_state(
+                "send at least one message before forking this session",
+            ));
+        }
+        let ws = self
+            .ctx
+            .store
+            .workspace_get(&parent.workspace_id)
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            .ok_or_else(|| RpcError::invalid_state("the session's workspace was removed"))?;
+
+        let (cutoff_seq, checkpoint_pair) = match p.cursor_id.as_deref() {
+            Some(cid) => {
+                let cp = self
+                    .ctx
+                    .store
+                    .checkpoint_get(&parent.session_id, cid)
+                    .map_err(|e| RpcError::internal(e.to_string()))?
+                    .ok_or_else(|| RpcError::invalid_params("unknown fork cursor"))?;
+                let pair = cp.head_commit.zip(cp.tree_sha);
+                if p.files == ForkFilesMode::Checkpoint && pair.is_none() {
+                    return Err(RpcError::invalid_state(
+                        "no file checkpoint is available for that message",
+                    ));
+                }
+                (Some(cp.cutoff_seq), pair)
+            }
+            None => {
+                if p.files == ForkFilesMode::Checkpoint {
+                    return Err(RpcError::invalid_params(
+                        "checkpoint file mode requires a cursor_id",
+                    ));
+                }
+                (None, None)
+            }
+        };
+
+        let user_title = p
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string);
+        if user_title
+            .as_deref()
+            .is_some_and(|t| t.chars().count() > agenthost_proto::MAX_SESSION_TITLE)
+        {
+            return Err(RpcError::invalid_params(format!(
+                "a session title has at most {} characters",
+                agenthost_proto::MAX_SESSION_TITLE
+            )));
+        }
+
+        let parent_cwd = if ws.kind == WorkspaceKind::Scratch {
+            scratch_folder(&self.ctx, &parent.session_id)
+        } else if let Some(wt) = &parent.worktree {
+            let sub = self
+                .ctx
+                .store
+                .session_worktree_subdir(&parent.session_id)
+                .unwrap_or_default();
+            let mut path = PathBuf::from(&wt.path);
+            if !sub.is_empty() {
+                path.push(sub);
+            }
+            path
+        } else {
+            PathBuf::from(&ws.path)
+        };
+
+        let child_id = crate::util::new_id("ses");
+        let worktree = if ws.kind == WorkspaceKind::Scratch {
+            None
+        } else {
+            crate::worktree::plan(&self.ctx.cfg, Path::new(&ws.path), &child_id)
+                .await
+                .map_err(|e| RpcError::new(jsonrpc::codes::UNAVAILABLE, format!("{e:#}")))?
+        };
+        let fork_origin = SessionForkOrigin {
+            session_id: parent.session_id.clone(),
+            title: parent.title.clone(),
+            branch: parent.worktree.as_ref().map(|w| w.branch.clone()),
+        };
+        let now = now_ms();
+        let child = Session {
+            session_id: child_id.clone(),
+            workspace_id: ws.workspace_id.clone(),
+            agent: parent.agent,
+            profile_id: parent.profile_id.clone(),
+            archived_at: None,
+            worktree: worktree.as_ref().map(|(w, _)| w.clone()),
+            config_options: parent.config_options.clone(),
+            side_questions: true,
+            commands: vec![],
+            pull_request: None,
+            pinned_at: None,
+            queue_paused: false,
+            allowed_hosts: parent.allowed_hosts.clone(),
+            forked_from: Some(fork_origin.clone()),
+            approval_mode: ApprovalMode::Ask,
+            automation_id: None,
+            state: SessionState::Created,
+            state_reason: None,
+            acp_session_id: None,
+            title: user_title.clone(),
+            created_at: now,
+            updated_at: now,
+            last_seq: 0,
+        };
+        self.ctx
+            .store
+            .session_insert(&child)
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        if let Some((wt, subdir)) = &worktree {
+            self.ctx
+                .store
+                .session_set_worktree(&child.session_id, wt, subdir)
+                .map_err(|e| RpcError::internal(e.to_string()))?;
+        }
+        if !parent.allowed_hosts.is_empty() {
+            self.ctx
+                .store
+                .session_set_allowed_hosts(&child.session_id, &parent.allowed_hosts)
+                .map_err(|e| RpcError::internal(e.to_string()))?;
+        }
+        if user_title.is_none() {
+            let default_title = match parent.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(t) => {
+                    let prefix = "Fork of ";
+                    let full = format!("{prefix}{t}");
+                    if full.chars().count() > agenthost_proto::MAX_SESSION_TITLE {
+                        let mut cut: String = full
+                            .chars()
+                            .take(agenthost_proto::MAX_SESSION_TITLE - 1)
+                            .collect();
+                        cut.push('…');
+                        cut
+                    } else {
+                        full
+                    }
+                }
+                None => "Forked session".into(),
+            };
+            let _ = self
+                .ctx
+                .store
+                .session_set_auto_title(&child.session_id, &default_title, TitleSource::Asked);
+        }
+
+        let create_payload = json!({
+            "state": "created",
+            "agent": child.agent,
+            "profile_id": child.profile_id,
+            "workspace_id": ws.workspace_id,
+            "by": origin,
+            "worktree": child.worktree,
+            "forked_from": fork_origin,
+            "fork_files": p.files,
+        });
+        let (_boundary_seq, attachments) = self
+            .ctx
+            .store
+            .fork_copy_events(
+                &parent.session_id,
+                &child.session_id,
+                cutoff_seq,
+                &fork_origin,
+                create_payload,
+            )
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        self.ctx
+            .uploads
+            .clone_kept(&parent.session_id, &child.session_id, &attachments);
+
+        let s = self
+            .ctx
+            .store
+            .session_get(&child.session_id)
+            .ok()
+            .flatten()
+            .unwrap_or(child);
+        self.ctx.bus.publish(BusMsg::SessionChanged(s.clone()));
+        let fork_start = ForkStart {
+            parent_session_id: parent.session_id,
+            parent_acp_id,
+            parent_cwd,
+            parent_worktree: parent.worktree,
+            parent_scratch: (ws.kind == WorkspaceKind::Scratch)
+                .then(|| scratch_folder(&self.ctx, &fork_origin.session_id)),
+            cursor_id: p.cursor_id,
+            files: p.files,
+            checkpoint: checkpoint_pair,
+        };
+        self.spawn_actor(s.clone(), ws, StartMode::Fork(fork_start));
         Ok(s)
     }
 
@@ -317,6 +612,17 @@ impl SessionManager {
         let s = self.get(session_id)?;
         if archived {
             self.end(session_id).await?;
+            // Drop private checkpoint refs so `git gc` reclaims checkpoint objects.
+            if s.worktree.is_some() {
+                if let Ok(Some(ws)) = self.ctx.store.workspace_get(&s.workspace_id) {
+                    if let Err(e) =
+                        crate::worktree::remove_checkpoints(Path::new(&ws.path), session_id).await
+                    {
+                        tracing::warn!(session = session_id, "remove checkpoints: {e:#}");
+                    }
+                }
+                let _ = self.ctx.store.checkpoint_clear_trees(session_id);
+            }
             if let Some(wt) = s.worktree.clone() {
                 if self.handle(session_id).is_some() {
                     // Its agent is still at work in it (saying what was worth
@@ -399,7 +705,7 @@ impl SessionManager {
             .ctx
             .set_state(session_id, SessionState::Starting, Some("resuming"), None)
             .map_err(|e| RpcError::invalid_state(e.to_string()))?;
-        self.spawn_actor(s.clone(), ws, true);
+        self.spawn_actor(s.clone(), ws, StartMode::Resume);
         Ok(s)
     }
 
@@ -735,7 +1041,7 @@ impl SessionManager {
                             json!({"stop_reason": "interrupted", "host_reason": "the host restarted during the turn"}),
                         );
                     }
-                    self.spawn_actor(s, ws, true);
+                    self.spawn_actor(s, ws, StartMode::Resume);
                     n += 1;
                 }
                 (None, _) => {
@@ -1165,6 +1471,13 @@ struct Actor {
     /// This start's MCP gateway address (`…/s/<token>/mcp`), registered
     /// before the agent's config is written: model gateways use it too.
     gateway_url: Option<String>,
+    /// Whether the active turn has streamed any output or tool call yet.
+    turn_had_output: bool,
+    /// Invisible git tree snapshot taken right before the current turn started,
+    /// attached to an ACP `cursor_update` emitted before the turn produces output.
+    pre_turn_checkpoint: Option<crate::worktree::Checkpoint>,
+    /// Event `seq` immediately preceding the current turn's `prompt` event.
+    pre_turn_cutoff_seq: i64,
 }
 
 /// Asking the agent for a title, in a conversation of its own that no client
@@ -1294,6 +1607,9 @@ impl Actor {
             title_ask: None,
             memory_due: false,
             gateway_url: None,
+            turn_had_output: false,
+            pre_turn_checkpoint: None,
+            pre_turn_cutoff_seq: 0,
         }
     }
 
@@ -1379,14 +1695,15 @@ impl Actor {
         self.set_paused(false);
     }
 
-    async fn run(mut self, resume: bool) {
+    async fn run(mut self, mode: StartMode) {
+        let resume = matches!(mode, StartMode::Resume);
         if resume {
             self.load_queue();
         }
         let exit = if resume && !self.wait_to_be_needed().await {
             Exit::Shutdown
         } else {
-            self.run_agent(resume).await
+            self.run_agent(mode).await
         };
         self.finish(exit).await;
     }
@@ -1419,8 +1736,8 @@ impl Actor {
         }
     }
 
-    async fn run_agent(&mut self, resume: bool) -> Exit {
-        match self.start(resume).await {
+    async fn run_agent(&mut self, mode: StartMode) -> Exit {
+        match self.start(mode).await {
             Ok(()) => self.main_loop().await,
             // The agent was stopped along with the host: resume next start.
             Err(_) if self.ctx.is_stopping() => Exit::Shutdown,
@@ -1457,7 +1774,12 @@ impl Actor {
                 let _ = std::fs::remove_dir_all(self.temp_dir.with_extension("cfg"));
                 let _ = std::fs::remove_dir_all(attach_dir(&self.temp_dir));
                 self.set_state(SessionState::Ended, Some("ended"), None);
-                if let Ok(events) = self.ctx.store.events_after(&self.session.session_id, 0, 50_000) {
+                let base = self
+                    .ctx
+                    .store
+                    .session_forked_base_seq(&self.session.session_id)
+                    .unwrap_or(0);
+                if let Ok(events) = self.ctx.store.events_after(&self.session.session_id, base, 50_000) {
                     let session = self
                         .ctx
                         .store
@@ -1517,12 +1839,13 @@ impl Actor {
     }
 
     /// `starting`: sandbox, agent launch and the ACP handshake.
-    async fn start(&mut self, resume: bool) -> Result<()> {
-        self.set_state(
-            SessionState::Starting,
-            Some(if resume { "resuming" } else { "starting" }),
-            None,
-        );
+    async fn start(&mut self, mode: StartMode) -> Result<()> {
+        let start_reason = match &mode {
+            StartMode::New => "starting",
+            StartMode::Resume => "resuming",
+            StartMode::Fork(_) => "forking",
+        };
+        self.set_state(SessionState::Starting, Some(start_reason), None);
 
         self.can_start()?;
 
@@ -1561,24 +1884,46 @@ impl Actor {
         let workspace_path = PathBuf::from(&self.workspace.path);
         if self.workspace.kind == WorkspaceKind::Scratch {
             crate::config::create_private_dir(&workspace_path)?;
+            if let StartMode::Fork(f) = &mode {
+                if let Some(src) = &f.parent_scratch {
+                    if src.is_dir() {
+                        if let Err(e) = copy_dir_contents(src, &workspace_path) {
+                            tracing::warn!(session = %self.session.session_id, "copy quick-task folder on fork: {e:#}");
+                        }
+                    }
+                }
+            }
         }
         let mut git_access = None;
         if let Some(wt) = self.session.worktree.clone() {
-            if resume {
-                // Removed when the session was archived: back from its branch.
-                crate::worktree::ensure(&self.repo_path, &wt)
-                    .await
-                    .map_err(|e| StartFailure::new(format!("{e:#}"), Value::Null))?;
-            } else {
-                // A new session: its worktree was only named when it was
-                // created. From the remote's main branch, fetched first.
-                let from = crate::worktree::add(&self.repo_path, &wt).await.map_err(|e| {
-                    StartFailure::new(format!("{e:#}; check the repository with `git worktree list`"), Value::Null)
-                })?;
-                if let Some(from) = from {
-                    match &from.stale {
-                        Some(why) => tracing::warn!(session = %self.session.session_id, commit = %from.commit, "started from {} as it was fetched last; origin could not be asked: {why}", from.name),
-                        None => tracing::info!(session = %self.session.session_id, commit = %from.commit, "started from {}", from.name),
+            match &mode {
+                StartMode::Resume => {
+                    // Removed when the session was archived: back from its branch.
+                    crate::worktree::ensure(&self.repo_path, &wt)
+                        .await
+                        .map_err(|e| StartFailure::new(format!("{e:#}"), Value::Null))?;
+                }
+                StartMode::Fork(f) => {
+                    let parent_wt = f
+                        .parent_worktree
+                        .as_ref()
+                        .ok_or_else(|| StartFailure::new("parent session has no worktree to fork from", Value::Null))?;
+                    let cp = f.checkpoint.as_ref().map(|(h, t)| (h.as_str(), t.as_str()));
+                    crate::worktree::add_from_session(&self.repo_path, &wt, parent_wt, f.files, cp)
+                        .await
+                        .map_err(|e| StartFailure::new(format!("{e:#}"), Value::Null))?;
+                }
+                StartMode::New => {
+                    // A new session: its worktree was only named when it was
+                    // created. From the remote's main branch, fetched first.
+                    let from = crate::worktree::add(&self.repo_path, &wt).await.map_err(|e| {
+                        StartFailure::new(format!("{e:#}; check the repository with `git worktree list`"), Value::Null)
+                    })?;
+                    if let Some(from) = from {
+                        match &from.stale {
+                            Some(why) => tracing::warn!(session = %self.session.session_id, commit = %from.commit, "started from {} as it was fetched last; origin could not be asked: {why}", from.name),
+                            None => tracing::info!(session = %self.session.session_id, commit = %from.commit, "started from {}", from.name),
+                        }
                     }
                 }
             }
@@ -1786,51 +2131,104 @@ impl Actor {
 
         let mcp_servers = self.mcp_servers();
         let cwd = self.workspace.path.clone();
-        if resume {
-            let acp_id = self
-                .session
-                .acp_session_id
-                .clone()
-                .ok_or_else(|| anyhow!("no ACP session id to resume"))?;
-            if !can_load {
-                return Err(StartFailure::new(
-                    "agent cannot resume sessions (no loadSession capability)",
-                    Value::Null,
-                ));
+        match &mode {
+            StartMode::Resume => {
+                let acp_id = self
+                    .session
+                    .acp_session_id
+                    .clone()
+                    .ok_or_else(|| anyhow!("no ACP session id to resume"))?;
+                if !can_load {
+                    return Err(StartFailure::new(
+                        "agent cannot resume sessions (no loadSession capability)",
+                        Value::Null,
+                    ));
+                }
+                self.loading = true;
+                let mut params = json!({"sessionId": acp_id, "cwd": cwd, "mcpServers": mcp_servers});
+                if let Some(m) = &self.spec.session_meta {
+                    params["_meta"] = m.clone();
+                }
+                let r = self.call_during_start("session/load", params).await;
+                self.loading = false;
+                let r = r.map_err(|e| prefix_failure(e, "resume failed"))?;
+                if let Some(opts) = parse_config_options(&r["configOptions"]) {
+                    self.set_config_options(opts);
+                }
             }
-            self.loading = true;
-            let mut params = json!({"sessionId": acp_id, "cwd": cwd, "mcpServers": mcp_servers});
-            if let Some(m) = &self.spec.session_meta {
-                params["_meta"] = m.clone();
+            StartMode::Fork(f) => {
+                if !can_fork {
+                    return Err(StartFailure::new(
+                        format!("{} cannot fork sessions (no fork capability)", self.spec.kind.display_name()),
+                        Value::Null,
+                    ));
+                }
+                // Claude Code indexes session JSONL files by encoded `cwd`; seed
+                // the parent's transcript into the child worktree's project folder
+                // before `session/fork`, then clean up the temporary seed file.
+                let _seeded = if self.spec.kind == AgentKind::Claude && f.parent_cwd != Path::new(&cwd) {
+                    seed_claude_transcript(
+                        &self.spec.claude_config_dir(&self.ctx.cfg),
+                        &f.parent_acp_id,
+                        &f.parent_session_id,
+                        &self.session.session_id,
+                        Path::new(&cwd),
+                    )
+                } else {
+                    None
+                };
+                self.loading = true;
+                let mut params = json!({
+                    "sessionId": f.parent_acp_id,
+                    "cwd": cwd,
+                    "mcpServers": mcp_servers,
+                });
+                if let Some(cid) = &f.cursor_id {
+                    params["cursorId"] = json!(cid);
+                }
+                if let Some(m) = &self.spec.session_meta {
+                    params["_meta"] = m.clone();
+                }
+                let r = self.call_during_start("session/fork", params).await;
+                self.loading = false;
+                let r = r.map_err(|e| prefix_failure(e, "fork failed"))?;
+                let acp_id = r["sessionId"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("session/fork returned no sessionId"))?
+                    .to_string();
+                self.ctx
+                    .store
+                    .session_set_acp_id(&self.session.session_id, &acp_id)?;
+                self.session.acp_session_id = Some(acp_id);
+                // The parent conversation already received workspace memory.
+                self.memory_due = false;
+                if let Some(opts) = parse_config_options(&r["configOptions"]) {
+                    self.set_config_options(opts);
+                }
             }
-            let r = self.call_during_start("session/load", params).await;
-            self.loading = false;
-            let r = r.map_err(|e| prefix_failure(e, "resume failed"))?;
-            if let Some(opts) = parse_config_options(&r["configOptions"]) {
-                self.set_config_options(opts);
-            }
-        } else {
-            let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
-            if let Some(m) = &self.spec.session_meta {
-                params["_meta"] = m.clone();
-            }
-            let r = self.call_during_start("session/new", params).await?;
-            let acp_id = r["sessionId"]
-                .as_str()
-                .ok_or_else(|| anyhow!("session/new returned no sessionId"))?
-                .to_string();
-            self.ctx
-                .store
-                .session_set_acp_id(&self.session.session_id, &acp_id)?;
-            self.session.acp_session_id = Some(acp_id);
-            // A conversation that remembers nothing yet.
-            self.memory_due = true;
-            if let Some(opts) = parse_config_options(&r["configOptions"]) {
-                self.set_config_options(opts);
+            StartMode::New => {
+                let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
+                if let Some(m) = &self.spec.session_meta {
+                    params["_meta"] = m.clone();
+                }
+                let r = self.call_during_start("session/new", params).await?;
+                let acp_id = r["sessionId"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("session/new returned no sessionId"))?
+                    .to_string();
+                self.ctx
+                    .store
+                    .session_set_acp_id(&self.session.session_id, &acp_id)?;
+                self.session.acp_session_id = Some(acp_id);
+                // A conversation that remembers nothing yet.
+                self.memory_due = true;
+                if let Some(opts) = parse_config_options(&r["configOptions"]) {
+                    self.set_config_options(opts);
+                }
             }
         }
         self.apply_session_mode().await?;
-        if !resume {
+        if matches!(mode, StartMode::New) {
             self.apply_remembered_config().await;
         }
         self.set_state(
@@ -2230,7 +2628,7 @@ impl Actor {
                     self.cancel_requested = false;
                     self.end_sides("the agent was restarted; ask again");
                     self.stop_agent().await;
-                    if let Err(e) = self.start(true).await {
+                    if let Err(e) = self.start(StartMode::Resume).await {
                         let (reason, detail) = match e.downcast::<StartFailure>() {
                             Ok(f) => (f.reason, f.detail),
                             Err(e) => (e.to_string(), Value::Null),
@@ -2571,6 +2969,31 @@ impl Actor {
             self.ask_title(&q.text).await;
         }
         let seq = q.seq;
+        // Capture a lightweight git tree snapshot before this turn touches any
+        // files, so a cursor emitted before this turn can restore exact files.
+        self.turn_had_output = false;
+        self.pre_turn_cutoff_seq = seq.saturating_sub(1);
+        self.pre_turn_checkpoint = if self.session.side_questions {
+            if let Some(wt) = &self.session.worktree {
+                let dir = Path::new(&wt.path);
+                if dir.join(".git").exists() {
+                    let cp_id = format!("pre-{seq}");
+                    match crate::worktree::capture_checkpoint(dir, &self.session.session_id, &cp_id).await {
+                        Ok(cp) => Some(cp),
+                        Err(e) => {
+                            tracing::debug!(session = %self.session.session_id, "pre-turn checkpoint: {e:#}");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let acp_id = self.session.acp_session_id.clone().unwrap_or_default();
         let conn = self.agent.as_ref().unwrap().conn.clone();
         let memory = if std::mem::take(&mut self.memory_due) { self.memory_block() } else { None };
@@ -2740,6 +3163,7 @@ impl Actor {
             self.set_paused(true);
         }
         self.cancel_requested = false;
+        self.pre_turn_checkpoint = None;
         self.tools.retain(|_, t| !t.finished);
         if matches!(
             self.state,
@@ -2883,16 +3307,24 @@ impl Actor {
         let kind = u["sessionUpdate"].as_str().unwrap_or_default();
         let parent = parent_tool_use_id(u);
         match kind {
-            "agent_message_chunk" => match parent {
-                Some(p) => self.stream_subagent(&p, &acp::content_text(&u["content"])),
-                None => self.stream(EventType::AgentMessage, &acp::content_text(&u["content"])),
-            },
+            "agent_message_chunk" => {
+                self.turn_had_output = true;
+                match parent {
+                    Some(p) => self.stream_subagent(&p, &acp::content_text(&u["content"])),
+                    None => self.stream(EventType::AgentMessage, &acp::content_text(&u["content"])),
+                }
+            }
             // A subagent's thinking is dropped: its steps and words are shown.
             "agent_thought_chunk" if parent.is_some() => {}
             "agent_thought_chunk" => {
+                self.turn_had_output = true;
                 self.stream(EventType::AgentThought, &acp::content_text(&u["content"]))
             }
-            "tool_call" | "tool_call_update" => self.on_tool(kind == "tool_call", u).await,
+            "tool_call" | "tool_call_update" => {
+                self.turn_had_output = true;
+                self.on_tool(kind == "tool_call", u).await
+            }
+            "cursor_update" => self.on_cursor_update(u).await,
             "config_option_update" => {
                 if let Some(opts) = parse_config_options(&u["configOptions"]) {
                     self.set_config_options(opts);
@@ -2906,6 +3338,87 @@ impl Actor {
             }
             _ => {}
         }
+    }
+
+    /// Record a forkable history cursor reported by the agent (`cursor_update`)
+    /// along with its git tree checkpoint (if this session has a worktree).
+    async fn on_cursor_update(&mut self, u: &Value) {
+        let Some(cursor_id) = u["cursorId"].as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let can_fork = u["capabilities"]
+            .get("fork")
+            .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+        if !can_fork {
+            return;
+        }
+        let sid = self.session.session_id.clone();
+        // If this cursor arrives at the start of a turn before any output, it
+        // anchors right before `turn_prompt_seq` (i.e. after the previous turn).
+        let (cutoff_seq, prompt_seq, checkpoint) = if self.turn.is_some() && !self.turn_had_output {
+            // Skip a cursor before the very first turn when no prior turn exists.
+            if self.pre_turn_cutoff_seq <= 0
+                || !self.ctx.store.session_has_turns(&sid).unwrap_or(false)
+            {
+                return;
+            }
+            (
+                self.pre_turn_cutoff_seq,
+                Some(self.turn_prompt_seq),
+                self.pre_turn_checkpoint.take(),
+            )
+        } else {
+            let last_seq = self
+                .ctx
+                .store
+                .session_get(&sid)
+                .ok()
+                .flatten()
+                .map(|s| s.last_seq)
+                .unwrap_or(0);
+            let cp = if let Some(wt) = &self.session.worktree {
+                let dir = Path::new(&wt.path);
+                if dir.join(".git").exists() {
+                    crate::worktree::capture_checkpoint(dir, &sid, cursor_id)
+                        .await
+                        .ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            (
+                last_seq,
+                (self.turn_prompt_seq > 0).then_some(self.turn_prompt_seq),
+                cp,
+            )
+        };
+        let has_checkpoint = checkpoint.is_some();
+        let row = crate::store::SessionCheckpoint {
+            session_id: sid.clone(),
+            cursor_id: cursor_id.to_string(),
+            cutoff_seq,
+            prompt_seq,
+            head_commit: checkpoint.as_ref().map(|c| c.head_commit.clone()),
+            tree_sha: checkpoint.as_ref().map(|c| c.tree_sha.clone()),
+            ref_name: checkpoint.as_ref().map(|c| c.ref_name.clone()),
+            created_at: now_ms(),
+        };
+        if let Err(e) = self.ctx.store.checkpoint_upsert(&row) {
+            tracing::warn!(session = %sid, cursor = cursor_id, "store cursor checkpoint: {e:#}");
+            return;
+        }
+        self.append(
+            EventType::SessionCursor,
+            json!({
+                "cursor_id": cursor_id,
+                "cutoff_seq": cutoff_seq,
+                "prompt_seq": prompt_seq,
+                "can_fork": true,
+                "has_checkpoint": has_checkpoint,
+            }),
+        );
     }
 
     /// Write the `tool.call` event for a call whose arguments are now known.
@@ -3263,6 +3776,86 @@ fn prefix_failure(e: anyhow::Error, prefix: &str) -> anyhow::Error {
 fn _assert_send() {
     fn is_send<T: Send>() {}
     is_send::<Actor>();
+}
+
+/// Temporary copy of a parent Claude Code `.jsonl` transcript placed in the
+/// child worktree's encoded project directory so `claude-agent-acp` can find
+/// it during `session/fork` across different `cwd`s. Removed automatically on drop.
+struct SeededClaudeTranscript(PathBuf);
+
+impl Drop for SeededClaudeTranscript {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn encode_claude_project_dir(cwd: &Path) -> String {
+    cwd.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+        .collect()
+}
+
+fn seed_claude_transcript(
+    claude_dir: &Path,
+    parent_acp_id: &str,
+    parent_session_id: &str,
+    child_session_id: &str,
+    child_cwd: &Path,
+) -> Option<SeededClaudeTranscript> {
+    let projects = claude_dir.join("projects");
+    let file_name = format!("{parent_acp_id}.jsonl");
+    let entries = std::fs::read_dir(&projects).ok()?;
+    let (src_dir_name, src_file) = entries.flatten().find_map(|e| {
+        let p = e.path().join(&file_name);
+        if p.is_file() {
+            Some((e.file_name().to_string_lossy().into_owned(), p))
+        } else {
+            None
+        }
+    })?;
+
+    // Derive the exact encoded directory name for `child_cwd` by substituting
+    // the worktree session id using the same `_` / `-` convention Claude used
+    // for the parent, falling back to Claude's standard path encoding.
+    let parent_dashed = parent_session_id.replace('_', "-");
+    let child_dashed = child_session_id.replace('_', "-");
+    let dst_dir_name = if src_dir_name.contains(parent_session_id) {
+        src_dir_name.replace(parent_session_id, child_session_id)
+    } else if src_dir_name.contains(&parent_dashed) {
+        src_dir_name.replace(&parent_dashed, &child_dashed)
+    } else {
+        encode_claude_project_dir(child_cwd)
+    };
+
+    let dst_dir = projects.join(dst_dir_name);
+    let dst_file = dst_dir.join(&file_name);
+    if dst_file == src_file || dst_file.exists() {
+        return None;
+    }
+    std::fs::create_dir_all(&dst_dir).ok()?;
+    std::fs::copy(&src_file, &dst_file).ok()?;
+    Some(SeededClaudeTranscript(dst_file))
+}
+
+/// Recursively copy regular files and directories from `src` into `dst`
+/// (skipping symlinks so a quick task can't plant a link outside its folder).
+fn copy_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        if ty.is_symlink() {
+            continue;
+        }
+        let target = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_contents(&entry.path(), &target)?;
+        } else if ty.is_file() {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 impl From<StartFailure> for RpcError {

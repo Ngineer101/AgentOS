@@ -19,6 +19,7 @@ pub use connectors::{ConnectorRow, RawTool};
 pub use devices::{caps_to_json, DeviceRecord, PushRow};
 pub use events::{PromptAppend, StatEvent, StatWhat};
 pub use memory::{MemoryPageOp, MemoryStoreError};
+pub use sessions::SessionCheckpoint;
 pub use workspaces::SkillRow;
 
 use anyhow::{anyhow, Context, Result};
@@ -205,6 +206,7 @@ mod tests {
             pinned_at: None,
             queue_paused: false,
             allowed_hosts: vec![],
+            forked_from: None,
             approval_mode: Default::default(),
             automation_id: None,
             state: SessionState::Created,

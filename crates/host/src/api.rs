@@ -451,6 +451,14 @@ impl Conn {
                 let sp: SessionSideAskParams = params(p)?;
                 to_value(h.sessions.side_ask(sp).await?)
             }
+            m::SESSION_FORK_PREVIEW => {
+                let fp: SessionForkPreviewParams = params(p)?;
+                to_value(h.sessions.fork_preview(fp).await?)
+            }
+            m::SESSION_FORK => {
+                let fp: SessionForkParams = params(p)?;
+                to_value(h.sessions.fork(fp, Some(&self.principal.label)).await?)
+            }
             m::SESSION_PROMPT => {
                 let pp: SessionPromptParams = params(p)?;
                 to_value(h.sessions.prompt(pp, &self.principal.label)?)

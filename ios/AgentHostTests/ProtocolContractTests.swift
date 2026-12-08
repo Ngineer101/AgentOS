@@ -69,6 +69,7 @@ final class ProtocolContractTests: XCTestCase {
             let attachmentReadResult: AttachmentReadResult
             let subscribeResult: SubscribeResultModel
             let sideAskResult: SideAskResultModel
+            let forkPreview: SessionForkPreviewModel
             let projectBrowse: ProjectBrowseInfo
             let agentLogin: AgentLoginModel
             let automation: AutomationModel
@@ -102,6 +103,7 @@ final class ProtocolContractTests: XCTestCase {
                 case attachmentReadResult = "attachment_read_result"
                 case subscribeResult = "subscribe_result"
                 case sideAskResult = "side_ask_result"
+                case forkPreview = "fork_preview"
                 case projectBrowse = "project_browse"
                 case agentLogin = "agent_login"
                 case automation
@@ -146,6 +148,8 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(m.session.approvalMode, .askLess)
         XCTAssertEqual(m.session.pullRequest?.number, 42)
         XCTAssertEqual(m.session.commands?.first?.name, "review")
+        XCTAssertEqual(m.session.forkedFrom?.sessionId, "ses_0")
+        XCTAssertEqual(m.session.forkedFrom?.title, "Original task")
         XCTAssertEqual(m.event.type, EventKind.prompt)
         XCTAssertEqual(m.sessionDelta.sideId, "side_1")
         XCTAssertEqual(m.connector.connectorId, "conn_1")
@@ -163,6 +167,10 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(m.attachmentReadResult.name, "screenshot.png")
         XCTAssertEqual(m.subscribeResult.subscriptionId, "sub_1")
         XCTAssertEqual(m.sideAskResult.sideId, "side_1")
+        XCTAssertEqual(m.forkPreview.hasWorktree, true)
+        XCTAssertEqual(m.forkPreview.uncommittedFiles, 2)
+        XCTAssertEqual(m.forkPreview.untrackedFiles, 1)
+        XCTAssertEqual(m.forkPreview.hasCheckpoint, true)
         XCTAssertEqual(m.projectBrowse.folders.first?.name, "AgentOS")
         XCTAssertEqual(m.agentLogin.wantsKey, true)
         XCTAssertEqual(m.automation.automationId, "auto_1")
@@ -222,6 +230,8 @@ final class ProtocolContractTests: XCTestCase {
             "session_rename": RPC.sessionRename,
             "session_set_config": RPC.sessionSetConfig,
             "session_side_ask": RPC.sessionSideAsk,
+            "session_fork": RPC.sessionFork,
+            "session_fork_preview": RPC.sessionForkPreview,
             "session_set_approval_mode": RPC.sessionSetApprovalMode,
             "session_allow_host": RPC.sessionAllowHost,
             "connector_list": RPC.connectorList,
@@ -296,6 +306,7 @@ final class ProtocolContractTests: XCTestCase {
             "subagent_message": EventKind.subagentMessage,
             "agent_file": EventKind.agentFile,
             "prompt_dropped": EventKind.promptDropped,
+            "session_cursor": EventKind.sessionCursor,
         ]
         XCTAssertEqual(expectedEvents, c.eventTypes)
 

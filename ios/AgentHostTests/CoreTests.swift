@@ -152,4 +152,41 @@ final class CoreTests: XCTestCase {
         let doneRecent = NoteModel(noteId: "n3", workspaceId: "w", text: "c", doneAt: 30, createdAt: 5, updatedAt: 30)
         XCTAssertEqual(NoteModel.sorted([doneRecent, openOld, openNew]).map(\.noteId), ["n2", "n1", "n3"])
     }
+
+    // MARK: - Session fork rows
+
+    func testBuildRowsPlacesForkPointAndForkedFromDivider() {
+        let events: [HostEvent] = [
+            HostEvent(sessionId: "s", seq: 1, type: EventKind.prompt, payload: .object(["text": .string("first")]), ts: 10),
+            HostEvent(sessionId: "s", seq: 2, type: EventKind.agentMessage, payload: .object(["text": .string("reply 1")]), ts: 20),
+            HostEvent(sessionId: "s", seq: 3, type: EventKind.sessionCursor, payload: .object([
+                "cursor_id": .string("cur_1"),
+                "cutoff_seq": .int(2),
+                "can_fork": .bool(true),
+                "has_checkpoint": .bool(true),
+            ]), ts: 30),
+            HostEvent(sessionId: "s", seq: 4, type: EventKind.prompt, payload: .object(["text": .string("second")]), ts: 40),
+            HostEvent(sessionId: "s", seq: 5, type: EventKind.sessionState, payload: .object([
+                "state": .string("created"),
+                "forked_from": .object([
+                    "session_id": .string("ses_parent"),
+                    "title": .string("Parent Task"),
+                ]),
+            ]), ts: 50),
+        ]
+        let rows = buildRows(events)
+        XCTAssertEqual(rows.count, 5)
+        if case let .forkPoint(_, cid, hasCp) = rows[2] {
+            XCTAssertEqual(cid, "cur_1")
+            XCTAssertTrue(hasCp)
+        } else {
+            XCTFail("expected forkPoint inserted after reply 1, got \(rows)")
+        }
+        if case let .forkedFrom(_, origin) = rows[4] {
+            XCTAssertEqual(origin.sessionId, "ses_parent")
+            XCTAssertEqual(origin.title, "Parent Task")
+        } else {
+            XCTFail("expected forkedFrom divider at seq 5, got \(rows)")
+        }
+    }
 }

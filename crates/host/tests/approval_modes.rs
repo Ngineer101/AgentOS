@@ -153,6 +153,7 @@ async fn setting_the_mode_needs_one_confirmation_per_host_and_never_for_automati
         pinned_at: None,
         queue_paused: false,
         allowed_hosts: vec![],
+        forked_from: None,
         approval_mode: Default::default(),
         automation_id: automation.map(str::to_string),
         state: SessionState::Idle,

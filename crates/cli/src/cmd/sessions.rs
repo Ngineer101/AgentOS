@@ -69,6 +69,22 @@ pub enum SessionCmd {
     Resume {
         session: String,
     },
+    /// Fork a session into a new standalone session (optionally from a cursor).
+    Fork {
+        session: String,
+        /// Optional title for the forked session.
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional ACP cursor id (`session.cursor` event) to fork from an earlier point.
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Start from the parent branch's last commit without copying uncommitted changes.
+        #[arg(long, conflicts_with = "checkpoint")]
+        clean: bool,
+        /// Restore the exact git file checkpoint captured at `--cursor`.
+        #[arg(long, requires = "cursor")]
+        checkpoint: bool,
+    },
     /// Show the agent's settings for a session (model, effort, …), or change one.
     Config {
         session: String,
@@ -215,6 +231,40 @@ SessionCmd::Unarchive { session } => {
 SessionCmd::Resume { session } => {
     c.request(m::SESSION_RESUME, json!({"session_id": session}))
         .await?;
+}
+SessionCmd::Fork {
+    session,
+    title,
+    cursor,
+    clean,
+    checkpoint,
+} => {
+    let files = if checkpoint {
+        ForkFilesMode::Checkpoint
+    } else if clean {
+        ForkFilesMode::LastCommit
+    } else {
+        ForkFilesMode::IncludeUncommitted
+    };
+    let s: Session = c
+        .call(
+            m::SESSION_FORK,
+            json!({
+                "session_id": session,
+                "title": title,
+                "cursor_id": cursor,
+                "files": files,
+            }),
+        )
+        .await?;
+    if json_out {
+        print_json(&serde_json::to_value(&s)?);
+    } else {
+        println!("{}", s.session_id);
+        if let Some(wt) = &s.worktree {
+            eprintln!("branch: {}", wt.branch);
+        }
+    }
 }
 SessionCmd::Config {
     session,

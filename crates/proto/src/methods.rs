@@ -46,6 +46,12 @@ pub const SESSION_PIN: &str = "session.pin";
 pub const SESSION_SET_CONFIG: &str = "session.set_config";
 /// Ask a side question (`/btw`) in a fork of the conversation.
 pub const SESSION_SIDE_ASK: &str = "session.side_ask";
+/// Fork a session into a new standalone session (protocol 28):
+/// `SessionForkParams`, returns the new `Session`.
+pub const SESSION_FORK: &str = "session.fork";
+/// Check worktree state and checkpoint availability before forking
+/// (protocol 28): `SessionForkPreviewParams`, returns `SessionForkPreview`.
+pub const SESSION_FORK_PREVIEW: &str = "session.fork_preview";
 /// The login new sessions in a workspace start with.
 /// What a session changed (protocol 11): a `SessionRef`, returns `SessionChanges`.
 pub const SESSION_CHANGES: &str = "session.changes";
@@ -366,7 +372,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_PAGES
         | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
-        | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
+        | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
         // What the session's agent can already read out in the conversation.
         | SESSION_CHANGES | SESSION_FILES | SESSION_FILE_READ
@@ -492,6 +498,8 @@ mod tests {
             WORKSPACE_SET_DEFAULT_AGENT,
             SESSION_SET_CONFIG,
             SESSION_SIDE_ASK,
+            SESSION_FORK,
+            SESSION_FORK_PREVIEW,
             SESSION_RENAME,
             SESSION_PIN,
             SESSION_SET_APPROVAL_MODE,

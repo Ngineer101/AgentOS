@@ -259,6 +259,39 @@ impl Uploads {
         Ok((att, dir.join("data")))
     }
 
+    /// Hardlink (falling back to copy) kept attachments from `from_session`
+    /// into `to_session`, so a forked session's transcript can read its
+    /// inherited images and files independently.
+    pub fn clone_kept(&self, from_session: &str, to_session: &str, ids: &[String]) {
+        if ids.is_empty() || !valid_session(from_session) || !valid_session(to_session) {
+            return;
+        }
+        let dst_root = self.kept.join(to_session);
+        if crate::config::create_private_dir(&dst_root).is_err() {
+            return;
+        }
+        for id in ids {
+            if !valid_id(id) {
+                continue;
+            }
+            let src_dir = self.kept.join(from_session).join(id);
+            if !src_dir.is_dir() {
+                continue;
+            }
+            let dst_dir = dst_root.join(id);
+            if crate::config::create_private_dir(&dst_dir).is_err() {
+                continue;
+            }
+            for name in ["meta.json", "data"] {
+                let s = src_dir.join(name);
+                let d = dst_dir.join(name);
+                if s.is_file() && !d.exists() && std::fs::hard_link(&s, &d).is_err() {
+                    let _ = std::fs::copy(&s, &d);
+                }
+            }
+        }
+    }
+
     /// The upload if no prompt has claimed it yet, else the session's kept copy.
     pub fn get_for(&self, session_id: &str, id: &str) -> Result<(Attachment, PathBuf), RpcError> {
         self.get(id).or_else(|_| self.kept(session_id, id))

@@ -28,6 +28,8 @@ pub enum Cmd {
     Settings,
     /// Hide the session from the list (the host ends it first if it's live).
     Archive,
+    /// Fork the open session into a new standalone session.
+    ForkSession,
     /// Show or hide the side-question pane.
     ToggleSide,
     /// Show or hide the terminal (the right panel's Terminal tab).
@@ -84,7 +86,7 @@ pub enum Cmd {
 }
 
 /// Every command the palette lists, in the order it shows them with nothing typed.
-pub const ALL: [Cmd; 42] = [
+pub const ALL: [Cmd; 43] = [
     Cmd::NewSession,
     Cmd::QuickTask,
     Cmd::Search,
@@ -97,6 +99,7 @@ pub const ALL: [Cmd; 42] = [
     Cmd::Dictate,
     Cmd::Model,
     Cmd::RenameSession,
+    Cmd::ForkSession,
     Cmd::Pin,
     Cmd::Archive,
     Cmd::CopyBranch,
@@ -150,6 +153,7 @@ pub fn title(s: &App, cmd: Cmd) -> String {
         Cmd::ToggleSidebar => "Show or Hide the Sidebar",
         Cmd::Settings => if s.look.mac() { "Settings" } else { "Preferences" },
         Cmd::Archive => "Archive Session",
+        Cmd::ForkSession => "Fork Session",
         Cmd::ToggleSide => "Show or Hide Side Questions",
         Cmd::ToggleTerminal => "Show or Hide the Terminal",
         Cmd::ToggleBrowser => "Show or Hide the Browser",
@@ -203,6 +207,7 @@ pub fn words(cmd: Cmd) -> &'static str {
         Cmd::RenameSession => "title name",
         Cmd::Pin => "favourite favorite star keep",
         Cmd::Archive => "end close done remove hide",
+        Cmd::ForkSession => "branch duplicate clone copy split",
         Cmd::CopyBranch => "git clipboard",
         Cmd::ShowFolder => "reveal directory worktree files",
         Cmd::PrevMessage => "transcript navigate copy reply expand",
@@ -246,7 +251,7 @@ pub fn glyph(cmd: Cmd) -> &'static rune::Icon {
         Cmd::Model => &ic::SPARKLE,
         Cmd::Pin => &ic::PIN,
         Cmd::Archive => &ic::ARCHIVE,
-        Cmd::CopyBranch => &ic::BRANCH,
+        Cmd::ForkSession | Cmd::CopyBranch => &ic::BRANCH,
         Cmd::ShowFolder | Cmd::ToggleFiles => &ic::FOLDER,
         Cmd::ScrollTop => &ic::CHEVRON_UP,
         Cmd::ScrollBottom => &ic::CHEVRON_DOWN,
@@ -284,6 +289,7 @@ pub fn available(s: &App, cmd: Cmd) -> bool {
         Cmd::FocusComposer => live,
         Cmd::Pin => session.is_some_and(|x| x.archived_at.is_none()) && s.has_pins(),
         Cmd::Archive => session.is_some_and(|x| x.archived_at.is_none()),
+        Cmd::ForkSession => session.is_some_and(|x| s.can_fork(x)),
         Cmd::CopyBranch => session.is_some_and(|x| x.worktree.is_some()),
         Cmd::ShowFolder => session.is_some(),
         Cmd::ToggleTerminal => s.terminal_allowed(),
@@ -303,8 +309,9 @@ pub fn available(s: &App, cmd: Cmd) -> bool {
     }
 }
 
-const KEYED: [Cmd; 42] = [
+const KEYED: [Cmd; 43] = [
     Cmd::Archive,
+    Cmd::ForkSession,
     Cmd::NewSession,
     Cmd::QuickTask,
     Cmd::Attach,
@@ -376,6 +383,7 @@ pub fn chord(look: Look, cmd: Cmd) -> Option<String> {
         Cmd::ToggleFiles => if mac { "super+shift+e" } else { "ctrl+shift+e" }.into(),
         // ⌘⌫ would be "delete to the line's start" in the composer; ⌃⌘A is Mail's Archive.
         Cmd::Archive => if mac { "ctrl+super+a" } else { "ctrl+alt+a" }.into(),
+        Cmd::ForkSession => if mac { "super+shift+f" } else { "ctrl+shift+f" }.into(),
         Cmd::ShowFolder if mac => "super+alt+r".into(),
         // Where a document view keeps its ends: ⌘↑ ⌘↓ on a Mac, Ctrl+Home Ctrl+End elsewhere.
         Cmd::ScrollTop => if mac { "super+up" } else { "ctrl+home" }.into(),
@@ -428,6 +436,7 @@ pub fn label(look: Look, cmd: Cmd) -> String {
         Cmd::ToggleChanges => if mac { "⇧⌘G" } else { "Ctrl+Shift+G" },
         Cmd::ToggleFiles => if mac { "⇧⌘E" } else { "Ctrl+Shift+E" },
         Cmd::Archive => if mac { "⌃⌘A" } else { "Ctrl+Alt+A" },
+        Cmd::ForkSession => if mac { "⇧⌘F" } else { "Ctrl+Shift+F" },
         Cmd::ShowFolder => if mac { "⌥⌘R" } else { "" },
         Cmd::ScrollTop => if mac { "⌘↑" } else { "Ctrl+Home" },
         Cmd::ScrollBottom => if mac { "⌘↓" } else { "Ctrl+End" },
@@ -700,6 +709,11 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 s.archive(&x.session_id);
             }
         }
+        Cmd::ForkSession => {
+            if let Some(x) = session.filter(|x| s.can_fork(x)) {
+                s.request_fork(&x.session_id, None);
+            }
+        }
         Cmd::ShowFolder => {
             if let Some(p) = session.and_then(|x| s.workspace(&x.workspace_id).map(|w| w.path.clone())) {
                 s.reveal(&p);
@@ -896,6 +910,7 @@ pub fn menu_table() -> Vec<(Option<&'static str>, Option<&'static str>, Option<&
         (Some("Go to Session 9"), Some("Session"), Some("cmd+9"), |s, tx| run(s, Cmd::Jump(9), tx)),
         (None, Some("Session"), None, noop),
         (Some("Rename Session…"), Some("Session"), Some("f2"), |s, tx| run(s, Cmd::RenameSession, tx)),
+        (Some("Fork Session"), Some("Session"), Some("shift+cmd+f"), |s, tx| run(s, Cmd::ForkSession, tx)),
         (Some("Pin or Unpin Session"), Some("Session"), Some("ctrl+cmd+p"), |s, tx| run(s, Cmd::Pin, tx)),
         (Some("Copy Branch Name"), Some("Session"), None, |s, tx| run(s, Cmd::CopyBranch, tx)),
         (Some("Show Session Folder in Finder"), Some("Session"), Some("alt+cmd+r"), |s, tx| run(s, Cmd::ShowFolder, tx)),

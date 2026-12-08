@@ -516,6 +516,143 @@ fn an_archived_or_ended_session_can_be_resumed() {
     assert!(!has(&ui, "resume"));
 }
 
+/// Forking a session checks worktree/checkpoint state via `session.fork_preview`,
+/// prompts when dirty or when an earlier-message checkpoint exists, and opens the
+/// forked session with its `Forked from …` divider.
+#[test]
+fn session_forking_prompts_for_dirty_and_checkpoint_and_opens_fork() {
+    use agenthost_proto::methods::{SESSION_FORK, SESSION_FORK_PREVIEW};
+    let has = |ui: &rune::Runtime<model::App>, key: &str| ui.elements().iter().any(|e| e.key.as_deref() == Some(key));
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let b = ui.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+        let (x, y) = (b.rect[0] + b.rect[2] / 2.0, b.rect[1] + b.rect[3] / 2.0);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+    };
+
+    let mut ui = crate::app_offline().headless_runtime((1280.0, 900.0), rune::Env::default());
+    let (fake, _from_host, mut to_host) = bridge::Bridge::fake();
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "session").unwrap().1;
+    ui.update(move |s, _| {
+        f(s);
+        s.info.as_mut().unwrap().protocol_version = 28;
+        s.bridge = Some(fake);
+        s.conn = model::Conn::Connected;
+        let sid = match &s.screen {
+            model::Screen::Session(id) => id.clone(),
+            _ => panic!("expected session screen"),
+        };
+        if let Some(x) = s.sessions.iter_mut().find(|x| x.session_id == sid) {
+            x.side_questions = true;
+            x.state = SessionState::Idle;
+        }
+        // Seed two turns with a forkable cursor between them.
+        s.transcripts.insert(
+            sid.clone(),
+            model::Transcript {
+                events: vec![
+                    Event { session_id: sid.clone(), seq: 1, kind: EventType::Prompt, payload: serde_json::json!({"text": "first"}), ts: 1000 },
+                    Event { session_id: sid.clone(), seq: 2, kind: EventType::AgentMessage, payload: serde_json::json!({"text": "done first"}), ts: 2000 },
+                    Event { session_id: sid.clone(), seq: 3, kind: EventType::SessionCursor, payload: serde_json::json!({"cursor_id": "cur_1", "cutoff_seq": 2, "can_fork": true, "has_checkpoint": true}), ts: 3000 },
+                    Event { session_id: sid.clone(), seq: 4, kind: EventType::Prompt, payload: serde_json::json!({"text": "second"}), ts: 4000 },
+                    Event { session_id: sid.clone(), seq: 5, kind: EventType::AgentMessage, payload: serde_json::json!({"text": "done second"}), ts: 5000 },
+                ],
+                ..Default::default()
+            },
+        );
+    });
+    for _ in 0..3 {
+        ui.frame(0.016);
+    }
+
+    // Inline "Fork from here" button appears for the forkable cursor.
+    assert!(has(&ui, "fork-cursor-cur_1"));
+    click(&mut ui, "fork-cursor-cur_1");
+
+    let mut preview_call = None;
+    while let Ok(cmd) = to_host.try_recv() {
+        if let bridge::ToHost::Call { method, params, .. } = cmd {
+            if method == SESSION_FORK_PREVIEW {
+                preview_call = Some(params);
+            }
+        }
+    }
+    let preview_params = preview_call.expect("expected session.fork_preview call");
+    assert_eq!(preview_params["cursor_id"], "cur_1");
+    let parent_id = preview_params["session_id"].as_str().unwrap().to_string();
+
+    // Host reports a git checkpoint + uncommitted changes: confirmation dialog opens.
+    ui.update(|s, _| {
+        s.apply(bridge::FromHost::Reply {
+            tag: bridge::Tag::ForkPreview {
+                session: parent_id.clone(),
+                cursor_id: Some("cur_1".into()),
+            },
+            result: Ok(serde_json::to_value(SessionForkPreview {
+                has_worktree: true,
+                branch: Some("agenthost/parent".into()),
+                uncommitted_files: 1,
+                untracked_files: 1,
+                has_checkpoint: true,
+            })
+            .unwrap()),
+        });
+    });
+    for _ in 0..2 {
+        ui.frame(0.016);
+    }
+    assert!(has(&ui, "fork-confirm-alert"));
+    assert!(has(&ui, "fork-checkpoint"));
+    assert!(has(&ui, "fork-include-uncommitted"));
+    assert!(has(&ui, "fork-last-commit"));
+
+    // Choosing "Restore Files from This Point" sends `session.fork` with `files: "checkpoint"`.
+    click(&mut ui, "fork-checkpoint");
+    let mut fork_call = None;
+    while let Ok(cmd) = to_host.try_recv() {
+        if let bridge::ToHost::Call { method, params, .. } = cmd {
+            if method == SESSION_FORK {
+                fork_call = Some(params);
+            }
+        }
+    }
+    let fork_params = fork_call.expect("expected session.fork call");
+    assert_eq!(fork_params["cursor_id"], "cur_1");
+    assert_eq!(fork_params["files"], "checkpoint");
+
+    // Host returns the forked session: app opens it and shows the "Forked from …" divider.
+    ui.update(|s, _| {
+        let mut child = s.session(&parent_id).unwrap().clone();
+        child.session_id = "ses_fork_1".into();
+        child.title = Some("Fork of Original".into());
+        child.forked_from = Some(SessionForkOrigin {
+            session_id: parent_id.clone(),
+            title: Some("Original".into()),
+            branch: Some("agenthost/parent".into()),
+        });
+        s.transcripts.insert(
+            "ses_fork_1".into(),
+            model::Transcript {
+                events: vec![
+                    Event { session_id: "ses_fork_1".into(), seq: 1, kind: EventType::Prompt, payload: serde_json::json!({"text": "first"}), ts: 1000 },
+                    Event { session_id: "ses_fork_1".into(), seq: 2, kind: EventType::SessionState, payload: serde_json::json!({"state": "created", "forked_from": {"session_id": parent_id, "title": "Original"}}), ts: 3000 },
+                ],
+                ..Default::default()
+            },
+        );
+        s.apply(bridge::FromHost::Reply {
+            tag: bridge::Tag::SessionForked,
+            result: Ok(serde_json::to_value(&child).unwrap()),
+        });
+        assert_eq!(s.screen, model::Screen::Session("ses_fork_1".into()));
+    });
+    for _ in 0..3 {
+        ui.frame(0.016);
+    }
+    assert!(has(&ui, "forked-from-divider"));
+}
+
 /// The message box styles Markdown as it is typed: code between backticks is drawn monospaced
 /// (wider, for a row of `i`s) and bold text bold (wider too), while half-written Markdown is
 /// drawn as plain text; and the text itself, which is what gets sent, is never changed.

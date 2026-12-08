@@ -24,8 +24,9 @@ pub(super) fn archived(s: &App, t: &Theme) -> El {
             let a = short_age(ts, s.look);
             if a == "now" { "Archived just now".to_string() } else { format!("Archived {a} ago") }
         });
-        let (open, unarchive, resume) = (x.session_id.clone(), x.session_id.clone(), x.session_id.clone());
+        let (open, unarchive, resume, fork) = (x.session_id.clone(), x.session_id.clone(), x.session_id.clone(), x.session_id.clone());
         let resumable = s.can_resume(x);
+        let forkable = s.can_fork(x);
         rows.push(
             row()
                 .key(format!("archived-{}", x.session_id))
@@ -46,6 +47,7 @@ pub(super) fn archived(s: &App, t: &Theme) -> El {
                     s.close_overlays();
                     s.open_session(&open);
                 }))
+                .children(forkable.then(|| t.icon_act(&ic::BRANCH, "Fork", move |s| s.request_fork(&fork, None)).key(format!("fork-{}", x.session_id)).help("Start a new session from this conversation")))
                 .children(resumable.then(|| t.icon_act(&ic::PLAY, "Resume", move |s| s.resume_session(&resume)).key(format!("resume-{}", x.session_id)).help("Unarchive it and carry on where it stopped")))
                 .child(t.icon_act(&ic::REOPEN, "Unarchive", move |s| s.unarchive(&unarchive)).key(format!("unarchive-{}", x.session_id))),
         );

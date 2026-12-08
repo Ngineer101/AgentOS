@@ -217,6 +217,17 @@ CREATE TABLE IF NOT EXISTS memory_state (
     last_error TEXT
 );
 CREATE INDEX IF NOT EXISTS events_by_ts ON events(ts);
+CREATE TABLE IF NOT EXISTS session_checkpoints (
+    session_id TEXT NOT NULL REFERENCES sessions(session_id),
+    cursor_id TEXT NOT NULL,
+    cutoff_seq INTEGER NOT NULL,
+    prompt_seq INTEGER,
+    head_commit TEXT,
+    tree_sha TEXT,
+    ref_name TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, cursor_id)
+) WITHOUT ROWID;
 "#;
 
 /// Columns added after the first release, for databases created before them.
@@ -267,4 +278,10 @@ pub(super) const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("automations", "check_hash", "TEXT"),
     // Hosts you let this session reach (`Session::allowed_hosts`), JSON.
     ("sessions", "allowed_hosts", "TEXT"),
+    // Where a forked session branched from (`Session::forked_from`, protocol 28),
+    // and the seq of its fork boundary event so stats/memory skip inherited history.
+    ("sessions", "forked_from_session_id", "TEXT"),
+    ("sessions", "forked_from_title", "TEXT"),
+    ("sessions", "forked_from_branch", "TEXT"),
+    ("sessions", "forked_base_seq", "INTEGER"),
 ];

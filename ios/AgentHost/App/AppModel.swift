@@ -1195,6 +1195,89 @@ final class AppModel: ObservableObject {
         await subscribe(sessionId)
     }
 
+    /// Whether a session can be forked into a new standalone session (protocol 28):
+    /// its agent supports `session/fork`, it has a conversation, and no turn is running.
+    func canFork(_ s: SessionInfo) -> Bool {
+        guard s.canAskSideQuestions,
+              !SessionStateName.isBusy(s.state),
+              s.state != SessionStateName.created,
+              s.state != SessionStateName.starting
+        else { return false }
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return s.acpSessionId != nil
+            && (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.forkProtocolVersion
+    }
+
+    /// Check worktree dirty state and checkpoint availability before forking.
+    func forkPreview(_ sessionId: String, cursorId: String? = nil) async throws -> SessionForkPreviewModel {
+        #if DEBUG
+        if isDemo {
+            let s = session(sessionId)
+            return SessionForkPreviewModel(
+                hasWorktree: s?.worktree != nil,
+                branch: s?.branch,
+                uncommittedFiles: s?.worktree != nil ? 2 : 0,
+                untrackedFiles: 0,
+                hasCheckpoint: cursorId != nil
+            )
+        }
+        #endif
+        var params: [String: Any] = ["session_id": sessionId]
+        if let cursorId { params["cursor_id"] = cursorId }
+        return try await call(RPC.sessionForkPreview, params)
+    }
+
+    /// Fork a session into a new standalone session and start following it.
+    func fork(_ sessionId: String, cursorId: String? = nil, files: ForkFilesMode = .lastCommit) async throws -> SessionInfo {
+        #if DEBUG
+        if isDemo, let parent = session(sessionId) {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let childId = "ses_fork_\(UUID().uuidString.prefix(8))"
+            let child = SessionInfo(
+                sessionId: childId,
+                workspaceId: parent.workspaceId,
+                agent: parent.agent,
+                profileId: parent.profileId,
+                state: SessionStateName.idle,
+                stateReason: nil,
+                title: "Fork of \(sessionTitle(parent))",
+                createdAt: now,
+                updatedAt: now,
+                lastSeq: 0,
+                archivedAt: nil,
+                acpSessionId: "demo-fork",
+                worktree: parent.worktree.map { SessionWorktree(path: $0.path + "-fork", branch: "agenthost/fork-\(childId.suffix(6))") },
+                configOptions: parent.configOptions,
+                sideQuestions: true,
+                commands: parent.commands,
+                pullRequest: nil,
+                automationId: nil,
+                queuePaused: false,
+                approvalModeRaw: ApprovalMode.ask.rawValue,
+                allowedHosts: parent.allowedHosts,
+                forkedFrom: SessionForkOrigin(sessionId: parent.sessionId, title: parent.title, branch: parent.branch)
+            )
+            upsert(child)
+            return child
+        }
+        #endif
+        var params: [String: Any] = [
+            "session_id": sessionId,
+            "files": files.rawValue,
+        ]
+        if let cursorId { params["cursor_id"] = cursorId }
+        let s: SessionInfo = try await call(RPC.sessionFork, params)
+        upsert(s)
+        watched.insert(s.sessionId)
+        if transcripts[s.sessionId] == nil {
+            transcripts[s.sessionId] = Transcript(sessionId: s.sessionId)
+        }
+        await subscribe(s.sessionId)
+        return s
+    }
+
     /// Whether the session's approval mode can be changed here: the host
     /// knows modes (protocol 22) and the session isn't a run of an
     /// automation (those ask as their automation says).

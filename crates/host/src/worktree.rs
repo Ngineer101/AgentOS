@@ -7,7 +7,7 @@
 //! (see [`GitAccess`]).
 
 use crate::config::HostConfig;
-use agenthost_proto::SessionWorktree;
+use agenthost_proto::{ForkFilesMode, SessionWorktree};
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -460,6 +460,407 @@ pub async fn ensure(workspace: &Path, wt: &SessionWorktree) -> Result<()> {
     Ok(())
 }
 
+/// Maximum size of a single untracked file captured into git objects for an
+/// automatic per-turn checkpoint (10 MiB). Larger untracked files are skipped
+/// during checkpoints so stray build/download artifacts never bloat `.git`.
+pub const CHECKPOINT_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Private ref namespace for per-turn checkpoints: invisible to `git branch`,
+/// `git tag`, `git log` and `git push`, and deleted when a session is archived.
+pub const CHECKPOINT_REF_PREFIX: &str = "refs/agenthost/checkpoints";
+
+/// Uncommitted changes in a session's worktree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DirtyCounts {
+    /// Modified, added, deleted or renamed tracked entries (staged or unstaged).
+    pub uncommitted: usize,
+    /// Non-ignored untracked files.
+    pub untracked: usize,
+}
+
+/// A pinned snapshot of a worktree's tracked and untracked files at a turn boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub head_commit: String,
+    pub tree_sha: String,
+    pub ref_name: String,
+}
+
+/// Run `git -C <dir> <args>` with optional extra env and stdin bytes, returning raw stdout.
+async fn git_bytes(
+    dir: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &std::ffi::OsStr)],
+    stdin_data: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    use tokio::io::AsyncWriteExt;
+    let mut cmd = git_command(dir, args);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    if stdin_data.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().context("run git (is it installed?)")?;
+    if let Some(data) = stdin_data {
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(data).await?;
+            stdin.shutdown().await?;
+        }
+    }
+    let out = child.wait_with_output().await?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!(
+            "git {} failed: {}",
+            args.first().copied().unwrap_or(""),
+            if err.is_empty() {
+                out.status.to_string()
+            } else {
+                err
+            }
+        );
+    }
+    Ok(out.stdout)
+}
+
+/// Count uncommitted (staged/unstaged tracked) and non-ignored untracked files.
+pub async fn dirty_counts(dir: &Path) -> Result<DirtyCounts> {
+    let raw = git_bytes(dir, &["status", "--porcelain", "-z", "-uall"], &[], None).await?;
+    let mut counts = DirtyCounts::default();
+    let mut iter = raw.split(|b| *b == 0);
+    while let Some(entry) = iter.next() {
+        if entry.len() < 3 {
+            continue;
+        }
+        let (x, y) = (entry[0], entry[1]);
+        if x == b'?' && y == b'?' {
+            counts.untracked += 1;
+        } else {
+            counts.uncommitted += 1;
+            // Renames and copies emit the original path as a second NUL record.
+            if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+                let _ = iter.next();
+            }
+        }
+    }
+    Ok(counts)
+}
+
+/// Removes a temporary index file when dropped.
+struct TempIndex(PathBuf);
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Snapshot `dir`'s current working tree into git objects using a temporary
+/// index (never touching `dir`'s real index, HEAD or working files).
+/// Returns `(head_commit, tree_sha, skipped_large_untracked_rel_paths)`.
+async fn snapshot_worktree(
+    dir: &Path,
+    max_untracked_bytes: Option<u64>,
+) -> Result<(String, String, Vec<PathBuf>)> {
+    let head = git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
+    let idx_path = std::env::temp_dir().join(format!(
+        "agenthost-idx-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let _guard = TempIndex(idx_path.clone());
+    let env = [("GIT_INDEX_FILE", idx_path.as_os_str())];
+
+    git_bytes(dir, &["read-tree", &head], &env, None).await?;
+    git_bytes(dir, &["add", "-u"], &env, None).await?;
+
+    let untracked_raw =
+        git_bytes(dir, &["ls-files", "-z", "--others", "--exclude-standard"], &[], None).await?;
+    let mut to_stage: Vec<u8> = Vec::new();
+    let mut skipped: Vec<PathBuf> = Vec::new();
+    for raw_path in untracked_raw.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let Ok(rel_str) = std::str::from_utf8(raw_path) else {
+            continue;
+        };
+        let rel = PathBuf::from(rel_str);
+        let full = dir.join(&rel);
+        let Ok(meta) = std::fs::symlink_metadata(&full) else {
+            continue;
+        };
+        if let Some(limit) = max_untracked_bytes {
+            if meta.is_file() && meta.len() > limit {
+                skipped.push(rel);
+                continue;
+            }
+        }
+        to_stage.extend_from_slice(raw_path);
+        to_stage.push(0);
+    }
+    if !to_stage.is_empty() {
+        git_bytes(
+            dir,
+            &["add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+            &env,
+            Some(&to_stage),
+        )
+        .await?;
+    }
+    let tree_raw = git_bytes(dir, &["write-tree"], &env, None).await?;
+    let tree = String::from_utf8_lossy(&tree_raw).trim().to_string();
+    Ok((head, tree, skipped))
+}
+
+fn safe_ref_component(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') { c } else { '_' })
+        .collect()
+}
+
+/// Capture an invisible git checkpoint of `dir` and pin it under
+/// `refs/agenthost/checkpoints/<session_id>/<checkpoint_id>` so `git gc`
+/// keeps it until the session is archived.
+pub async fn capture_checkpoint(
+    dir: &Path,
+    session_id: &str,
+    checkpoint_id: &str,
+) -> Result<Checkpoint> {
+    let (head_commit, tree_sha, skipped) =
+        snapshot_worktree(dir, Some(CHECKPOINT_MAX_FILE_BYTES)).await?;
+    if !skipped.is_empty() {
+        tracing::info!(
+            session = session_id,
+            count = skipped.len(),
+            "skipped large untracked file(s) from checkpoint"
+        );
+    }
+    let author = std::ffi::OsStr::new("AgentOS");
+    let email = std::ffi::OsStr::new("agenthost@local");
+    let env = [
+        ("GIT_AUTHOR_NAME", author),
+        ("GIT_AUTHOR_EMAIL", email),
+        ("GIT_COMMITTER_NAME", author),
+        ("GIT_COMMITTER_EMAIL", email),
+    ];
+    let commit_raw = git_bytes(
+        dir,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit-tree",
+            &tree_sha,
+            "-p",
+            &head_commit,
+            "-m",
+            "agenthost checkpoint",
+        ],
+        &env,
+        None,
+    )
+    .await?;
+    let commit_sha = String::from_utf8_lossy(&commit_raw).trim().to_string();
+    let ref_name = format!(
+        "{CHECKPOINT_REF_PREFIX}/{}/{}",
+        safe_ref_component(session_id),
+        safe_ref_component(checkpoint_id)
+    );
+    git(dir, &["update-ref", &ref_name, &commit_sha]).await?;
+    Ok(Checkpoint {
+        head_commit,
+        tree_sha,
+        ref_name,
+    })
+}
+
+/// Delete all checkpoint refs belonging to `session_id` so `git gc` can reclaim them.
+pub async fn remove_checkpoints(repo: &Path, session_id: &str) -> Result<usize> {
+    let prefix = format!("{CHECKPOINT_REF_PREFIX}/{}/", safe_ref_component(session_id));
+    let listed = git(repo, &["for-each-ref", "--format=%(refname)", &prefix]).await?;
+    let refs: Vec<&str> = listed.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if refs.is_empty() {
+        return Ok(0);
+    }
+    let mut batch = String::new();
+    for r in &refs {
+        batch.push_str("delete ");
+        batch.push_str(r);
+        batch.push('\n');
+    }
+    git_bytes(repo, &["update-ref", "--stdin"], &[], Some(batch.as_bytes())).await?;
+    Ok(refs.len())
+}
+
+/// Check out `tree_sha` into `dir`'s working tree while keeping `HEAD` and the
+/// index at `HEAD`, so differences from `HEAD` appear cleanly as uncommitted
+/// changes.
+async fn restore_tree(dir: &Path, tree_sha: &str) -> Result<()> {
+    git(dir, &["read-tree", "--reset", "-u", tree_sha]).await?;
+    git(dir, &["reset", "--mixed", "--quiet", "HEAD"]).await?;
+    Ok(())
+}
+
+/// Create a forked session's worktree from a parent session's worktree/branch
+/// according to `mode`. A no-op if `child_wt` already exists on disk.
+pub async fn add_from_session(
+    repo: &Path,
+    child_wt: &SessionWorktree,
+    parent_wt: &SessionWorktree,
+    mode: ForkFilesMode,
+    checkpoint: Option<(&str, &str)>,
+) -> Result<()> {
+    let child_dir = Path::new(&child_wt.path);
+    if child_dir.join(".git").exists() {
+        return Ok(());
+    }
+    if let Some(parent) = child_dir.parent() {
+        crate::config::create_private_dir(parent)?;
+    }
+    let parent_dir = Path::new(&parent_wt.path);
+    let parent_live = parent_dir.join(".git").exists();
+
+    match mode {
+        ForkFilesMode::Checkpoint => {
+            let (head_commit, tree_sha) = checkpoint
+                .ok_or_else(|| anyhow!("no file checkpoint is available for that point"))?;
+            let commit = git(
+                repo,
+                &["rev-parse", "--verify", "--quiet", &format!("{head_commit}^{{commit}}")],
+            )
+            .await
+            .context("checkpoint base commit is no longer present in the repository")?;
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--no-track",
+                    "-b",
+                    &child_wt.branch,
+                    &child_wt.path,
+                    &commit,
+                ],
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "could not create a forked worktree for the session in {}",
+                    repo.display()
+                )
+            })?;
+            restore_tree(child_dir, tree_sha)
+                .await
+                .context("could not restore checkpoint files into the forked worktree")?;
+        }
+        ForkFilesMode::LastCommit => {
+            let commit = if parent_live {
+                git(parent_dir, &["rev-parse", "--verify", "--quiet", "HEAD"]).await?
+            } else {
+                git(
+                    repo,
+                    &[
+                        "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        &format!("refs/heads/{}^{{commit}}", parent_wt.branch),
+                    ],
+                )
+                .await
+                .with_context(|| format!("parent branch {} is no longer present", parent_wt.branch))?
+            };
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--no-track",
+                    "-b",
+                    &child_wt.branch,
+                    &child_wt.path,
+                    &commit,
+                ],
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "could not create a forked worktree for the session in {}",
+                    repo.display()
+                )
+            })?;
+        }
+        ForkFilesMode::IncludeUncommitted => {
+            if parent_live {
+                let (head_commit, tree_sha, skipped_large) =
+                    snapshot_worktree(parent_dir, Some(CHECKPOINT_MAX_FILE_BYTES)).await?;
+                git(
+                    repo,
+                    &[
+                        "worktree",
+                        "add",
+                        "--quiet",
+                        "--no-track",
+                        "-b",
+                        &child_wt.branch,
+                        &child_wt.path,
+                        &head_commit,
+                    ],
+                )
+                .await
+                .with_context(|| {
+                    format!(
+                        "could not create a forked worktree for the session in {}",
+                        repo.display()
+                    )
+                })?;
+                restore_tree(child_dir, &tree_sha)
+                    .await
+                    .context("could not copy uncommitted changes into the forked worktree")?;
+                for rel in skipped_large {
+                    let src = parent_dir.join(&rel);
+                    let dst = child_dir.join(&rel);
+                    if let Some(p) = dst.parent() {
+                        let _ = std::fs::create_dir_all(p);
+                    }
+                    let _ = std::fs::copy(&src, &dst);
+                }
+            } else {
+                let commit = git(
+                    repo,
+                    &[
+                        "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        &format!("refs/heads/{}^{{commit}}", parent_wt.branch),
+                    ],
+                )
+                .await
+                .with_context(|| format!("parent branch {} is no longer present", parent_wt.branch))?;
+                git(
+                    repo,
+                    &[
+                        "worktree",
+                        "add",
+                        "--quiet",
+                        "--no-track",
+                        "-b",
+                        &child_wt.branch,
+                        &child_wt.path,
+                        &commit,
+                    ],
+                )
+                .await
+                .with_context(|| {
+                    format!(
+                        "could not create a forked worktree for the session in {}",
+                        repo.display()
+                    )
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Remove a session's worktree if it has no uncommitted changes (its branch
 /// stays either way). Returns whether it was removed; a worktree with
 /// changes, or one git refuses to remove, is kept as it is.
@@ -906,5 +1307,98 @@ mod tests {
         }
         child.wait().unwrap();
         assert!(std::fs::read_to_string(&log).unwrap_or_default().contains("theirs"));
+    }
+
+    #[tokio::test]
+    async fn fork_worktree_supports_dirty_clean_archived_and_checkpoint_rewind() {
+        let t = tempdir();
+        let work = t.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        sh(&work, &["init", "-q", "-b", "main"]);
+        std::fs::write(work.join(".gitignore"), "*.ignored\n").unwrap();
+        let c1 = commit(&work, "README.md", "v1");
+
+        // Parent worktree starts at c1.
+        let parent = worktree_in(t.path(), "parent");
+        add(&work, &parent).await.unwrap();
+        let pdir = Path::new(&parent.path);
+
+        // Turn 1: edit README.md + create untracked note.txt + ignored file, then checkpoint.
+        std::fs::write(pdir.join("README.md"), "v1-edited").unwrap();
+        std::fs::write(pdir.join("note.txt"), "turn-1-note").unwrap();
+        std::fs::write(pdir.join("skip.ignored"), "ignored").unwrap();
+
+        let counts = dirty_counts(pdir).await.unwrap();
+        assert_eq!(counts, DirtyCounts { uncommitted: 1, untracked: 1 });
+
+        let cp1 = capture_checkpoint(pdir, "ses_parent", "cur_1").await.unwrap();
+        assert_eq!(cp1.head_commit, c1);
+        // Invisible to `git branch`.
+        assert!(!sh(&work, &["branch", "-a"]).contains("checkpoint"));
+
+        // Turn 2: commit a change and add more uncommitted edits.
+        std::fs::write(pdir.join("README.md"), "v2").unwrap();
+        std::fs::remove_file(pdir.join("note.txt")).unwrap();
+        let c2 = commit(pdir, "extra.txt", "c2");
+        std::fs::write(pdir.join("README.md"), "v2-dirty").unwrap();
+        std::fs::write(pdir.join("later.txt"), "later-untracked").unwrap();
+
+        // 1) Fork with IncludeUncommitted gets c2 + v2-dirty + later.txt, leaves parent untouched.
+        let child_dirty = worktree_in(t.path(), "child_dirty");
+        add_from_session(&work, &child_dirty, &parent, ForkFilesMode::IncludeUncommitted, None)
+            .await
+            .unwrap();
+        let ddir = Path::new(&child_dirty.path);
+        assert_eq!(sh(ddir, &["rev-parse", "HEAD"]), c2);
+        assert_eq!(std::fs::read_to_string(ddir.join("README.md")).unwrap(), "v2-dirty");
+        assert_eq!(std::fs::read_to_string(ddir.join("later.txt")).unwrap(), "later-untracked");
+        assert!(!ddir.join("skip.ignored").exists());
+        assert_eq!(std::fs::read_to_string(pdir.join("README.md")).unwrap(), "v2-dirty");
+
+        // 2) Fork with LastCommit gets clean c2 (no v2-dirty, no later.txt).
+        let child_clean = worktree_in(t.path(), "child_clean");
+        add_from_session(&work, &child_clean, &parent, ForkFilesMode::LastCommit, None)
+            .await
+            .unwrap();
+        let cldir = Path::new(&child_clean.path);
+        assert_eq!(sh(cldir, &["rev-parse", "HEAD"]), c2);
+        assert_eq!(std::fs::read_to_string(cldir.join("README.md")).unwrap(), "v2");
+        assert!(!cldir.join("later.txt").exists());
+        assert_eq!(dirty_counts(cldir).await.unwrap(), DirtyCounts::default());
+
+        // 3) Fork with Checkpoint rewinds HEAD to c1 AND restores Turn 1's exact files!
+        let child_cp = worktree_in(t.path(), "child_cp");
+        add_from_session(
+            &work,
+            &child_cp,
+            &parent,
+            ForkFilesMode::Checkpoint,
+            Some((&cp1.head_commit, &cp1.tree_sha)),
+        )
+        .await
+        .unwrap();
+        let cpdir = Path::new(&child_cp.path);
+        assert_eq!(sh(cpdir, &["rev-parse", "HEAD"]), c1);
+        assert_eq!(std::fs::read_to_string(cpdir.join("README.md")).unwrap(), "v1-edited");
+        assert_eq!(std::fs::read_to_string(cpdir.join("note.txt")).unwrap(), "turn-1-note");
+        assert!(!cpdir.join("extra.txt").exists());
+        assert!(!cpdir.join("later.txt").exists());
+
+        // 4) Removing checkpoints deletes the private refs cleanly.
+        let removed = remove_checkpoints(&work, "ses_parent").await.unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(remove_checkpoints(&work, "ses_parent").await.unwrap(), 0);
+
+        // 5) Forking an archived (removed) worktree falls back to its branch ref.
+        sh(pdir, &["checkout", "--", "."]);
+        std::fs::remove_file(pdir.join("later.txt")).unwrap();
+        std::fs::remove_file(pdir.join("skip.ignored")).unwrap();
+        assert!(remove_if_clean(&parent).await.unwrap());
+        assert!(!pdir.exists());
+        let child_arch = worktree_in(t.path(), "child_arch");
+        add_from_session(&work, &child_arch, &parent, ForkFilesMode::IncludeUncommitted, None)
+            .await
+            .unwrap();
+        assert_eq!(sh(Path::new(&child_arch.path), &["rev-parse", "HEAD"]), c2);
     }
 }

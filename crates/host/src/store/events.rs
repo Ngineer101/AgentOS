@@ -265,14 +265,160 @@ impl Store {
         Ok(rows)
     }
 
+    /// Copy a parent session's event history up to `cutoff_seq` (inclusive, or
+    /// all events when `None`) into a newly-inserted forked child session,
+    /// followed by the child's `created` fork-boundary event.
+    ///
+    /// Ephemeral side conversations, queued/dropped prompts and terminal
+    /// `ended`/`failed` state events are omitted, and `prompt_seq`/`cutoff_seq`
+    /// references are remapped to the new sequential numbering. Returns
+    /// `(fork_boundary_seq, referenced_attachment_ids)`.
+    pub fn fork_copy_events(
+        &self,
+        parent_id: &str,
+        child_id: &str,
+        cutoff_seq: Option<i64>,
+        origin: &SessionForkOrigin,
+        create_payload: Value,
+    ) -> Result<(i64, Vec<String>)> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+
+        let mut skipped_prompts: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        {
+            let mut st = tx.prepare(
+                "SELECT seq FROM prompt_ids WHERE session_id = ?1 AND status IN ('queued', 'dropped')",
+            )?;
+            let rows = st.query_map(params![parent_id], |r| r.get::<_, i64>(0))?;
+            for seq in rows.flatten() {
+                skipped_prompts.insert(seq);
+            }
+        }
+
+        let parent_events: Vec<Event> = {
+            let mut st = tx.prepare(
+                "SELECT session_id, seq, type, payload, ts FROM events
+                 WHERE session_id = ?1 AND (?2 IS NULL OR seq <= ?2)
+                 ORDER BY seq",
+            )?;
+            let rows = st
+                .query_map(params![parent_id, cutoff_seq], row_event)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+
+        let mut seq_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+        let mut new_seq: i64 = 0;
+        let mut attachments: Vec<String> = Vec::new();
+        let mut last_ts = now_ms();
+
+        for ev in parent_events {
+            match ev.kind {
+                EventType::SideQuestion
+                | EventType::SideMessage
+                | EventType::SideEnd
+                | EventType::PromptDropped => continue,
+                EventType::Prompt if skipped_prompts.contains(&ev.seq) => continue,
+                EventType::SessionState => {
+                    let st = ev.payload["state"].as_str();
+                    if matches!(st, Some("ended" | "failed")) {
+                        continue;
+                    }
+                    // Drop `running` transitions belonging to a skipped prompt.
+                    if let Some(pseq) = ev.payload["prompt_seq"].as_i64() {
+                        if skipped_prompts.contains(&pseq) {
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            let mut payload = ev.payload.clone();
+            // Remap seq cross-references to the child's numbering.
+            if let Some(old_pseq) = payload.get("prompt_seq").and_then(Value::as_i64) {
+                if let Some(&mapped) = seq_map.get(&old_pseq) {
+                    payload["prompt_seq"] = Value::from(mapped);
+                }
+            }
+            if ev.kind == EventType::SessionCursor {
+                // ACP cursors belong to the parent's ACP session, not the new fork.
+                payload["can_fork"] = Value::Bool(false);
+                if let Some(old_cut) = payload.get("cutoff_seq").and_then(Value::as_i64) {
+                    let mapped = seq_map
+                        .iter()
+                        .filter(|&(&k, _)| k <= old_cut)
+                        .max_by_key(|&(&k, _)| k)
+                        .map(|(_, &v)| v)
+                        .unwrap_or(new_seq);
+                    payload["cutoff_seq"] = Value::from(mapped);
+                }
+            }
+
+            // Collect kept attachments so the host can hardlink them into the child.
+            if ev.kind == EventType::Prompt {
+                if let Some(arr) = payload["attachments"].as_array() {
+                    for a in arr {
+                        if let Some(id) = a["attachment_id"].as_str() {
+                            attachments.push(id.to_string());
+                        }
+                    }
+                }
+            } else if ev.kind == EventType::AgentFile {
+                if let Some(id) = payload["attachment"]["attachment_id"].as_str() {
+                    attachments.push(id.to_string());
+                }
+                if let Some(id) = payload["poster"]["attachment_id"].as_str() {
+                    attachments.push(id.to_string());
+                }
+            }
+
+            new_seq += 1;
+            seq_map.insert(ev.seq, new_seq);
+            last_ts = ev.ts;
+            tx.execute(
+                "INSERT INTO events (session_id, seq, type, payload, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![child_id, new_seq, ev.kind.as_str(), payload.to_string(), ev.ts],
+            )?;
+        }
+
+        // Update child's last_seq before appending the fork boundary event.
+        tx.execute(
+            "UPDATE sessions SET last_seq = ?2, updated_at = ?3 WHERE session_id = ?1",
+            params![child_id, new_seq, last_ts],
+        )?;
+        let boundary = append_in_tx(&tx, child_id, EventType::SessionState, create_payload)?;
+        tx.execute(
+            "UPDATE sessions
+             SET forked_from_session_id = ?2, forked_from_title = ?3, forked_from_branch = ?4, forked_base_seq = ?5
+             WHERE session_id = ?1",
+            params![
+                child_id,
+                origin.session_id,
+                origin.title,
+                origin.branch,
+                boundary.seq,
+            ],
+        )?;
+        tx.commit()?;
+        attachments.sort();
+        attachments.dedup();
+        Ok((boundary.seq, attachments))
+    }
+
     /// What `stats.get` counts from: when turns began and ended and when
     /// approvals were asked and answered, from `since` (ms) on, oldest first.
+    /// Inherited events copied into a forked session (`seq <= forked_base_seq`)
+    /// are excluded so turns and approvals are never double-counted.
     pub fn stat_events(&self, since: Option<i64>) -> Result<Vec<StatEvent>> {
         let db = self.db();
         let mut st = db.prepare(
-            "SELECT session_id, type, ts, payload FROM events
-             WHERE ts >= ?1 AND type IN ('session.state', 'turn.end', 'approval.requested', 'approval.resolved')
-             ORDER BY ts, seq",
+            "SELECT e.session_id, e.type, e.ts, e.payload FROM events e
+             JOIN sessions s ON s.session_id = e.session_id
+             WHERE e.ts >= ?1
+               AND e.seq > COALESCE(s.forked_base_seq, 0)
+               AND e.type IN ('session.state', 'turn.end', 'approval.requested', 'approval.resolved')
+             ORDER BY e.ts, e.seq",
         )?;
         let rows = st
             .query_map(params![since.unwrap_or(i64::MIN)], |r| {

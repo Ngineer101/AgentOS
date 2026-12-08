@@ -55,6 +55,8 @@ private struct SessionScreen: View {
     @State private var subagentShown: SubagentRef?
     /// `session.resume` is on its way: one request at a time.
     @State private var resuming = false
+    /// Pending fork triggered from the menu or an earlier message cursor.
+    @State private var forkRequest: ForkRequest?
     /// The host wants the Run Everything warning confirmed (once per host).
     @State private var confirmRunEverything = false
     /// Whether the transcript is currently pinned to its latest message.
@@ -73,6 +75,7 @@ private struct SessionScreen: View {
     private var isArchived: Bool { session?.isArchived ?? false }
     /// Over (ended, failed or archived) and able to start again where it stopped.
     private var canResume: Bool { session.map { model.canResume($0) } ?? false }
+    private var canFork: Bool { session.map { model.canFork($0) } ?? false }
     private var isTerminal: Bool { SessionStateName.isTerminal(session?.state ?? "") }
     private var isBusy: Bool { SessionStateName.isBusy(session?.state ?? "") }
     private var canPrompt: Bool { model.link.isOnline && !isTerminal }
@@ -174,6 +177,15 @@ private struct SessionScreen: View {
                         Image(systemName: "arrow.triangle.branch")
                     }
                 }
+                if let origin = s.forkedFrom {
+                    Button {
+                        model.openSessionRequest = origin.sessionId
+                    } label: {
+                        Text("Forked from \(origin.title ?? "previous session")")
+                        Text("Open original session")
+                        Image(systemName: "arrow.triangle.branch")
+                    }
+                }
             }
             Section {
                 if let branch = s.branch {
@@ -237,6 +249,14 @@ private struct SessionScreen: View {
                     }
                     .disabled(!model.link.isOnline || !isBusy)
                     Divider()
+                    if canFork {
+                        Button {
+                            forkRequest = ForkRequest(sessionId: sessionId)
+                        } label: {
+                            Label("Fork Session", systemImage: "arrow.triangle.branch")
+                        }
+                        .disabled(!model.link.isOnline)
+                    }
                     if canResume {
                         Button {
                             resume()
@@ -267,6 +287,9 @@ private struct SessionScreen: View {
             }
         }
         .archiveFlow($archiving) { dismiss() }
+        .forkFlow($forkRequest) { forked in
+            model.openSessionRequest = forked.sessionId
+        }
         .sheet(isPresented: $showSides) {
             SideQuestionsSheet(sessionId: sessionId, selection: $sideSelection)
                 .environmentObject(model)
@@ -809,9 +832,16 @@ private struct SessionScreen: View {
             ForEach(visibleItems) { item in
                 switch item {
                 case let .row(row):
-                    TranscriptRowView(sessionId: sessionId, row: row, onApproval: { a in approvalShown = a },
-                                      onSubagent: { id in subagentShown = SubagentRef(id: id) },
-                                      onSignIn: { t in signInTarget = t })
+                    TranscriptRowView(
+                        sessionId: sessionId,
+                        row: row,
+                        canFork: canFork && model.link.isOnline,
+                        onApproval: { a in approvalShown = a },
+                        onSubagent: { id in subagentShown = SubagentRef(id: id) },
+                        onSignIn: { t in signInTarget = t },
+                        onForkCursor: { cid in forkRequest = ForkRequest(sessionId: sessionId, cursorId: cid) },
+                        onOpenSession: { id in model.openSessionRequest = id }
+                    )
                 case let .activity(_, group):
                     ActivityGroupRow(rows: group)
                 }

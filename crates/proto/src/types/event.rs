@@ -60,6 +60,11 @@ pub enum EventType {
     /// failed). Protocol 15; older clients skip it.
     #[serde(rename = "prompt.dropped")]
     PromptDropped,
+    /// `{cursor_id, cutoff_seq, can_fork, has_checkpoint?, prompt_seq?}`: a
+    /// forkable point in the conversation reported by the agent (ACP
+    /// `cursor_update`, protocol 28). Older clients skip it.
+    #[serde(rename = "session.cursor")]
+    SessionCursor,
 }
 
 
@@ -82,6 +87,7 @@ impl EventType {
             EventType::SubagentMessage => "subagent.message",
             EventType::AgentFile => "agent.file",
             EventType::PromptDropped => "prompt.dropped",
+            EventType::SessionCursor => "session.cursor",
         }
     }
 

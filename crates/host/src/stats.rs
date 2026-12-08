@@ -191,6 +191,7 @@ mod tests {
             pinned_at: None,
             queue_paused: false,
             allowed_hosts: vec![],
+            forked_from: None,
             approval_mode: Default::default(),
         }
     }

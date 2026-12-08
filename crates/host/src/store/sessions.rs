@@ -52,11 +52,19 @@ pub(super) fn row_session(r: &Row) -> rusqlite::Result<Session> {
             Some(j) => json_parse(&j)?,
             None => vec![],
         },
+        forked_from: match r.get::<_, Option<String>>(25)? {
+            Some(session_id) => Some(SessionForkOrigin {
+                session_id,
+                title: r.get(26)?,
+                branch: r.get(27)?,
+            }),
+            None => None,
+        },
     })
 }
 const SESSION_COLS: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, title, created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state";
 /// [`SESSION_COLS`] to read: the title shown is the user's, else the host's.
-pub(super) const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused, commands, approval_mode, allowed_hosts";
+pub(super) const SESSION_SELECT: &str = "session_id, workspace_id, agent, state, state_reason, acp_session_id, COALESCE(title, auto_title), created_at, updated_at, last_seq, profile_id, archived_at, worktree_path, worktree_branch, config_options, side_questions, automation_id, pr_number, pr_url, pinned_at, pr_state, queue_paused, commands, approval_mode, allowed_hosts, forked_from_session_id, forked_from_title, forked_from_branch";
 
 impl Store {
     // ---- sessions ----
@@ -343,4 +351,113 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub fn session_set_allowed_hosts(&self, session_id: &str, hosts: &[String]) -> Result<()> {
+        if hosts.is_empty() {
+            return Ok(());
+        }
+        self.db().execute(
+            "UPDATE sessions SET allowed_hosts = ?2 WHERE session_id = ?1",
+            params![session_id, serde_json::to_string(hosts)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn session_forked_base_seq(&self, session_id: &str) -> Result<i64> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT COALESCE(forked_base_seq, 0) FROM sessions WHERE session_id = ?1",
+                params![session_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or(0))
+    }
+
+    /// Whether the session has at least one completed turn or agent message.
+    pub fn session_has_turns(&self, session_id: &str) -> Result<bool> {
+        let n: i64 = self.db().query_row(
+            "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND type IN ('turn.end', 'agent.message')",
+            params![session_id],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Record a forkable cursor (and optional git tree checkpoint) for a session.
+    pub fn checkpoint_upsert(&self, cp: &SessionCheckpoint) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO session_checkpoints
+                (session_id, cursor_id, cutoff_seq, prompt_seq, head_commit, tree_sha, ref_name, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(session_id, cursor_id) DO UPDATE SET
+                cutoff_seq = excluded.cutoff_seq,
+                prompt_seq = excluded.prompt_seq,
+                head_commit = COALESCE(excluded.head_commit, session_checkpoints.head_commit),
+                tree_sha = COALESCE(excluded.tree_sha, session_checkpoints.tree_sha),
+                ref_name = COALESCE(excluded.ref_name, session_checkpoints.ref_name)",
+            params![
+                cp.session_id,
+                cp.cursor_id,
+                cp.cutoff_seq,
+                cp.prompt_seq,
+                cp.head_commit,
+                cp.tree_sha,
+                cp.ref_name,
+                cp.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Look up one forkable cursor (and its git checkpoint, if still present).
+    pub fn checkpoint_get(&self, session_id: &str, cursor_id: &str) -> Result<Option<SessionCheckpoint>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT session_id, cursor_id, cutoff_seq, prompt_seq, head_commit, tree_sha, ref_name, created_at
+                 FROM session_checkpoints WHERE session_id = ?1 AND cursor_id = ?2",
+                params![session_id, cursor_id],
+                |r| {
+                    Ok(SessionCheckpoint {
+                        session_id: r.get(0)?,
+                        cursor_id: r.get(1)?,
+                        cutoff_seq: r.get(2)?,
+                        prompt_seq: r.get(3)?,
+                        head_commit: r.get(4)?,
+                        tree_sha: r.get(5)?,
+                        ref_name: r.get(6)?,
+                        created_at: r.get(7)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Clear git tree pointers for a session's checkpoints (called when its
+    /// private checkpoint refs are deleted on archive; the cursor rows stay so
+    /// conversation-only forks still know `cutoff_seq`).
+    pub fn checkpoint_clear_trees(&self, session_id: &str) -> Result<()> {
+        self.db().execute(
+            "UPDATE session_checkpoints SET head_commit = NULL, tree_sha = NULL, ref_name = NULL WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        Ok(())
+    }
+}
+
+/// A recorded forkable cursor and optional git tree snapshot for a session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionCheckpoint {
+    pub session_id: String,
+    pub cursor_id: String,
+    /// Last event `seq` in the parent session included when forking at this cursor.
+    pub cutoff_seq: i64,
+    /// Prompt event `seq` that this cursor sits before/after, if known.
+    pub prompt_seq: Option<i64>,
+    pub head_commit: Option<String>,
+    pub tree_sha: Option<String>,
+    pub ref_name: Option<String>,
+    pub created_at: i64,
 }

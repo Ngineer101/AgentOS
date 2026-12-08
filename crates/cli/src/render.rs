@@ -264,6 +264,13 @@ impl Renderer {
                     .as_str()
                     .map(|r| format!(": {r}"))
                     .unwrap_or_default();
+                if let Some(origin) = p.get("forked_from") {
+                    let from = origin["title"]
+                        .as_str()
+                        .or_else(|| origin["session_id"].as_str())
+                        .unwrap_or("previous session");
+                    println!("\x1b[2m[forked from {from}]\x1b[0m");
+                }
                 if matches!(state, "failed" | "ended" | "starting" | "waiting_approval") {
                     println!("\x1b[2m[{state}{reason}]\x1b[0m");
                     if let Some(fix) = p["fix"].as_str() {
@@ -289,6 +296,7 @@ impl Renderer {
                 }
                 return true;
             }
+            EventType::SessionCursor => {}
         }
         false
     }

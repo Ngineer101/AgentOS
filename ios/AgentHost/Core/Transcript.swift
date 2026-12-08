@@ -84,6 +84,10 @@ enum TranscriptRow: Identifiable {
     case state(seq: Int64, state: String, reason: String?, fix: String?, signIn: Bool)
     /// `signIn`: it failed for want of a login that can be signed in from the app (protocol 25).
     case turnEnd(seq: Int64, stopReason: String, detail: String?, signIn: Bool)
+    /// Boundary showing where a forked session branched from (protocol 28).
+    case forkedFrom(seq: Int64, origin: SessionForkOrigin)
+    /// A forkable point in the conversation (ACP `cursor_update`, protocol 28).
+    case forkPoint(seq: Int64, cursorId: String, hasCheckpoint: Bool)
 
     var id: String {
         switch self {
@@ -99,6 +103,27 @@ enum TranscriptRow: Identifiable {
         case let .netDenied(seq, _, _, _): return "e\(seq)"
         case let .state(seq, _, _, _, _): return "e\(seq)"
         case let .turnEnd(seq, _, _, _): return "e\(seq)"
+        case let .forkedFrom(seq, _): return "ff\(seq)"
+        case let .forkPoint(_, cursorId, _): return "fp-\(cursorId)"
+        }
+    }
+
+    var eventSeq: Int64 {
+        switch self {
+        case let .prompt(seq, _, _, _, _): return seq
+        case let .promptNotSent(seq, _, _, _): return seq
+        case let .agentMessage(seq, _): return seq
+        case let .agentFile(seq, _, _): return seq
+        case let .thought(seq, _): return seq
+        case let .tool(t): return t.seq
+        case let .subagent(a): return a.seq
+        case let .approvalRequested(seq, _, _, _): return seq
+        case let .approvalResolved(seq, _, _, _): return seq
+        case let .netDenied(seq, _, _, _): return seq
+        case let .state(seq, _, _, _, _): return seq
+        case let .turnEnd(seq, _, _, _): return seq
+        case let .forkedFrom(seq, _): return seq
+        case let .forkPoint(seq, _, _): return seq
         }
     }
 }
@@ -435,6 +460,10 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
                 reason: p["reason"].string ?? ""
             ))
         case EventKind.sessionState:
+            if let origin = p["forked_from"].decode(SessionForkOrigin.self) {
+                rows.append(.forkedFrom(seq: e.seq, origin: origin))
+                break
+            }
             // The turn of a message that waited begins here.
             if p["state"].string == SessionStateName.running, let seq = p["prompt_seq"].int, let said = fates.tracked[seq] {
                 rows.append(promptRow(said))
@@ -461,6 +490,22 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
             rows.append(.turnEnd(seq: e.seq, stopReason: stop, detail: detail, signIn: p["sign_in"].bool ?? false))
         default:
             break
+        }
+    }
+    // Insert forkable cursor dividers right after the last row at or before each cutoff seq.
+    var cursors: [(cutoff: Int64, seq: Int64, id: String, hasCheckpoint: Bool)] = []
+    var seenCutoffs: Set<Int64> = []
+    for e in events where e.type == EventKind.sessionCursor {
+        let p = e.payload
+        guard p["can_fork"].bool == true, let cid = p["cursor_id"].string, !cid.isEmpty else { continue }
+        let cutoff = p["cutoff_seq"].int ?? e.seq
+        guard seenCutoffs.insert(cutoff).inserted else { continue }
+        cursors.append((cutoff: cutoff, seq: e.seq, id: cid, hasCheckpoint: p["has_checkpoint"].bool ?? false))
+    }
+    cursors.sort { $0.cutoff < $1.cutoff }
+    for c in cursors.reversed() {
+        if let idx = rows.lastIndex(where: { $0.eventSeq <= c.cutoff }) {
+            rows.insert(.forkPoint(seq: c.seq, cursorId: c.id, hasCheckpoint: c.hasCheckpoint), at: idx + 1)
         }
     }
     return rows

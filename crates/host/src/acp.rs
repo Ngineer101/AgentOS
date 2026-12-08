@@ -239,12 +239,15 @@ impl AcpConn {
 
 /// Parameters for `initialize`. The host advertises no client-side file
 /// system or terminal: agents use their own tools, inside the sandbox.
+/// It opts into session cursors so agents that support them emit forkable
+/// history anchors (`cursor_update`).
 pub fn initialize_params() -> Value {
     json!({
         "protocolVersion": ACP_PROTOCOL_VERSION,
         "clientCapabilities": {
             "fs": {"readTextFile": false, "writeTextFile": false},
-            "terminal": false
+            "terminal": false,
+            "session": {"cursors": {}}
         },
         "clientInfo": {"name": "agenthost", "version": env!("CARGO_PKG_VERSION")}
     })

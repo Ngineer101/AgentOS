@@ -89,7 +89,10 @@ pub use types::*;
 /// `memory.page_delete`, `memory.revisions`, `memory.revert`,
 /// `memory.consolidate`), with Brief + Topic Pages, auto-consolidation, and
 /// a reversible changelog.
-pub const PROTOCOL_VERSION: u32 = 27;
+/// 28: session forking (`session.fork`, `session.fork_preview`,
+/// `Session::forked_from`, `session.cursor` events for earlier-message forks
+/// and per-turn git checkpoints).
+pub const PROTOCOL_VERSION: u32 = 28;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

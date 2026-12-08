@@ -12,6 +12,7 @@
       "net_denied": "net.denied",
       "prompt": "prompt",
       "prompt_dropped": "prompt.dropped",
+      "session_cursor": "session.cursor",
       "session_state": "session.state",
       "side_end": "side.end",
       "side_message": "side.message",
@@ -78,6 +79,8 @@
       "session_cancel": "session.cancel",
       "session_create": "session.create",
       "session_end": "session.end",
+      "session_fork": "session.fork",
+      "session_fork_preview": "session.fork_preview",
       "session_get": "session.get",
       "session_list": "session.list",
       "session_prompt": "session.prompt",
@@ -103,7 +106,7 @@
       "session_changed": "session.changed",
       "session_delta": "session.delta"
     },
-    "protocol_version": 27,
+    "protocol_version": 28,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -365,6 +368,13 @@
       "ts": 1700000000100,
       "type": "prompt"
     },
+    "fork_preview": {
+      "branch": "agenthost/ses_1",
+      "has_checkpoint": true,
+      "has_worktree": true,
+      "uncommitted_files": 2,
+      "untracked_files": 1
+    },
     "host_info": {
       "agents": [
         {
@@ -380,7 +390,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 27,
+      "protocol_version": 28,
       "relay": {
         "configured": true,
         "connected": true,
@@ -676,6 +686,11 @@
         }
       ],
       "created_at": 1700000000000,
+      "forked_from": {
+        "branch": "agenthost/ses_0",
+        "session_id": "ses_0",
+        "title": "Original task"
+      },
       "last_seq": 4,
       "pinned_at": 1700000000500,
       "profile_id": "claude",

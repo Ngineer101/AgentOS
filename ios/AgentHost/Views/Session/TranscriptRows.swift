@@ -19,10 +19,13 @@ struct TranscriptRowView: View {
     @EnvironmentObject private var model: AppModel
     let sessionId: String
     let row: TranscriptRow
+    var canFork: Bool = false
     var onApproval: (PendingApprovalModel) -> Void
     var onSubagent: (String) -> Void = { _ in }
     /// "Sign In to …" under a session that failed for want of a login.
     var onSignIn: (AgentLoginTarget) -> Void = { _ in }
+    var onForkCursor: (String) -> Void = { _ in }
+    var onOpenSession: (String) -> Void = { _ in }
 
     var body: some View {
         switch row {
@@ -172,6 +175,50 @@ struct TranscriptRowView: View {
                         .layoutPriority(1)
                     VStack { Divider() }
                 }
+            }
+
+        case let .forkedFrom(_, origin):
+            let title = origin.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = "Forked from \(title?.isEmpty == false ? title! : "previous session")"
+            HStack(spacing: 10) {
+                VStack { Divider() }
+                Button {
+                    onOpenSession(origin.sessionId)
+                } label: {
+                    Label(label, systemImage: "arrow.triangle.branch")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .layoutPriority(1)
+                VStack { Divider() }
+            }
+            .padding(.vertical, 2)
+
+        case let .forkPoint(_, cursorId, hasCheckpoint):
+            if canFork {
+                HStack(spacing: 10) {
+                    VStack { Divider() }
+                    Button {
+                        onForkCursor(cursorId)
+                    } label: {
+                        Label("Fork from here", systemImage: "arrow.triangle.branch")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.06), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(hasCheckpoint
+                        ? "Starts a new session from this message and can restore files to this point"
+                        : "Starts a new session with the conversation up to this point")
+                    .layoutPriority(1)
+                    VStack { Divider() }
+                }
+            } else {
+                EmptyView()
             }
         }
     }

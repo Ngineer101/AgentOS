@@ -83,6 +83,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(alert) = crate::session::confirm_run_everything(s, &t) {
         root = root.child(alert);
     }
+    if let Some(alert) = crate::session::confirm_fork(s, &t) {
+        root = root.child(alert);
+    }
     if let Some(v) = crate::session::image_viewer(s, &t) {
         root = root.child(v);
     }
@@ -1144,6 +1147,13 @@ fn row_menu(s: &mut App, id: &str, p: rune::PointerPress, tx: &mut Tx) {
             archive = archive.key_equivalent(k);
         }
         let mut menu = rune::PopupMenu::new().item(rune::PopupItem::new("open", "Open"));
+        if s.can_fork(&x) {
+            let mut fork = rune::PopupItem::new("fork", "Fork Session");
+            if let Ok(k) = "shift+cmd+f".parse::<rune::Shortcut>() {
+                fork = fork.key_equivalent(k);
+            }
+            menu = menu.item(fork);
+        }
         if s.has_pins() {
             menu = menu.item(rune::PopupItem::new("pin", if x.pinned_at.is_some() { "Unpin" } else { "Pin" }));
         }
@@ -1155,6 +1165,7 @@ fn row_menu(s: &mut App, id: &str, p: rune::PointerPress, tx: &mut Tx) {
         let pinned = x.pinned_at.is_some();
         tx.popup_menu(menu, p, move |s: &mut App, picked, _| match picked {
             Some("open") => s.open_session(&id),
+            Some("fork") => s.request_fork(&id, None),
             Some("pin") => s.set_pinned(&id, !pinned),
             Some("archive") => s.archive(&id),
             Some("archive-ended") => s.archive_ended(&ws),
@@ -1182,13 +1193,22 @@ fn session_menu(s: &mut App, tx: &mut Tx) {
             archive = archive.key_equivalent(k);
         }
         let branch = s.current().is_some_and(|x| x.worktree.is_some());
+        let forkable = s.current().is_some_and(|x| s.can_fork(x));
         let mut menu = rune::PopupMenu::new().item(rune::PopupItem::new("rename", "Rename Session…").enabled(!archived));
+        if s.host_can_fork() {
+            let mut fork = rune::PopupItem::new("fork", "Fork Session").enabled(forkable);
+            if let Some(k) = key("shift+cmd+f") {
+                fork = fork.key_equivalent(k);
+            }
+            menu = menu.item(fork);
+        }
         if branch {
             menu = menu.item(rune::PopupItem::new("copy-branch", "Copy Branch Name"));
         }
         let menu = menu.separator().item(folder).separator().item(archive);
         tx.popup_menu(menu, "session-menu", |s: &mut App, picked, tx| match picked {
             Some("rename") => run(s, Cmd::RenameSession, tx),
+            Some("fork") => run(s, Cmd::ForkSession, tx),
             Some("copy-branch") => run(s, Cmd::CopyBranch, tx),
             Some("folder") => run(s, Cmd::ShowFolder, tx),
             Some("archive") => run(s, Cmd::Archive, tx),
@@ -1216,6 +1236,10 @@ fn status_strips(s: &App, t: &Theme) -> El {
         let id = x.session_id.clone();
         let when = x.archived_at.map(|ts| format!(" {} ago", short_age(ts, s.look))).filter(|w| w != " now ago").unwrap_or_default();
         let mut banner = strip(msg(format!("Archived{when} · Read only")), Color::WHITE.alpha(0.06)).key("archived-banner");
+        if s.can_fork(x) {
+            let id = id.clone();
+            banner = banner.child(t.small_button("Fork", move |s| s.request_fork(&id, None)).key("fork").help("Start a new session from this conversation"));
+        }
         if s.can_resume(x) {
             let id = id.clone();
             banner = banner.child(t.small_button("Resume", move |s| s.resume_session(&id)).key("resume").help("Unarchive it and carry on where it stopped"));
@@ -1368,7 +1392,11 @@ fn menu_layer(s: &App, t: &Theme) -> El {
         Some(Menu::Session) => {
             let live = s.current().is_some_and(|x| !x.state.is_terminal());
             let archived = s.current().is_some_and(|x| x.archived_at.is_some());
+            let forkable = s.current().is_some_and(|x| s.can_fork(x));
             let mut items = vec![Some(Item::new("Rename Session…", String::new(), |s, tx| run(s, Cmd::RenameSession, tx)).enabled(!archived))];
+            if s.host_can_fork() {
+                items.push(Some(Item::new("Fork Session", keys(look, Cmd::ForkSession), |s, tx| run(s, Cmd::ForkSession, tx)).enabled(forkable)));
+            }
             if s.current().is_some_and(|x| x.worktree.is_some()) {
                 items.push(Some(Item::new("Copy Branch Name", String::new(), |s, tx| run(s, Cmd::CopyBranch, tx))));
             }
@@ -1409,9 +1437,12 @@ fn menu_layer(s: &App, t: &Theme) -> El {
         }
         Some(Menu::Row(id, x, y)) => {
             if let Some(sess) = s.session(id) {
-                let (a, c, ws, p) = (id.clone(), id.clone(), sess.workspace_id.clone(), id.clone());
+                let (a, f, c, ws, p) = (id.clone(), id.clone(), id.clone(), sess.workspace_id.clone(), id.clone());
                 let pinned = sess.pinned_at.is_some();
                 let mut items = vec![Some(Item::new("Open", String::new(), move |s, _| s.open_session(&a)))];
+                if s.can_fork(sess) {
+                    items.push(Some(Item::new("Fork Session", keys(look, Cmd::ForkSession), move |s, _| s.request_fork(&f, None))));
+                }
                 if s.has_pins() {
                     items.push(Some(Item::new(if pinned { "Unpin" } else { "Pin" }, String::new(), move |s, _| s.set_pinned(&p, !pinned))));
                 }

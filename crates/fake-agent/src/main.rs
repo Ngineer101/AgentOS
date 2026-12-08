@@ -88,6 +88,8 @@ struct Agent {
     pending: StdMutex<HashMap<i64, oneshot::Sender<Value>>>,
     sessions: StdMutex<HashMap<String, SessionData>>,
     home: PathBuf,
+    client_cursors: AtomicBool,
+    next_cursor: AtomicI64,
 }
 
 impl Agent {
@@ -222,6 +224,8 @@ async fn main() -> Result<()> {
         pending: StdMutex::new(HashMap::new()),
         sessions: StdMutex::new(HashMap::new()),
         home,
+        client_cursors: AtomicBool::new(false),
+        next_cursor: AtomicI64::new(1),
     });
 
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -277,6 +281,10 @@ async fn handle_request(
 ) -> Result<Value, (i64, String)> {
     match method {
         "initialize" => {
+            let has_cursors = params["clientCapabilities"]["session"]
+                .get("cursors")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+            agent.client_cursors.store(has_cursors, Ordering::SeqCst);
             let version: i64 = std::env::var("FAKE_AGENT_PROTOCOL_VERSION")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -323,6 +331,9 @@ async fn handle_request(
             };
             if method == "session/load" {
                 for item in agent.load_history(&session_id) {
+                    if item["role"] == "cursor" {
+                        continue;
+                    }
                     let kind = if item["role"] == "user" {
                         "user_message_chunk"
                     } else {
@@ -345,30 +356,57 @@ async fn handle_request(
                 return Err((-32601, "method not found: session/fork".into()));
             }
             let source = params["sessionId"].as_str().unwrap_or_default().to_string();
+            let cursor_id = params.get("cursorId").and_then(Value::as_str);
+            let mcp_servers = params["mcpServers"].as_array().cloned().unwrap_or_default();
             let fork_id = format!("fake-fork-{}", uuid::Uuid::new_v4());
+            let (in_memory, mut data) = {
+                let sessions = agent.sessions.lock().unwrap();
+                if let Some(s) = sessions.get(&source) {
+                    let mut d = SessionData::new(
+                        params["cwd"].as_str().unwrap_or(&s.cwd).to_string(),
+                        mcp_servers.clone(),
+                    );
+                    d.model = s.model.clone();
+                    d.effort = s.effort.clone();
+                    (true, d)
+                } else if agent.history_path(&source).exists() {
+                    let d = SessionData::new(
+                        params["cwd"].as_str().unwrap_or(".").to_string(),
+                        mcp_servers.clone(),
+                    );
+                    (false, d)
+                } else {
+                    return Err((-32002, format!("unknown session {source}")));
+                }
+            };
+            // Side questions (`/btw`) fork in-process with no MCP servers;
+            // standalone session forks run in their own process with full tools.
+            data.fork = in_memory && mcp_servers.is_empty();
+
+            let mut history = agent.load_history(&source);
+            if let Some(cid) = cursor_id {
+                let pos = history
+                    .iter()
+                    .position(|item| item["role"] == "cursor" && item["text"].as_str() == Some(cid))
+                    .ok_or((-32602, format!("unknown cursorId: {cid}")))?;
+                history.truncate(pos);
+            }
+
             let options = {
                 let mut sessions = agent.sessions.lock().unwrap();
-                let s = sessions
-                    .get(&source)
-                    .ok_or((-32002, format!("unknown session {source}")))?;
-                let mut data = SessionData::new(
-                    params["cwd"].as_str().unwrap_or(&s.cwd).to_string(),
-                    params["mcpServers"].as_array().cloned().unwrap_or_default(),
-                );
-                data.model = s.model.clone();
-                data.effort = s.effort.clone();
-                data.fork = true;
                 let options = data.config_options();
                 sessions.insert(fork_id.clone(), data);
                 options
             };
-            let history = agent.load_history(&source);
             for item in history {
                 agent.append_history(
                     &fork_id,
                     item["role"].as_str().unwrap_or("system"),
                     item["text"].as_str().unwrap_or(""),
                 );
+            }
+            if !in_memory {
+                agent.tell_commands(&fork_id);
             }
             Ok(json!({"sessionId": fork_id, "configOptions": options}))
         }
@@ -413,6 +451,30 @@ async fn handle_request(
                 s.cancel.store(false, Ordering::SeqCst);
                 (s.cancel.clone(), s.cwd.clone(), s.mcp_servers.clone(), s.fork)
             };
+            if !fork
+                && agent.client_cursors.load(Ordering::SeqCst)
+                && !text.starts_with("Name this conversation.")
+                && !text.starts_with("Consolidate workspace memory from these recent sessions.")
+            {
+                let prior_user = agent
+                    .load_history(&sid)
+                    .iter()
+                    .any(|item| item["role"] == "user");
+                if prior_user {
+                    let cid = format!("cur_{}", agent.next_cursor.fetch_add(1, Ordering::SeqCst));
+                    agent.append_history(&sid, "cursor", &cid);
+                    agent
+                        .update(
+                            &sid,
+                            json!({
+                                "sessionUpdate": "cursor_update",
+                                "cursorId": cid,
+                                "capabilities": {"fork": {}}
+                            }),
+                        )
+                        .await;
+                }
+            }
             agent.append_history(&sid, "user", &text);
             if text.starts_with("Name this conversation.") {
                 let request = text
@@ -749,6 +811,16 @@ async fn run_prompt(
 ) -> &'static str {
     let (cmd, rest) = text.split_once(' ').unwrap_or((text, ""));
     match cmd {
+        "recall" => {
+            let prompts: Vec<String> = agent
+                .load_history(sid)
+                .into_iter()
+                .filter(|item| item["role"] == "user")
+                .filter_map(|item| item["text"].as_str().map(str::to_string))
+                .filter(|t| t != "recall")
+                .collect();
+            say(agent, sid, &format!("recalled: {}", prompts.join(" | "))).await;
+        }
         "sh" => {
             let r = tool(
                 agent,

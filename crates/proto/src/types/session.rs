@@ -163,6 +163,19 @@ pub struct Session {
     /// (protocol 24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_hosts: Vec<String>,
+    /// The session this one was forked from (`session.fork`, protocol 28).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<SessionForkOrigin>,
+}
+
+/// Where a forked session branched from (protocol 28).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionForkOrigin {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// How much a session asks first (protocol 22).
@@ -364,6 +377,56 @@ pub struct SessionSideAskParams {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionSideAskResult {
     pub side_id: String,
+}
+
+/// Which workspace files a forked session starts with (protocol 28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForkFilesMode {
+    /// Branch from the parent's current HEAD and copy uncommitted + untracked changes.
+    #[default]
+    IncludeUncommitted,
+    /// Branch cleanly from the parent's current HEAD (no uncommitted changes).
+    LastCommit,
+    /// Restore the git tree checkpoint captured at the chosen cursor.
+    Checkpoint,
+}
+
+/// `session.fork_preview` (protocol 28).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionForkPreviewParams {
+    pub session_id: String,
+    /// Optional ACP cursor id for an earlier-message fork.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_id: Option<String>,
+}
+
+/// What a client needs before prompting the user on how to fork files (protocol 28).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionForkPreview {
+    pub has_worktree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub uncommitted_files: usize,
+    pub untracked_files: usize,
+    /// Whether a file-tree checkpoint is available for the requested `cursor_id`.
+    #[serde(default)]
+    pub has_checkpoint: bool,
+}
+
+/// `session.fork` (protocol 28).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionForkParams {
+    pub session_id: String,
+    /// Optional title for the forked session; defaults to `"Fork of <parent>"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Optional ACP cursor id (`session.cursor` event) to fork from an earlier message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_id: Option<String>,
+    /// How to initialize the forked session's workspace files.
+    #[serde(default)]
+    pub files: ForkFilesMode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
