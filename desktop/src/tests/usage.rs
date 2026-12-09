@@ -565,3 +565,123 @@ fn settings_dropdowns_open_in_window_menu_on_linux() {
     ui.frame(0.016);
     assert!(ui_state(&mut ui, |s| s.popup_menu.is_none() && s.settings == Some(Tab::Workspaces)));
 }
+
+#[test]
+fn sessions_sort_stays_in_sidebar_and_internals_cells_never_overlap() {
+    let report = sample_usage_report();
+    let mut detail = sample_session_detail(report.sessions_list[0].clone());
+    detail.internals.tools_total = 335;
+    detail.internals.tools_ok = 333;
+    detail.internals.tools_failed = 2;
+    detail.internals.tools_denied = 8;
+    detail.internals.sandbox_denials = 4;
+    detail.internals.net_denied = 1;
+    detail.internals.allowed_hosts_count = 30;
+    detail.internals.checkpoints_count = 10;
+    detail.internals.events_count = 774;
+
+    for look in [Look::Gnome, Look::Mac] {
+        for width in [1280.0, 920.0] {
+            let mut ui = ui_scene("home", look, (width, 1600.0));
+            let r = report.clone();
+            let d = detail.clone();
+            ui.update(move |s, _| {
+                if let Some(info) = s.info.as_mut() {
+                    info.protocol_version = PROTOCOL_VERSION;
+                }
+                s.usage = Some(r.clone());
+                s.usage_session_detail = Some(d.clone());
+                s.usage_sel_session = Some("ses_a".into());
+                s.settings = Some(Tab::Usage);
+                s.usage_subtab = UsageSubTab::Sessions;
+                s.usage_session_sort = crate::model::SessionUsageSort::CacheMiss;
+            });
+            ui.frame(0.016);
+            ui.frame(0.016);
+
+            let els = ui.elements();
+            let list = els.iter().find(|e| e.key.as_deref() == Some("usage-sessions-list")).expect("sessions sidebar");
+            let sort = els.iter().find(|e| e.key.as_deref() == Some("usage-sess-sort")).expect("sort button");
+            assert!(
+                sort.rect[0] >= list.rect[0] - 0.5 && sort.rect[0] + sort.rect[2] <= list.rect[0] + list.rect[2] + 0.5,
+                "{look:?} {width}: sort {:?} overflows sessions sidebar {:?}",
+                sort.rect,
+                list.rect
+            );
+
+            let card = els.iter().find(|e| e.key.as_deref() == Some("usage-session-internals")).expect("internals card");
+            let keys = [
+                "usage-int-tools",
+                "usage-int-latency",
+                "usage-int-sandbox",
+                "usage-int-git",
+                "usage-int-queue",
+                "usage-int-ram",
+                "usage-int-cpu",
+                "usage-int-disk",
+            ];
+            let cells: Vec<_> = keys
+                .iter()
+                .map(|k| els.iter().find(|e| e.key.as_deref() == Some(*k)).unwrap_or_else(|| panic!("{k} missing")))
+                .collect();
+            for c in &cells {
+                assert!(
+                    c.rect[0] >= card.rect[0] - 0.5 && c.rect[0] + c.rect[2] <= card.rect[0] + card.rect[2] + 0.5,
+                    "{look:?} {width}: cell {:?} ({:?}) spills outside internals card {:?}",
+                    c.key,
+                    c.rect,
+                    card.rect
+                );
+                for child in els.iter().filter(|e| e.path.starts_with(&format!("{}/", c.path))) {
+                    assert!(
+                        child.rect[0] >= c.rect[0] - 0.5 && child.rect[0] + child.rect[2] <= c.rect[0] + c.rect[2] + 0.5,
+                        "{look:?} {width}: text {:?} ({:?}) spills outside cell {:?} ({:?})",
+                        child.text,
+                        child.rect,
+                        c.key,
+                        c.rect
+                    );
+                }
+            }
+            for i in 0..cells.len() {
+                for j in (i + 1)..cells.len() {
+                    let a = cells[i].rect;
+                    let b = cells[j].rect;
+                    let overlap_x = a[0] + a[2] > b[0] + 0.5 && b[0] + b[2] > a[0] + 0.5;
+                    let overlap_y = a[1] + a[3] > b[1] + 0.5 && b[1] + b[3] > a[1] + 0.5;
+                    assert!(
+                        !(overlap_x && overlap_y),
+                        "{look:?} {width}: internals cells {:?} ({a:?}) and {:?} ({b:?}) overlap",
+                        cells[i].key,
+                        cells[j].key
+                    );
+                }
+            }
+        }
+    }
+
+    // Clicking the sort dropdown opens its menu and selects Cost directly.
+    let mut ui = ui_scene("home", Look::Gnome, (1280.0, 900.0));
+    ui.update(move |s, _| {
+        if let Some(info) = s.info.as_mut() {
+            info.protocol_version = PROTOCOL_VERSION;
+        }
+        s.usage = Some(report.clone());
+        s.settings = Some(Tab::Usage);
+        s.usage_subtab = UsageSubTab::Sessions;
+    });
+    ui.frame(0.016);
+    let (sx, sy) = ui.find("usage-sess-sort").expect("sort button");
+    ui.pointer_down(sx, sy);
+    ui.pointer_up(sx, sy);
+    ui.frame(0.016);
+    if rune::popup_menu_supported() {
+        ui.resolve_popup(Some("cost")).unwrap();
+    } else {
+        let (cx, cy) = ui.find("popup-menu-item-cost").expect("Cost sort option");
+        ui.pointer_down(cx, cy);
+        ui.pointer_up(cx, cy);
+    }
+    ui.frame(0.016);
+    assert!(ui_state(&mut ui, |s| s.usage_session_sort == crate::model::SessionUsageSort::Cost));
+}

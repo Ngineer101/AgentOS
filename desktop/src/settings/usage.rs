@@ -1937,20 +1937,58 @@ fn sessions_tab(s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
         );
     }
 
-    let sort_lbl = match s.usage_session_sort {
-        SessionUsageSort::Tokens => "Sort: Tokens",
-        SessionUsageSort::Cost => "Sort: Cost",
-        SessionUsageSort::CacheMiss => "Sort: Cache Miss",
-        SessionUsageSort::Duration => "Sort: Duration",
-    };
-    let sort_btn = t.small_button(sort_lbl, |s: &mut App| {
-        s.usage_session_sort = match s.usage_session_sort {
-            SessionUsageSort::Tokens => SessionUsageSort::Cost,
-            SessionUsageSort::Cost => SessionUsageSort::CacheMiss,
-            SessionUsageSort::CacheMiss => SessionUsageSort::Duration,
-            SessionUsageSort::Duration => SessionUsageSort::Tokens,
-        };
-    });
+    let sort_opts = [
+        (SessionUsageSort::Tokens, "Tokens"),
+        (SessionUsageSort::Cost, "Cost"),
+        (SessionUsageSort::CacheMiss, "Cache Miss"),
+        (SessionUsageSort::Duration, "Duration"),
+    ];
+    let sort_lbl = format!(
+        "Sort: {}",
+        sort_opts
+            .iter()
+            .find(|(k, _)| *k == s.usage_session_sort)
+            .map(|(_, l)| *l)
+            .unwrap_or("Tokens")
+    );
+    let sort_btn = row()
+        .key("usage-sess-sort")
+        .h(if t.mac() { 22.0 } else { 26.0 })
+        .pl(8.0)
+        .pr(6.0)
+        .gap(5.0)
+        .center_y()
+        .radius(t.btn_radius)
+        .fill(t.control)
+        .role("combobox")
+        .label(sort_lbl.clone())
+        .focusable(true)
+        .hover(Color::WHITE.alpha(0.06))
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            let mut menu = rune::PopupMenu::new();
+            for (kind, lbl) in sort_opts {
+                let id = match kind {
+                    SessionUsageSort::Tokens => "tokens",
+                    SessionUsageSort::Cost => "cost",
+                    SessionUsageSort::CacheMiss => "cache_miss",
+                    SessionUsageSort::Duration => "duration",
+                };
+                menu = menu.item(rune::PopupItem::new(id, lbl).checked(s.usage_session_sort == kind));
+            }
+            tx.popup_menu(menu, String::from("usage-sess-sort"), |s: &mut App, picked, _| {
+                if let Some(id) = picked {
+                    s.usage_session_sort = match id {
+                        "tokens" => SessionUsageSort::Tokens,
+                        "cost" => SessionUsageSort::Cost,
+                        "cache_miss" => SessionUsageSort::CacheMiss,
+                        "duration" => SessionUsageSort::Duration,
+                        _ => s.usage_session_sort,
+                    };
+                }
+            });
+        })
+        .child(text(sort_lbl).font(TextStyle::new(if t.mac() { 11.5 } else { 12.0 }, 400.0)).color(t.text))
+        .child(icon(if t.mac() { &ic::UPDOWN } else { &ic::CHEVRON_DOWN }, 9.0).color(t.text2));
 
     let mut list_rows = col().w_full().px(8.0).pb(10.0).gap(4.0);
     if items.is_empty() {
@@ -2055,13 +2093,18 @@ fn sessions_tab(s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
                     "Filter sessions",
                     |s| &mut s.usage_session_search,
                 ))
+                .child(filter_pills)
                 .child(
                     row()
                         .w_full()
                         .justify_between()
                         .center_y()
                         .gap(6.0)
-                        .child(filter_pills)
+                        .child(t.faint(format!(
+                            "{} {}",
+                            items.len(),
+                            if items.len() == 1 { "session" } else { "sessions" }
+                        )))
                         .child(sort_btn),
                 ),
         )
@@ -2340,16 +2383,19 @@ fn session_forensics_inspector(d: &SessionUsageDetail, t: &Theme) -> El {
         }
     }
 
-    // Session Internals technical grid
+    // Session Internals technical grid (2 equal columns per row, wrapping cleanly so
+    // long mono values never spill into neighbouring cells).
     let i = &d.internals;
-    let kv = |k: &str, v: String| {
+    let kv = |key: &str, k: &str, v: String| {
         col()
-            .min_w(135.0)
+            .key(format!("usage-int-{key}"))
             .grow(1.0)
+            .min_w(0.0)
             .gap(2.0)
             .child(t.faint(k))
-            .child(t.mono_small(v).color(t.text))
+            .child(t.mono_small(v).color(t.text).wrap_anywhere())
     };
+    let kv_row = |a: El, b: El| row().w_full().gap(16.0).child(a).child(b);
     let cgroup_mem = match (i.cgroup_current_bytes, i.cgroup_peak_bytes) {
         (Some(cur), Some(pk)) => format!("{} (peak {})", fmt_bytes(cur), fmt_bytes(pk)),
         (Some(cur), None) => fmt_bytes(cur),
@@ -2361,66 +2407,75 @@ fn session_forensics_inspector(d: &SessionUsageDetail, t: &Theme) -> El {
         .key("usage-session-internals")
         .w_full()
         .padding(14.0)
-        .gap(10.0)
+        .gap(12.0)
         .child(t.strong("Session Internals"))
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .flex_wrap()
-                .child(kv(
-                    "Tools",
-                    format!(
-                        "{} total ({} ok · {} err · {} denied)",
-                        i.tools_total, i.tools_ok, i.tools_failed, i.tools_denied
-                    ),
-                ))
-                .child(kv(
-                    "Tool latency",
-                    format!(
-                        "p50 {} · p95 {}",
-                        i.p50_tool_ms.map(fmt_ms).unwrap_or_else(|| "–".into()),
-                        i.p95_tool_ms.map(fmt_ms).unwrap_or_else(|| "–".into())
-                    ),
-                ))
-                .child(kv(
-                    "Sandbox & Net",
-                    format!(
-                        "{} sandbox denied · {} net denied · {} hosts",
-                        i.sandbox_denials, i.net_denied, i.allowed_hosts_count
-                    ),
-                ))
-                .child(kv(
-                    "Git & History",
-                    format!(
-                        "{} · {} checkpoints · {} events",
-                        if i.is_fork { "Forked" } else { "Root" },
-                        i.checkpoints_count,
-                        i.events_count
-                    ),
-                ))
-                .child(kv(
-                    "Queue",
-                    format!("{} queued · {} dropped", i.prompts_queued, i.prompts_dropped),
-                ))
-                .child(kv("Cgroup RAM", cgroup_mem))
-                .child(kv(
-                    "Cgroup CPU / OOM",
-                    format!(
-                        "{} · {} OOM",
-                        i.cgroup_cpu_ms
-                            .map(|ms| fmt_ms(ms as i64))
-                            .unwrap_or_else(|| "N/A".into()),
-                        i.cgroup_oom_kills.unwrap_or(0)
-                    ),
-                ))
-                .child(kv(
-                    "Worktree Disk",
-                    i.worktree_bytes
-                        .map(fmt_bytes)
-                        .unwrap_or_else(|| "–".into()),
-                )),
-        )
+        .child(kv_row(
+            kv(
+                "tools",
+                "Tools",
+                format!(
+                    "{} total ({} ok · {} err · {} denied)",
+                    i.tools_total, i.tools_ok, i.tools_failed, i.tools_denied
+                ),
+            ),
+            kv(
+                "latency",
+                "Tool latency",
+                format!(
+                    "p50 {} · p95 {}",
+                    i.p50_tool_ms.map(fmt_ms).unwrap_or_else(|| "–".into()),
+                    i.p95_tool_ms.map(fmt_ms).unwrap_or_else(|| "–".into())
+                ),
+            ),
+        ))
+        .child(kv_row(
+            kv(
+                "sandbox",
+                "Sandbox & Net",
+                format!(
+                    "{} sandbox denied · {} net denied · {} hosts",
+                    i.sandbox_denials, i.net_denied, i.allowed_hosts_count
+                ),
+            ),
+            kv(
+                "git",
+                "Git & History",
+                format!(
+                    "{} · {} checkpoints · {} events",
+                    if i.is_fork { "Forked" } else { "Root" },
+                    i.checkpoints_count,
+                    i.events_count
+                ),
+            ),
+        ))
+        .child(kv_row(
+            kv(
+                "queue",
+                "Queue",
+                format!("{} queued · {} dropped", i.prompts_queued, i.prompts_dropped),
+            ),
+            kv("ram", "Cgroup RAM", cgroup_mem),
+        ))
+        .child(kv_row(
+            kv(
+                "cpu",
+                "Cgroup CPU / OOM",
+                format!(
+                    "{} · {} OOM",
+                    i.cgroup_cpu_ms
+                        .map(|ms| fmt_ms(ms as i64))
+                        .unwrap_or_else(|| "N/A".into()),
+                    i.cgroup_oom_kills.unwrap_or(0)
+                ),
+            ),
+            kv(
+                "disk",
+                "Worktree Disk",
+                i.worktree_bytes
+                    .map(fmt_bytes)
+                    .unwrap_or_else(|| "–".into()),
+            ),
+        ))
         .child(footnote(
             t,
             "Linux cgroup telemetry appears for live sandboxed sessions; worktree disk excludes .git, node_modules, and target.",
