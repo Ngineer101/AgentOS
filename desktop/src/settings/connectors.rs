@@ -714,7 +714,10 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme, l: Lay) -> (El, Vec<El>, 
         .w_full()
         .gap(gap)
         .child(t.group_title("Account"))
-        .child(t.group(vec![account], 0.0));
+        .child(t.group(vec![account], 0.0))
+        .child(el().h(10.0))
+        .child(t.group_title(if mac { "By default" } else { "By Default" }))
+        .child(t.group(vec![default_row("Tools that read", "read", c.read_policy), default_row("Tools that change things", "write", c.write_policy)], pad));
 
     // Inline Context Footprint & Harness-Aware Delivery card (protocol 31)
     if s.host_has_usage() || c.schema_tokens > 0 {
@@ -785,11 +788,6 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme, l: Lay) -> (El, Vec<El>, 
                 .key(format!("conn-footprint-{}", c.connector_id)),
             );
     }
-
-    side = side
-        .child(el().h(10.0))
-        .child(t.group_title(if mac { "By default" } else { "By Default" }))
-        .child(t.group(vec![default_row("Tools that read", "read", c.read_policy), default_row("Tools that change things", "write", c.write_policy)], pad));
     // The same ticks as each workspace's own Connectors list, from this side.
     let mut places = vec![];
     for w in &s.workspaces {
