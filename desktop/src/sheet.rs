@@ -123,7 +123,7 @@ fn workspace_rows(s: &App, t: &Theme) -> Vec<El> {
             .label("Add Folder…")
             .focusable(true)
             .hover(Color::WHITE.alpha(0.03))
-            .on_press_tx(|_: &mut App, tx: &mut Tx| pick_folder(tx))
+            .on_press(|_: &mut App, tx: &mut Tx| pick_folder(tx))
             .child(icon(&ic::PLUS_SMALL, 11.0).color(t.accent_text))
             .child(text("Add Folder…").font(TextStyle::new(if mac { 12.0 } else { t.fs }, 400.0)).color(t.accent_text));
         rows.push(add);
@@ -171,7 +171,7 @@ fn agent_rows(s: &App, t: &Theme) -> Vec<El> {
                     .color(t.accent_text)
                     .role("button")
                     .label(format!("How to log in to {}", a.label()))
-                    .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
                         tx.copy(fix.clone());
                         s.notice = Some(format!("Run this in a terminal, then pick the login again: {fix} (copied)"));
                     }),

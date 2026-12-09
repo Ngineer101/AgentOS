@@ -535,33 +535,27 @@ fn default_login_row(s: &App, w: &Workspace, t: &Theme) -> El {
     let key = format!("default-login-{}", w.workspace_id);
     let (k2, ws) = (key.clone(), w.workspace_id.clone());
     let picker = if s.admin {
-        popup_button(t, key, &label).on_press_tx(move |s: &mut App, tx: &mut Tx| pick_default_login(s, tx, k2.clone(), ws.clone()))
+        popup_button(t, key, &label).on_press(move |s: &mut App, tx: &mut Tx| pick_default_login(s, tx, k2.clone(), ws.clone()))
     } else {
         popup_button(t, key, &label).disabled(true).opacity(0.55)
     };
     form_row(t, "Default agent", Some("New sessions here start with this login".into()), picker)
 }
 
-/// The default-login picker: the logins that work, and None. Natively on macOS; elsewhere each
-/// press steps to the next.
+/// The default-login picker: the logins that work, and None (native menu on macOS/Windows,
+/// in-window fallback on Linux).
 fn pick_default_login(s: &mut App, tx: &mut Tx, key: String, ws: String) {
     let agents: Vec<AgentStatus> = s.info.as_ref().map(|i| i.agents.iter().filter(|a| a.available).cloned().collect()).unwrap_or_default();
     let current = s.default_login(&ws);
-    if rune::popup_menu_supported() {
-        let mut menu = rune::PopupMenu::new();
-        for a in &agents {
-            let k = login_key(a);
-            menu = menu.item(rune::PopupItem::new(k.clone(), a.label()).checked(current.as_deref() == Some(k.as_str())));
-        }
-        menu = menu.separator().item(rune::PopupItem::new("none", NO_DEFAULT).checked(current.is_none()));
-        tx.popup_menu(menu, key, move |s: &mut App, picked, _| match picked {
-            Some("none") => s.set_default_login(&ws, None),
-            Some(k) => s.set_default_login(&ws, Some(k)),
-            None => {}
-        });
-    } else {
-        let keys: Vec<Option<String>> = agents.iter().map(|a| Some(login_key(a))).chain([None]).collect();
-        let i = keys.iter().position(|k| *k == current).map(|i| (i + 1) % keys.len()).unwrap_or(0);
-        s.set_default_login(&ws, keys[i].as_deref());
+    let mut menu = rune::PopupMenu::new();
+    for a in &agents {
+        let k = login_key(a);
+        menu = menu.item(rune::PopupItem::new(k.clone(), a.label()).checked(current.as_deref() == Some(k.as_str())));
     }
+    menu = menu.separator().item(rune::PopupItem::new("none", NO_DEFAULT).checked(current.is_none()));
+    tx.popup_menu(menu, key, move |s: &mut App, picked, _| match picked {
+        Some("none") => s.set_default_login(&ws, None),
+        Some(k) => s.set_default_login(&ws, Some(k)),
+        None => {}
+    });
 }

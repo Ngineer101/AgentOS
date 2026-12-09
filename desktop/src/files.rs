@@ -155,7 +155,7 @@ impl OpenFile {
         self.binary = f.text.is_none();
         let text = expand_tabs(f.text.as_deref().unwrap_or(""));
         let (lines, columns) = line_ranges(&text);
-        self.highlights = syntax::highlight(self.lang, &text);
+        self.highlights = syntax::Highlighter::builtin().highlight(self.lang, &text);
         self.text = text.into();
         self.lines = lines.into();
         self.columns = columns;
@@ -624,7 +624,7 @@ fn file_bar(s: &App, t: &Theme, open: &OpenFile) -> El {
                 .focusable(true)
                 .fill(Color::WHITE.alpha(0.08))
                 .hover(Color::WHITE.alpha(0.12))
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| s.show_file_changes(&path, tx))
+                .on_press(move |s: &mut App, tx: &mut Tx| s.show_file_changes(&path, tx))
                 .child(text("Show Changes").font(t.font_small()).color(t.text)),
         );
     }

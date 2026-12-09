@@ -778,6 +778,9 @@ pub struct App {
     /// GNOME's keyboard shortcuts window.
     pub shortcuts_open: bool,
     pub menu: Option<Menu>,
+    /// Active in-window pop-up menu request (Linux fallback for `Tx::popup_menu`, text-field
+    /// and selectable-text context menus via `App::on_popup_menu`).
+    pub popup_menu: Option<rune::PopupMenuRequest>,
     /// The effort slider's stop while it's dragged; the setting changes on release.
     pub effort_drag: Option<usize>,
     /// What is typed in the model popover's search field, and the model picked with the arrow
@@ -1144,6 +1147,7 @@ pub fn init() -> App {
         settings: None,
         shortcuts_open: false,
         menu: None,
+        popup_menu: None,
         search: TextEdit::new(""),
         archived: vec![],
         archive_search: TextEdit::new(""),

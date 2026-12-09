@@ -19,13 +19,12 @@ path = "src/main.rs"
 [dependencies]
 agenthost-proto = { path = "../crates/proto" }
 agenthost-client = { path = "../crates/client" }
-# Rune is pre-release: pin a rev. Ngineer101/rune is upstream `dev` 4918969 plus the Wayland
-# fix for drops a compositor reports as "move" (Hyprland <= 0.53); back to upstream once merged.
-rune = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3", features = ["markdown"] }
+# Rune is pre-release: pin a rev of `dev` (never rewritten).
+rune = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798", features = ["markdown"] }
 # The liquid background behind sessions and Home (`liquid.rs`): Rune's effect layers, drawn by a
 # compositor. wgpu is Rune's own (same version, its backends), named here for the types.
-rune-fx = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
+rune-fx = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
 wgpu = { version = "~30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
@@ -66,11 +65,12 @@ bytes = "1"
 
 # Rune's own patches, which apps that build Rune apply too (see Rune's Cargo.toml).
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
-naga = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
-winit = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
-sctk-adwaita = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
-parley_engine = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
-accesskit_windows = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
-accesskit_macos = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
-accesskit_atspi_common = { git = "https://github.com/Ngineer101/rune", rev = "8e403f89b7ba59c012ba7c7aa6cea6516a8102f3" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "741e2f9e1a009f34ebc7891fa78b221fe95d7798" }

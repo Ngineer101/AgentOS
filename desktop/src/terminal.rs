@@ -634,7 +634,7 @@ fn chip(s: &App, t: &Theme, tab: &TermTab) -> El {
         .help(format!("{} — {}", title, tab.info.cwd))
         .checked(on)
         .focusable(true)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        .on_press(move |s: &mut App, tx: &mut Tx| {
             s.select_terminal(&id);
             tx.focus("term-view", false);
         })

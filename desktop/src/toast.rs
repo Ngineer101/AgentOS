@@ -194,7 +194,7 @@ fn gnome_toast(t: &Theme, sh: &Shown) -> El {
                 .fill(Color::WHITE.alpha(0.16))
                 .hover(Color::WHITE.alpha(0.26))
                 .press(Color::WHITE.alpha(0.34))
-                .on_press_tx(act(sh))
+                .on_press(act(sh))
                 .child(text(a).font(TextStyle::new(14.5, MEDIUM)).color(Color::WHITE)),
         );
     }
@@ -227,6 +227,6 @@ fn action_button(t: &Theme, sh: &Shown, a: &'static str) -> El {
         .fill(Color::WHITE.alpha(0.20))
         .hover(Color::WHITE.alpha(0.30))
         .press(Color::WHITE.alpha(0.38))
-        .on_press_tx(act(sh))
+        .on_press(act(sh))
         .child(text(a).font(TextStyle::new(12.0, MEDIUM)).color(Color::WHITE))
 }

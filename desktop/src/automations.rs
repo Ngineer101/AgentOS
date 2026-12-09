@@ -476,7 +476,7 @@ pub(crate) struct Opt {
 }
 
 pub(crate) fn picker(t: &Theme, key: &'static str, label: &str, options: Vec<Opt>, pick: fn(&mut App, &str)) -> El {
-    popup_button(t, key.to_string(), label).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+    popup_button(t, key.to_string(), label).on_press(move |s: &mut App, tx: &mut Tx| {
         if rune::popup_menu_supported() {
             let menu = options.iter().fold(rune::PopupMenu::new(), |m, o| m.item(rune::PopupItem::new(o.id.clone(), o.title.clone()).checked(o.checked).enabled(o.enabled)));
             tx.popup_menu(menu, key, move |s: &mut App, picked, _| {

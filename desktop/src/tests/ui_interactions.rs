@@ -1300,10 +1300,20 @@ fn a_reply_copies_its_code_and_scrolls_a_wide_table() {
             assert!(table.rect[0] >= left && table.rect[0] + table.rect[2] <= right, "{at}: the table's viewport {:?} is outside the column {left}..{right}", table.rect);
             let widest = els.iter().filter(|e| e.path.starts_with(&format!("{}/", table.path))).map(|e| e.rect[0] + e.rect[2]).fold(0.0_f32, f32::max);
             assert!(widest > table.rect[0] + table.rect[2] + 1.0, "{at}: the table fits ({widest} in {:?}), so this tests nothing", table.rect);
-            // Its scroll bar is in a strip of its own under the rows, as wide as the table.
+            // Its overlay scroll bar sits along the bottom edge of the table, inside its width.
             let area = table.path.rsplit_once('/').unwrap().0;
-            let bar = els.iter().find(|e| e.path == format!("{area}/scroll-bar")).unwrap_or_else(|| panic!("{at}: no scroll bar under the table"));
-            assert!(bar.rect[1] >= table.rect[1] + table.rect[3] - 0.5 && bar.rect[3] >= 7.5, "{at}: the bar {:?} isn't under the table {:?}", bar.rect, table.rect);
+            let bar = els.iter().find(|e| e.path == format!("{area}/scroll-bar")).unwrap_or_else(|| panic!("{at}: no scroll bar on the table"));
+            let table_bottom = table.rect[1] + table.rect[3];
+            let bar_bottom = bar.rect[1] + bar.rect[3];
+            assert!(
+                bar.rect[0] >= table.rect[0] - 0.5
+                    && bar.rect[0] + bar.rect[2] <= table.rect[0] + table.rect[2] + 0.5
+                    && (bar_bottom - table_bottom).abs() <= 0.5
+                    && bar.rect[3] >= 7.5,
+                "{at}: the bar {:?} isn't along the bottom of the table {:?}",
+                bar.rect,
+                table.rect
+            );
             // The code block's Copy button sits in its top right corner, inside the column.
             let copy = els.iter().find(|e| e.path.starts_with(&format!("{}/", reply.path)) && e.key.as_deref() == Some("copy")).unwrap_or_else(|| panic!("{at}: no Copy button on the code block"));
             let block = els.iter().find(|e| copy.path.strip_suffix("/copy") == Some(e.path.as_str())).unwrap();

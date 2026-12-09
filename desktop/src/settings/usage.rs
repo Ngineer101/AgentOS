@@ -125,14 +125,6 @@ fn delivery_label(m: McpDeliveryMode) -> &'static str {
     }
 }
 
-fn next_delivery(m: McpDeliveryMode) -> McpDeliveryMode {
-    match m {
-        McpDeliveryMode::Auto => McpDeliveryMode::ForceLazy,
-        McpDeliveryMode::ForceLazy => McpDeliveryMode::AlwaysEager,
-        McpDeliveryMode::AlwaysEager => McpDeliveryMode::Auto,
-    }
-}
-
 fn source_label(src: TelemetrySource) -> &'static str {
     match src {
         TelemetrySource::ClaudeJsonl => "Claude JSONL",
@@ -170,41 +162,25 @@ pub(super) fn pane(s: &App, t: &Theme, pane_w: Option<f32>) -> El {
         .map(|a| a.display_name().to_string())
         .unwrap_or_else(|| "All agents".to_string());
 
-    let ws_picker = popup_button(t, "usage-filter-ws".into(), &ws_label).on_press_tx(|s: &mut App, tx: &mut Tx| {
-        if rune::popup_menu_supported() {
-            let mut menu = rune::PopupMenu::new()
-                .item(rune::PopupItem::new("all", "All workspaces").checked(s.usage_ws.is_none()));
-            for w in &s.workspaces {
-                menu = menu.item(
-                    rune::PopupItem::new(w.workspace_id.clone(), super::ws_name(w).to_string())
-                        .checked(s.usage_ws.as_deref() == Some(w.workspace_id.as_str())),
-                );
-            }
-            tx.popup_menu(menu, String::from("usage-filter-ws"), |s: &mut App, picked, _| {
-                if let Some(id) = picked {
-                    s.usage_ws = if id == "all" { None } else { Some(id.to_string()) };
-                    s.usage = None;
-                    s.refresh_usage();
-                }
-            });
-        } else {
-            // Cycle workspaces.
-            let next = match &s.usage_ws {
-                None => s.workspaces.first().map(|w| w.workspace_id.clone()),
-                Some(cur) => s
-                    .workspaces
-                    .iter()
-                    .position(|w| &w.workspace_id == cur)
-                    .and_then(|i| s.workspaces.get(i + 1))
-                    .map(|w| w.workspace_id.clone()),
-            };
-            s.usage_ws = next;
-            s.usage = None;
-            s.refresh_usage();
+    let ws_picker = popup_button(t, "usage-filter-ws".into(), &ws_label).on_press(|s: &mut App, tx: &mut Tx| {
+        let mut menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("all", "All workspaces").checked(s.usage_ws.is_none()));
+        for w in &s.workspaces {
+            menu = menu.item(
+                rune::PopupItem::new(w.workspace_id.clone(), super::ws_name(w).to_string())
+                    .checked(s.usage_ws.as_deref() == Some(w.workspace_id.as_str())),
+            );
         }
+        tx.popup_menu(menu, String::from("usage-filter-ws"), |s: &mut App, picked, _| {
+            if let Some(id) = picked {
+                s.usage_ws = if id == "all" { None } else { Some(id.to_string()) };
+                s.usage = None;
+                s.refresh_usage();
+            }
+        });
     });
 
-    let agent_picker = popup_button(t, "usage-filter-agent".into(), &agent_label).on_press_tx(|s: &mut App, tx: &mut Tx| {
+    let agent_picker = popup_button(t, "usage-filter-agent".into(), &agent_label).on_press(|s: &mut App, tx: &mut Tx| {
         let all = [
             AgentKind::Claude,
             AgentKind::Codex,
@@ -212,30 +188,20 @@ pub(super) fn pane(s: &App, t: &Theme, pane_w: Option<f32>) -> El {
             AgentKind::Antigravity,
             AgentKind::Cursor,
         ];
-        if rune::popup_menu_supported() {
-            let mut menu = rune::PopupMenu::new()
-                .item(rune::PopupItem::new("all", "All agents").checked(s.usage_agent.is_none()));
-            for a in all {
-                menu = menu.item(
-                    rune::PopupItem::new(a.as_str(), a.display_name()).checked(s.usage_agent == Some(a)),
-                );
-            }
-            tx.popup_menu(menu, String::from("usage-filter-agent"), |s: &mut App, picked, _| {
-                if let Some(id) = picked {
-                    s.usage_agent = if id == "all" { None } else { AgentKind::parse(id) };
-                    s.usage = None;
-                    s.refresh_usage();
-                }
-            });
-        } else {
-            let next = match s.usage_agent {
-                None => Some(all[0]),
-                Some(cur) => all.iter().position(|&a| a == cur).and_then(|i| all.get(i + 1).copied()),
-            };
-            s.usage_agent = next;
-            s.usage = None;
-            s.refresh_usage();
+        let mut menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("all", "All agents").checked(s.usage_agent.is_none()));
+        for a in all {
+            menu = menu.item(
+                rune::PopupItem::new(a.as_str(), a.display_name()).checked(s.usage_agent == Some(a)),
+            );
         }
+        tx.popup_menu(menu, String::from("usage-filter-agent"), |s: &mut App, picked, _| {
+            if let Some(id) = picked {
+                s.usage_agent = if id == "all" { None } else { AgentKind::parse(id) };
+                s.usage = None;
+                s.refresh_usage();
+            }
+        });
     });
 
     let range_bar = range_segmented(s, t);
@@ -1347,28 +1313,24 @@ fn mcp_tab(s: &App, u: &UsageReport, t: &Theme, _pane_w: f32) -> El {
                 let cid_d = cid.clone();
                 let cur = srv.delivery_mode;
                 popup_button(t, format!("usage-deliv-{cid}"), delivery_label(cur))
-                    .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                        if rune::popup_menu_supported() {
-                            let mut menu = rune::PopupMenu::new();
-                            for m in [
-                                McpDeliveryMode::Auto,
-                                McpDeliveryMode::ForceLazy,
-                                McpDeliveryMode::AlwaysEager,
-                            ] {
-                                menu = menu.item(
-                                    rune::PopupItem::new(m.as_str(), delivery_label(m))
-                                        .checked(m == cur),
-                                );
-                            }
-                            let cid2 = cid_d.clone();
-                            tx.popup_menu(menu, format!("usage-deliv-{cid_d}"), move |s: &mut App, picked, _| {
-                                if let Some(mode) = picked.and_then(McpDeliveryMode::parse) {
-                                    s.set_connector_delivery(&cid2, mode);
-                                }
-                            });
-                        } else {
-                            s.set_connector_delivery(&cid_d, next_delivery(cur));
+                    .on_press(move |_s: &mut App, tx: &mut Tx| {
+                        let mut menu = rune::PopupMenu::new();
+                        for m in [
+                            McpDeliveryMode::Auto,
+                            McpDeliveryMode::ForceLazy,
+                            McpDeliveryMode::AlwaysEager,
+                        ] {
+                            menu = menu.item(
+                                rune::PopupItem::new(m.as_str(), delivery_label(m))
+                                    .checked(m == cur),
+                            );
                         }
+                        let cid2 = cid_d.clone();
+                        tx.popup_menu(menu, format!("usage-deliv-{cid_d}"), move |s: &mut App, picked, _| {
+                            if let Some(mode) = picked.and_then(McpDeliveryMode::parse) {
+                                s.set_connector_delivery(&cid2, mode);
+                            }
+                        });
                     })
             } else {
                 pill(delivery_label(srv.delivery_mode), t.text2, Color::WHITE.alpha(0.07))
@@ -1568,36 +1530,24 @@ fn deferral_policy_card(s: &App, pol: &McpDeferralPolicy, t: &Theme) -> El {
     };
     let claude_ctrl = if s.admin {
         let cur = pol.clone();
-        popup_button(t, "usage-policy-claude".into(), &claude_label).on_press_tx(
-            move |s: &mut App, tx: &mut Tx| {
+        popup_button(t, "usage-policy-claude".into(), &claude_label).on_press(
+            move |_s: &mut App, tx: &mut Tx| {
                 let choices = [(0u32, "Default (~10%)"), (5, "auto:5%"), (10, "auto:10%"), (20, "auto:20%"), (100, "Always on (true)")];
-                if rune::popup_menu_supported() {
-                    let mut menu = rune::PopupMenu::new();
-                    for (v, lbl) in choices {
-                        menu = menu.item(
-                            rune::PopupItem::new(v.to_string(), lbl)
-                                .checked(cur.claude_tool_search_pct == v),
-                        );
-                    }
-                    let base = cur.clone();
-                    tx.popup_menu(menu, String::from("usage-policy-claude"), move |s: &mut App, picked, _| {
-                        if let Some(v) = picked.and_then(|x| x.parse::<u32>().ok()) {
-                            let mut next = base.clone();
-                            next.claude_tool_search_pct = v;
-                            s.set_deferral_policy(next);
-                        }
-                    });
-                } else {
-                    let mut next = cur.clone();
-                    next.claude_tool_search_pct = match cur.claude_tool_search_pct {
-                        0 => 5,
-                        5 => 10,
-                        10 => 20,
-                        20 => 100,
-                        _ => 0,
-                    };
-                    s.set_deferral_policy(next);
+                let mut menu = rune::PopupMenu::new();
+                for (v, lbl) in choices {
+                    menu = menu.item(
+                        rune::PopupItem::new(v.to_string(), lbl)
+                            .checked(cur.claude_tool_search_pct == v),
+                    );
                 }
+                let base = cur.clone();
+                tx.popup_menu(menu, String::from("usage-policy-claude"), move |s: &mut App, picked, _| {
+                    if let Some(v) = picked.and_then(|x| x.parse::<u32>().ok()) {
+                        let mut next = base.clone();
+                        next.claude_tool_search_pct = v;
+                        s.set_deferral_policy(next);
+                    }
+                });
             },
         )
     } else {
@@ -1624,43 +1574,31 @@ fn deferral_policy_card(s: &App, pol: &McpDeferralPolicy, t: &Theme) -> El {
     let thresh_label = format!("{} tok / {} total", compact_tokens(pol.eager_tool_threshold_tokens), compact_tokens(pol.eager_total_budget_tokens));
     let thresh_ctrl = if s.admin {
         let cur = pol.clone();
-        popup_button(t, "usage-policy-threshold".into(), &thresh_label).on_press_tx(
-            move |s: &mut App, tx: &mut Tx| {
+        popup_button(t, "usage-policy-threshold".into(), &thresh_label).on_press(
+            move |_s: &mut App, tx: &mut Tx| {
                 let presets = [
                     ("1500:4000", "Aggressive (1.5K tool / 4K total)", 1_500u64, 4_000u64),
                     ("2500:8000", "Balanced (2.5K tool / 8K total)", 2_500, 8_000),
                     ("5000:16000", "Relaxed (5K tool / 16K total)", 5_000, 16_000),
                 ];
-                if rune::popup_menu_supported() {
-                    let mut menu = rune::PopupMenu::new();
-                    for (id, lbl, tt, tb) in presets {
-                        menu = menu.item(
-                            rune::PopupItem::new(id, lbl)
-                                .checked(cur.eager_tool_threshold_tokens == tt && cur.eager_total_budget_tokens == tb),
-                        );
-                    }
-                    let base = cur.clone();
-                    tx.popup_menu(menu, String::from("usage-policy-threshold"), move |s: &mut App, picked, _| {
-                        if let Some(id) = picked {
-                            if let Some((_, _, tt, tb)) = presets.iter().find(|(k, ..)| *k == id) {
-                                let mut next = base.clone();
-                                next.eager_tool_threshold_tokens = *tt;
-                                next.eager_total_budget_tokens = *tb;
-                                s.set_deferral_policy(next);
-                            }
-                        }
-                    });
-                } else {
-                    let mut next = cur.clone();
-                    let (tt, tb) = match cur.eager_tool_threshold_tokens {
-                        1_500 => (2_500, 8_000),
-                        2_500 => (5_000, 16_000),
-                        _ => (1_500, 4_000),
-                    };
-                    next.eager_tool_threshold_tokens = tt;
-                    next.eager_total_budget_tokens = tb;
-                    s.set_deferral_policy(next);
+                let mut menu = rune::PopupMenu::new();
+                for (id, lbl, tt, tb) in presets {
+                    menu = menu.item(
+                        rune::PopupItem::new(id, lbl)
+                            .checked(cur.eager_tool_threshold_tokens == tt && cur.eager_total_budget_tokens == tb),
+                    );
                 }
+                let base = cur.clone();
+                tx.popup_menu(menu, String::from("usage-policy-threshold"), move |s: &mut App, picked, _| {
+                    if let Some(id) = picked {
+                        if let Some((_, _, tt, tb)) = presets.iter().find(|(k, ..)| *k == id) {
+                            let mut next = base.clone();
+                            next.eager_tool_threshold_tokens = *tt;
+                            next.eager_total_budget_tokens = *tb;
+                            s.set_deferral_policy(next);
+                        }
+                    }
+                });
             },
         )
     } else {

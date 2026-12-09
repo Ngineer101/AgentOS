@@ -306,7 +306,7 @@ impl Theme {
         self.button_el(t, kind, hint).on_press(f)
     }
     pub fn button_tx(&self, t: &str, kind: Btn, hint: Option<&str>, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-        self.button_el(t, kind, hint).on_press_tx(f)
+        self.button_el(t, kind, hint).on_press(f)
     }
     fn button_el(&self, t: &str, kind: Btn, hint: Option<&str>) -> El {
         let (fill, ink, hint_ink) = match kind {
@@ -354,7 +354,7 @@ impl Theme {
         self.small_button_el(t, false).on_press(f)
     }
     pub fn small_button_tx(&self, t: &str, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-        self.small_button_el(t, false).on_press_tx(f)
+        self.small_button_el(t, false).on_press(f)
     }
     /// A small button for something that can't be undone ("Revoke…").
     pub fn small_button_danger(&self, t: &str, f: impl Fn(&mut App) + 'static) -> El {
@@ -416,7 +416,7 @@ impl Theme {
     /// one that can't be undone).
     pub fn icon_button_tinted(&self, i: &'static Icon, size: f32, label: &str, ink: Color, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
         let side = if self.mac() { 28.0 } else { 34.0 };
-        self.icon_el(i, size, side, label, ink).on_press_tx(f)
+        self.icon_el(i, size, side, label, ink).on_press(f)
     }
     /// A smaller icon button for an action inside a row or a card (Edit, Remove, Copy), where
     /// a word in a bezel used to be. Its name is its tooltip and what a screen reader says.
@@ -425,7 +425,7 @@ impl Theme {
     }
     pub fn icon_action_tinted(&self, i: &'static Icon, label: &str, ink: Color, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
         let side = if self.mac() { 24.0 } else { 30.0 };
-        self.icon_el(i, if self.mac() { 14.0 } else { 16.0 }, side, label, ink).on_press_tx(f)
+        self.icon_el(i, if self.mac() { 14.0 } else { 16.0 }, side, label, ink).on_press(f)
     }
     /// [`Self::icon_action`] for a handler that needs no `Tx`, as the word buttons it replaces took.
     pub fn icon_act(&self, i: &'static Icon, label: &str, f: impl Fn(&mut App) + 'static) -> El {
@@ -614,7 +614,7 @@ impl Theme {
                 .hover(white(0.06))
                 .child(icon(i, 10.0).color(self.text))
         };
-        let mut r = row().w_full().h(26.0).center_y().fill(white(0.03)).border_sides([0.5, 0.0, 0.0, 0.0], self.sep).child(cell(&crate::icons::PLUS_SMALL, add_label).on_press_tx(add));
+        let mut r = row().w_full().h(26.0).center_y().fill(white(0.03)).border_sides([0.5, 0.0, 0.0, 0.0], self.sep).child(cell(&crate::icons::PLUS_SMALL, add_label).on_press(add));
         let minus = cell(&crate::icons::MINUS_SMALL, "Remove");
         r = match remove {
             Some(f) => r.child(minus.on_press(move |s: &mut App| f(s))),

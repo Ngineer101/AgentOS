@@ -534,17 +534,22 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    if s.popup_menu.as_ref().is_some_and(|p| p.is_open()) && ev.key == rune::Key::Escape {
+        s.popup_menu = None;
+        tx.resolve_popup_menu(None);
+        return true;
+    }
     if s.menu.is_some() && ev.key == rune::Key::Escape {
         s.menu = None;
         return true;
     }
     // Escape leaves Settings when nothing over them takes the key (a sheet has its own).
-    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.settings.is_some() && s.pairing.is_none() && !s.new_open && !s.shortcuts_open && !s.auto_open && s.viewing.is_none() {
+    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.settings.is_some() && s.pairing.is_none() && !s.new_open && !s.shortcuts_open && !s.auto_open && s.viewing.is_none() && s.popup_menu.is_none() {
         crate::settings::close(s);
         return true;
     }
     // Escape closes the agent panel when nothing over it takes the key.
-    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.agent_visible() && !s.new_open && s.settings.is_none() && !s.shortcuts_open && !s.auto_open && s.viewing.is_none() {
+    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.agent_visible() && !s.new_open && s.settings.is_none() && !s.shortcuts_open && !s.auto_open && s.viewing.is_none() && s.popup_menu.is_none() {
         s.close_agent();
         return true;
     }

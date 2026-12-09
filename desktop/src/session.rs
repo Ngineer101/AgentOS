@@ -80,7 +80,7 @@ pub(crate) fn reply_with_copy(key: &str, src: &str, width: Option<f32>, t: &Them
                 .key(format!("copy-{name}"))
                 .help(label)
                 .group_opacity(0.0, 1.0)
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                .on_press(move |s: &mut App, tx: &mut Tx| {
                     tx.copy(source.clone());
                     s.notice = Some(said.into());
                 })
@@ -127,7 +127,7 @@ fn reply_markdown(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: 
                 return card;
             }
             let code = c.source.to_string();
-            let copy = chip.clone().key("copy").on_press_tx(move |s: &mut App, tx: &mut Tx| copy_code(s, &code, tx)).pin(None, Some(6.0), Some(6.0), None);
+            let copy = chip.clone().key("copy").on_press(move |s: &mut App, tx: &mut Tx| copy_code(s, &code, tx)).pin(None, Some(6.0), Some(6.0), None);
             col().key(format!("code-{}", c.index)).w_full().child(card).child(copy)
         })
         .on_link(|s: &mut App, url: &str| {
@@ -954,7 +954,7 @@ fn send_button(s: &App, sess: &Session, t: &Theme) -> El {
             .help(format!("Stop the Turn ({})", keys(s.look, Cmd::Stop)))
             .fill(t.text)
             .hover(Color::BLACK.alpha(0.12))
-            .on_press_tx(|s: &mut App, tx: &mut Tx| run(s, Cmd::Stop, tx))
+            .on_press(|s: &mut App, tx: &mut Tx| run(s, Cmd::Stop, tx))
             .child(icon(&ic::STOP_SM, if mac { 10.0 } else { 11.0 }).color(t.content));
     }
     let dim = empty || uploading;
@@ -1825,7 +1825,7 @@ pub fn reply_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
             .press(Color::WHITE.alpha(0.14))
             .press_scale(crate::look::PRESS_SCALE)
             .keeps_text_selection()
-            .on_press_tx(|s: &mut App, tx: &mut Tx| s.reply_to_selection(tx))
+            .on_press(|s: &mut App, tx: &mut Tx| s.reply_to_selection(tx))
             .child(icon(&ic::REPLY, 14.0).color(t.text))
             .pin(Some(x.round()), Some(y.round()), None, None),
     )
@@ -1868,7 +1868,7 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
             .help(tip)
             .help_side(rune::Side::Right)
             .hover_group()
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| f(s, tx))
+            .on_press(move |s: &mut App, tx: &mut Tx| f(s, tx))
             .child(el().w(px(12.0)).h(line_h).mt(line_top).radius(line_h / 2.0).fill(Color::WHITE.alpha(0.28)).group_color(Color::WHITE).group_opacity(0.55, 1.0));
         t.help_keys(hit, &keys)
     };

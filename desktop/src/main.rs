@@ -162,6 +162,12 @@ fn on_modifiers(s: &mut App, m: rune::Mods, _: &mut Tx) {
     s.jump_held = held;
 }
 
+/// In-window pop-up / context menu fallback on platforms without native pop-up menus (Linux).
+fn on_popup_menu(s: &mut App, req: rune::PopupMenuRequest, _: &mut Tx) {
+    s.menu = None;
+    s.popup_menu = Some(req);
+}
+
 #[cfg(test)]
 fn setup_offline(s: &mut App, waker: Waker) {
     s.image_cache = Some(rune::ImageCache::new(waker));
@@ -203,6 +209,7 @@ fn build_app(setup_fn: fn(&mut App, Waker)) -> rune::App<App> {
     .compositor(liquid::Liquid::default())
     .on_modifiers(on_modifiers)
     .on_focus(on_focus)
+    .on_popup_menu(on_popup_menu)
     .standard_menus();
     if look.mac() {
         for item in commands::menu_bar() {

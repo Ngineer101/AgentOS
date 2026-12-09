@@ -260,7 +260,7 @@ pub fn layer(s: &App, t: &Theme) -> Option<El> {
             .radius(t.row_radius)
             .role("option")
             .label(it.title.clone())
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| s.palette_run(Some(i), tx))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.palette_run(Some(i), tx))
             .child(icon(it.glyph, 15.0).color(if picked { t.text } else { t.text2 }))
             .child(text(it.title.clone()).font(t.font()).color(t.text).truncate().shrink().min_w(0.0));
         if !it.detail.is_empty() {

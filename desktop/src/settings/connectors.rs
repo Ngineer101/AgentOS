@@ -46,14 +46,6 @@ fn policy_of(id: &str) -> Option<ToolPolicy> {
         _ => return None,
     })
 }
-fn next_policy(p: ToolPolicy) -> ToolPolicy {
-    match p {
-        ToolPolicy::Auto => ToolPolicy::Ask,
-        ToolPolicy::Ask => ToolPolicy::Disabled,
-        ToolPolicy::Disabled => ToolPolicy::Auto,
-    }
-}
-
 /// Set a connector's policy: `which` is `read`, `write`, or a tool's name (`None` clears its
 /// override).
 fn set_policy(s: &mut App, cid: &str, which: &str, p: Option<ToolPolicy>) {
@@ -65,24 +57,20 @@ fn set_policy(s: &mut App, cid: &str, which: &str, p: Option<ToolPolicy>) {
     s.act("Set tool policy", m::CONNECTOR_UPDATE, params, Refresh::Connectors);
 }
 
-/// A pop-up picker for a policy: the native menu on macOS, else each press steps to the next.
-fn pick_policy(s: &mut App, tx: &mut Tx, key: String, cid: String, which: String, current: ToolPolicy, can_reset: bool) {
-    if rune::popup_menu_supported() {
-        let mut menu = rune::PopupMenu::new();
-        for p in [ToolPolicy::Auto, ToolPolicy::Ask, ToolPolicy::Disabled] {
-            menu = menu.item(rune::PopupItem::new(policy_id(p), policy_name(p)).checked(p == current));
-        }
-        if can_reset {
-            menu = menu.separator().item(rune::PopupItem::new("default", "Use the Default"));
-        }
-        tx.popup_menu(menu, key, move |s: &mut App, picked, _| match picked {
-            Some("default") => set_policy(s, &cid, &which, None),
-            Some(id) => set_policy(s, &cid, &which, policy_of(id)),
-            None => {}
-        });
-    } else {
-        set_policy(s, &cid, &which, Some(next_policy(current)));
+/// A pop-up picker for a policy (native menu on macOS/Windows, in-window fallback on Linux).
+fn pick_policy(_s: &mut App, tx: &mut Tx, key: String, cid: String, which: String, current: ToolPolicy, can_reset: bool) {
+    let mut menu = rune::PopupMenu::new();
+    for p in [ToolPolicy::Auto, ToolPolicy::Ask, ToolPolicy::Disabled] {
+        menu = menu.item(rune::PopupItem::new(policy_id(p), policy_name(p)).checked(p == current));
     }
+    if can_reset {
+        menu = menu.separator().item(rune::PopupItem::new("default", "Use the Default"));
+    }
+    tx.popup_menu(menu, key, move |s: &mut App, picked, _| match picked {
+        Some("default") => set_policy(s, &cid, &which, None),
+        Some(id) => set_policy(s, &cid, &which, policy_of(id)),
+        None => {}
+    });
 }
 
 /// A service's icon from its `data:` URL, clipped to the badge's rounded square.
@@ -248,21 +236,17 @@ fn builtin_row(s: &App, t: &Theme, b: &BuiltinTool) -> El {
         let mut popup = popup_button(t, key, label).label(format!("{}: {label}", b.title));
         if s.admin {
             let names = [builtin_policy_name(t, ToolPolicy::Ask), builtin_policy_name(t, ToolPolicy::Auto)];
-            popup = popup.on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                if rune::popup_menu_supported() {
-                    let menu = [ToolPolicy::Ask, ToolPolicy::Auto]
-                        .into_iter()
-                        .zip(names)
-                        .fold(rune::PopupMenu::new(), |m, (p, n)| m.item(rune::PopupItem::new(policy_id(p), n).checked(p == current)));
-                    let name = name.clone();
-                    tx.popup_menu(menu, k2.clone(), move |s: &mut App, picked, _| {
-                        if let Some(p) = picked.and_then(policy_of).filter(|p| *p != current) {
-                            s.set_builtin_policy(&name, p);
-                        }
-                    });
-                } else {
-                    s.set_builtin_policy(&name, if current == ToolPolicy::Auto { ToolPolicy::Ask } else { ToolPolicy::Auto });
-                }
+            popup = popup.on_press(move |_s: &mut App, tx: &mut Tx| {
+                let menu = [ToolPolicy::Ask, ToolPolicy::Auto]
+                    .into_iter()
+                    .zip(names)
+                    .fold(rune::PopupMenu::new(), |m, (p, n)| m.item(rune::PopupItem::new(policy_id(p), n).checked(p == current)));
+                let name = name.clone();
+                tx.popup_menu(menu, k2.clone(), move |s: &mut App, picked, _| {
+                    if let Some(p) = picked.and_then(policy_of).filter(|p| *p != current) {
+                        s.set_builtin_policy(&name, p);
+                    }
+                });
             });
         } else {
             popup = popup.disabled(true).opacity(0.55);
@@ -650,7 +634,7 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme, l: Lay) -> (El, Vec<El>, 
                 .child(text(policy_short(tool.policy)).font(TextStyle::new(if mac { 12.0 } else { 14.0 }, 400.0)).color(t.text))
                 .child(icon(&ic::CHEVRON_DOWN, 9.0).color(t.text2));
             if s.admin {
-                pol = pol.focusable(true).hover(Color::WHITE.alpha(0.06)).on_press_tx(move |s: &mut App, tx: &mut Tx| pick_policy(s, tx, k2.clone(), cid.clone(), name.clone(), p, true));
+                pol = pol.focusable(true).hover(Color::WHITE.alpha(0.06)).on_press(move |s: &mut App, tx: &mut Tx| pick_policy(s, tx, k2.clone(), cid.clone(), name.clone(), p, true));
             } else {
                 pol = pol.disabled(true).opacity(0.55);
             }
@@ -704,7 +688,7 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme, l: Lay) -> (El, Vec<El>, 
         let key = format!("pol-{}-{which}", c.connector_id);
         let (k2, cid) = (key.clone(), c.connector_id.clone());
         let picker = if s.admin {
-            popup_button(t, key, policy_name(p)).on_press_tx(move |s: &mut App, tx: &mut Tx| pick_policy(s, tx, k2.clone(), cid.clone(), which.into(), p, false))
+            popup_button(t, key, policy_name(p)).on_press(move |s: &mut App, tx: &mut Tx| pick_policy(s, tx, k2.clone(), cid.clone(), which.into(), p, false))
         } else {
             popup_button(t, key, policy_name(p)).disabled(true).opacity(0.55)
         };
@@ -730,26 +714,17 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme, l: Lay) -> (El, Vec<El>, 
         let cur_mode = c.delivery_mode;
         let deliv_picker = if s.admin {
             let (dk, cid_d) = (deliv_key.clone(), c.connector_id.clone());
-            popup_button(t, deliv_key, mode_label(cur_mode)).on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                if rune::popup_menu_supported() {
-                    let mut menu = rune::PopupMenu::new();
-                    for m in [McpDeliveryMode::Auto, McpDeliveryMode::ForceLazy, McpDeliveryMode::AlwaysEager] {
-                        menu = menu.item(rune::PopupItem::new(m.as_str(), mode_label(m)).checked(m == cur_mode));
-                    }
-                    let cid2 = cid_d.clone();
-                    tx.popup_menu(menu, dk.clone(), move |s: &mut App, picked, _| {
-                        if let Some(m) = picked.and_then(McpDeliveryMode::parse) {
-                            s.set_connector_delivery(&cid2, m);
-                        }
-                    });
-                } else {
-                    let next = match cur_mode {
-                        McpDeliveryMode::Auto => McpDeliveryMode::ForceLazy,
-                        McpDeliveryMode::ForceLazy => McpDeliveryMode::AlwaysEager,
-                        McpDeliveryMode::AlwaysEager => McpDeliveryMode::Auto,
-                    };
-                    s.set_connector_delivery(&cid_d, next);
+            popup_button(t, deliv_key, mode_label(cur_mode)).on_press(move |_s: &mut App, tx: &mut Tx| {
+                let mut menu = rune::PopupMenu::new();
+                for m in [McpDeliveryMode::Auto, McpDeliveryMode::ForceLazy, McpDeliveryMode::AlwaysEager] {
+                    menu = menu.item(rune::PopupItem::new(m.as_str(), mode_label(m)).checked(m == cur_mode));
                 }
+                let cid2 = cid_d.clone();
+                tx.popup_menu(menu, dk.clone(), move |s: &mut App, picked, _| {
+                    if let Some(m) = picked.and_then(McpDeliveryMode::parse) {
+                        s.set_connector_delivery(&cid2, m);
+                    }
+                });
             })
         } else {
             popup_button(t, deliv_key, mode_label(cur_mode)).disabled(true).opacity(0.55)

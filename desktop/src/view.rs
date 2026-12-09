@@ -95,6 +95,25 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(p) = crate::palette::layer(s, &t) {
         root = root.child(p);
     }
+    if let Some(req) = &s.popup_menu {
+        let mut pm_kit = k.clone();
+        pm_kit.c.layer_01 = t.float_fill;
+        pm_kit.c.std_border = Color::WHITE.alpha(0.24);
+        pm_kit.c.border_muted = Color::WHITE.alpha(0.12);
+        pm_kit.radius.md = t.box_radius;
+        pm_kit.radius.sm = t.row_radius;
+        let mut popup_layer = Vec::new();
+        rune_kit::Menu::from_popup_menu("popup-menu", req, |s: &mut App, picked, tx: &mut Tx| {
+            s.popup_menu = None;
+            tx.resolve_popup_menu(picked);
+        })
+        .surface_fill(t.float_fill)
+        .backdrop_blur(24.0)
+        .padding(if t.mac() { 5.0 } else { 6.0 })
+        .inner_border(if t.mac() { 0.5 } else { 1.0 })
+        .build_overlay(&pm_kit, &mut popup_layer);
+        root = root.children(popup_layer);
+    }
     // Over everything, sheets too: a failure in Settings shows where you are.
     if let Some(toasts) = crate::toast::layer(s, &t) {
         root = root.child(toasts);
@@ -201,7 +220,7 @@ pub fn branch_button(t: &Theme, branch: &str, color: Color, chip: bool) -> El {
         .focusable(true)
         .hover(Color::WHITE.alpha(if mac { 0.08 } else { 0.12 }))
         .press(Color::WHITE.alpha(if mac { 0.14 } else { 0.18 }))
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| crate::commands::copy_branch(s, &b, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| crate::commands::copy_branch(s, &b, tx))
         .child(icon(&ic::BRANCH, size).color(color))
         .child(text(branch.to_string()).font(TextStyle::new(size, 400.0).mono()).color(color).truncate_middle().shrink());
     if chip {
@@ -342,7 +361,7 @@ fn sidebar(s: &App, t: &Theme) -> El {
             .help("Add Folder…")
             .focusable(true)
             .hover(Color::WHITE.alpha(0.08))
-            .on_press_tx(|_: &mut App, tx: &mut Tx| crate::settings::pick_workspace_folder(tx))
+            .on_press(|_: &mut App, tx: &mut Tx| crate::settings::pick_workspace_folder(tx))
             .child(icon(&ic::FOLDER_PLUS, if mac { 15.0 } else { 16.0 }).color(if mac { t.text3 } else { t.text2 }));
         list = list.child(heading(t, "Workspaces", Some(add)));
     }
@@ -509,7 +528,7 @@ fn nav_row(t: &Theme, key: &str, glyph: &'static rune::Icon, label: &str, select
         .role("button")
         .label(label.to_string())
         .focusable(true)
-        .on_press_tx(f)
+        .on_press(f)
         .child(row().size(16.0, 16.0).center().child(icon(glyph, if mac { 15.0 } else { 16.0 }).color(if selected || !mac { t.text } else { t.text2 })))
         .child(text(label.to_string()).font(TextStyle { weight: if selected && !mac { MEDIUM } else { 400.0 }, ..t.font() }).color(if selected && mac { Color::WHITE } else { t.text }).grow(1.0));
     if let Some(e) = trailing {
@@ -805,7 +824,7 @@ fn session_row(s: &App, t: &Theme, x: &Session, n: Option<usize>, q: &str) -> El
         .label(spoken)
         .help(tip)
         .focusable(true)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        .on_press(move |s: &mut App, tx: &mut Tx| {
             s.close_overlays();
             s.open_session(&id);
             // Switching is at once: nothing slides.
@@ -1099,7 +1118,7 @@ pub(crate) fn window_buttons(t: &Theme) -> Option<El> {
         return None;
     }
     let circle = |i: &'static rune::Icon, label: &str, f: fn(&mut App, &mut Tx)| {
-        row().size(24.0, 24.0).radius(12.0).center().fill(Color::WHITE.alpha(0.1)).role("button").label(label.to_string()).hover(Color::WHITE.alpha(0.06)).on_press_tx(f).child(icon(i, 10.0).color(t.text))
+        row().size(24.0, 24.0).radius(12.0).center().fill(Color::WHITE.alpha(0.1)).role("button").label(label.to_string()).hover(Color::WHITE.alpha(0.06)).on_press(f).child(icon(i, 10.0).color(t.text))
     };
     Some(row().gap(6.0).px(6.0).child(circle(&ic::MINIMIZE, "Minimize", |_, tx| tx.minimize())).child(circle(&ic::CLOSE, "Close", |_, tx| tx.close_window())))
 }
@@ -1123,7 +1142,7 @@ fn capsule(s: &App, t: &Theme) -> Option<El> {
         };
         let mut p = pill("status-capsule", st.word().to_string(), fg, bg, glyph);
         if st == Status::NeedsYou {
-            p = p.role("button").label("Needs you: show the request").on_press_tx(|_: &mut App, tx: &mut Tx| tx.scroll_into_view("approval-card"));
+            p = p.role("button").label("Needs you: show the request").on_press(|_: &mut App, tx: &mut Tx| tx.scroll_into_view("approval-card"));
         }
         r = r.child(p);
         any = true;
@@ -1134,7 +1153,7 @@ fn capsule(s: &App, t: &Theme) -> Option<El> {
             pill("waiting-capsule", format!("{elsewhere} waiting · {}", keys(s.look, Cmd::NextApproval)), t.warn, t.warn.alpha(0.16), t.dot(t.warn, 6.0))
                 .role("button")
                 .label("Go to the next waiting approval")
-                .on_press_tx(|s: &mut App, tx: &mut Tx| run(s, Cmd::NextApproval, tx)),
+                .on_press(|s: &mut App, tx: &mut Tx| run(s, Cmd::NextApproval, tx)),
         );
         any = true;
     }
@@ -1376,7 +1395,7 @@ pub fn menu_box(t: &Theme, items: Vec<Option<Item>>, width: f32) -> El {
             r = r.child(text(it.keys).font(TextStyle::new(if mac { 13.0 } else { 12.5 }, 400.0)).color(t.text3));
         }
         if it.enabled {
-            r = r.focusable(true).hover(if mac { t.accent } else { Color::WHITE.alpha(0.08) }).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            r = r.focusable(true).hover(if mac { t.accent } else { Color::WHITE.alpha(0.08) }).on_press(move |s: &mut App, tx: &mut Tx| {
                 s.menu = None;
                 action(s, tx)
             });

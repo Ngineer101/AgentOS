@@ -485,3 +485,83 @@ fn home_tokens_card_opens_settings_usage() {
     ui.frame(0.016);
     assert!(ui_state(&mut ui, |s| s.settings == Some(Tab::Usage) && s.usage_subtab == UsageSubTab::Overview));
 }
+
+#[test]
+fn settings_dropdowns_open_in_window_menu_on_linux() {
+    let mut ui = ui_scene("home", Look::Gnome, (1280.0, 820.0));
+    let report = sample_usage_report();
+    ui.update(move |s, _| {
+        if let Some(info) = s.info.as_mut() {
+            info.protocol_version = PROTOCOL_VERSION;
+        }
+        s.usage = Some(report.clone());
+        s.settings = Some(Tab::Usage);
+        s.usage_subtab = UsageSubTab::Overview;
+    });
+    ui.frame(0.016);
+
+    // Click the agent filter dropdown.
+    let (ax, ay) = ui.find("usage-filter-agent").expect("agent filter button");
+    ui.pointer_down(ax, ay);
+    ui.pointer_up(ax, ay);
+    ui.frame(0.016);
+
+    if rune::popup_menu_supported() {
+        // Native menu platforms queue a native popup menu rather than cycling.
+        assert!(ui.popup_menu().is_some());
+        ui.resolve_popup(Some("codex")).unwrap();
+        ui.frame(0.016);
+        assert!(ui_state(&mut ui, |s| s.usage_agent == Some(AgentKind::Codex)));
+        return;
+    }
+
+    // On Linux, clicking opens an in-window dropdown instead of immediately cycling the value.
+    assert!(ui_state(&mut ui, |s| s.popup_menu.is_some() && s.usage_agent.is_none()), "dropdown must open without cycling");
+    let (cx, cy) = ui.find("popup-menu-item-codex").expect("Codex option visible in dropdown");
+    ui.pointer_down(cx, cy);
+    ui.pointer_up(cx, cy);
+    ui.frame(0.016);
+    assert!(ui_state(&mut ui, |s| s.popup_menu.is_none() && s.usage_agent == Some(AgentKind::Codex)), "picking Codex selects it directly and closes the menu");
+
+    // Workspace dropdown opens, and Escape dismisses it without closing Settings.
+    let (wx, wy) = ui.find("usage-filter-ws").expect("workspace filter button");
+    ui.pointer_down(wx, wy);
+    ui.pointer_up(wx, wy);
+    ui.frame(0.016);
+    assert!(ui.find("popup-menu-item-all").is_some(), "workspace dropdown renders options");
+    ui.key(rune::KeyEvent::from(rune::Key::Escape));
+    ui.frame(0.016);
+    assert!(ui_state(&mut ui, |s| s.popup_menu.is_none() && s.settings == Some(Tab::Usage)), "Escape closes only the dropdown, not Settings");
+
+    // Connectors policy picker opens a dropdown too.
+    ui.update(|s, _| {
+        s.settings = Some(Tab::Connectors);
+        s.sel_conn = Some("con_gh".into());
+    });
+    ui.frame(0.016);
+    let (px, py) = ui.find("pol-con_gh-read").expect("connector read policy picker");
+    ui.pointer_down(px, py);
+    ui.pointer_up(px, py);
+    ui.frame(0.016);
+    assert!(ui.find("popup-menu-item-auto").is_some() && ui.find("popup-menu-item-ask").is_some() && ui.find("popup-menu-item-disabled").is_some(), "connector policy dropdown renders all policies");
+    ui.key(rune::KeyEvent::from(rune::Key::Escape));
+    ui.frame(0.016);
+    assert!(ui_state(&mut ui, |s| s.popup_menu.is_none() && s.settings == Some(Tab::Connectors)));
+
+    // Workspaces default-login picker opens a dropdown too.
+    let ws_id = ui.state.workspaces.first().expect("demo workspace").workspace_id.clone();
+    let ws_id2 = ws_id.clone();
+    ui.update(move |s, _| {
+        s.settings = Some(Tab::Workspaces);
+        s.sel_ws = Some(ws_id2.clone());
+    });
+    ui.frame(0.016);
+    let (lx, ly) = ui.find(&format!("default-login-{ws_id}")).expect("workspace default-login picker");
+    ui.pointer_down(lx, ly);
+    ui.pointer_up(lx, ly);
+    ui.frame(0.016);
+    assert!(ui.find("popup-menu-item-none").is_some(), "workspace default-login dropdown renders options");
+    ui.key(rune::KeyEvent::from(rune::Key::Escape));
+    ui.frame(0.016);
+    assert!(ui_state(&mut ui, |s| s.popup_menu.is_none() && s.settings == Some(Tab::Workspaces)));
+}

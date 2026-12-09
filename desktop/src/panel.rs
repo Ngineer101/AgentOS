@@ -129,7 +129,7 @@ fn tab_button(t: &Theme, tab: PanelTab, on: bool, count: Option<usize>) -> El {
         .checked(on)
         .focusable(true)
         .press_scale(crate::look::PRESS_SCALE)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        .on_press(move |s: &mut App, tx: &mut Tx| {
             s.show_panel(tab);
             if tab == PanelTab::Terminal {
                 tx.focus("term-view", false);
