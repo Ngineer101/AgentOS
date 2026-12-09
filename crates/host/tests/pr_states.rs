@@ -1,6 +1,7 @@
 //! Sessions' pull requests checked with the user's GitHub CLI, in process
-//! (no socket): open ones are asked about, merged and closed ones and
-//! archived sessions aren't.
+//! (no socket): open ones are asked about, merged/closed ones and archived
+//! sessions with a known state aren't, and archived sessions with an unknown
+//! state (`None`) are attempted once so historical stats can backfill.
 
 mod common;
 
@@ -53,10 +54,13 @@ async fn open_pull_requests_are_checked_until_merged_or_closed() {
     st.session_insert(&session("ses_gone", Some((4, Some(PullRequestState::Open))), false)).unwrap();
     st.session_insert(&session("ses_settled", Some((5, Some(PullRequestState::Merged))), false)).unwrap();
     st.session_insert(&session("ses_archived", Some((6, None)), true)).unwrap();
+    st.session_insert(&session("ses_archived_known", Some((7, Some(PullRequestState::Open))), true)).unwrap();
     st.session_insert(&session("ses_none", None, false)).unwrap();
     let mut bus = host.ctx.bus.subscribe();
 
-    // 1 and 3 changed; 2 is still open; 4's error leaves it as it was.
+    // 1 and 3 changed; 2 is still open; 4's error leaves it as it was;
+    // archived session 6 (state=None) is checked once and fails without updating;
+    // settled 5 and archived-with-known-state 7 are skipped.
     assert_eq!(host.pr_states.check().await, 2);
     let state = |id: &str| st.session_get(id).unwrap().unwrap().pull_request.and_then(|p| p.state);
     assert_eq!(state("ses_merged"), Some(PullRequestState::Merged));
@@ -64,9 +68,11 @@ async fn open_pull_requests_are_checked_until_merged_or_closed() {
     assert_eq!(state("ses_closed"), Some(PullRequestState::Closed));
     assert_eq!(state("ses_gone"), Some(PullRequestState::Open));
     assert_eq!(state("ses_archived"), None);
+    assert_eq!(state("ses_archived_known"), Some(PullRequestState::Open));
     let asked = std::fs::read_to_string(&log).unwrap();
     assert!(asked.contains("pr view https://github.com/o/r/pull/1 --json state --jq .state"), "{asked}");
-    for n in [5, 6] {
+    assert!(asked.contains("pull/6 "), "archived session with unknown state is checked once: {asked}");
+    for n in [5, 7] {
         assert!(!asked.contains(&format!("pull/{n} ")), "asked about {n}: {asked}");
     }
 
@@ -80,9 +86,11 @@ async fn open_pull_requests_are_checked_until_merged_or_closed() {
     told.sort();
     assert_eq!(told, ["ses_closed", "ses_merged"]);
 
-    // Next time, only the ones still open are asked about.
+    // Next time, only the unarchived ones still open (2 and 4) are asked about;
+    // archived 6 is not retried after its one attempt.
     std::fs::remove_file(&log).unwrap();
     assert_eq!(host.pr_states.check().await, 0);
     let asked = std::fs::read_to_string(&log).unwrap();
+    assert!(!asked.contains("pull/6 "), "archived 6 should not be retried: {asked}");
     assert_eq!(asked.lines().count(), 2, "{asked}");
 }

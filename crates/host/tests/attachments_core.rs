@@ -93,7 +93,8 @@ async fn an_image_alone_is_sent_and_kept() {
     // Named by the image until a message has words.
     assert_eq!(host.ctx.store.session_get(&sid).unwrap().unwrap().title.as_deref(), Some("Pasted image.png"));
 
-    // The image reads back in pieces; the text file was not kept.
+    // Both the image and the attached file are kept with the session (so
+    // clients can display images and prompt edits preserve attached files).
     let read = |id: &str, offset: u64| host.ctx.uploads.read(&AttachmentReadParams { session_id: sid.clone(), attachment_id: id.into(), offset });
     let mut got = vec![];
     loop {
@@ -107,7 +108,9 @@ async fn an_image_alone_is_sent_and_kept() {
         got.extend(piece);
     }
     assert_eq!(got, png);
-    assert!(read(&doc.attachment_id, 0).is_err(), "only images are kept");
+    let doc_read = read(&doc.attachment_id, 0).expect("attached files are kept for prompt edits");
+    assert_eq!((doc_read.name.as_str(), doc_read.mime.as_str(), doc_read.size), ("notes.txt", "text/plain", 5));
+    assert_eq!(b64(doc_read.data.as_bytes()), b"hello");
     assert!(read(&img.attachment_id, png.len() as u64 + 1).is_err());
     // Only through the session that sent it, and never a path.
     let other = host.ctx.uploads.read(&AttachmentReadParams { session_id: "ses_other".into(), attachment_id: img.attachment_id.clone(), offset: 0 });
