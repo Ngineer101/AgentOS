@@ -20,6 +20,7 @@ pub mod files;
 pub mod terminal;
 pub mod tunnel;
 pub mod types;
+pub mod usage;
 
 pub use jsonrpc::{Message, Notification, Request, Response, RpcError};
 pub use automation::*;
@@ -33,6 +34,7 @@ pub use skill::*;
 pub use files::*;
 pub use terminal::*;
 pub use types::*;
+pub use usage::*;
 
 /// Version of the client protocol. `hello` refuses clients on an older version.
 ///
@@ -97,7 +99,10 @@ pub use types::*;
 /// 30: in-place prompt editing (`session.edit_preview`, `session.edit_prompt`,
 /// `session.rewound` events) that rewinds conversation context and optionally
 /// restores pre-turn workspace files.
-pub const PROTOCOL_VERSION: u32 = 30;
+/// 31: deep token usage, context overhead & session forensics (`usage.get`,
+/// `usage.session`, `usage.set_deferral`), per-connector schema weights and
+/// harness-aware MCP delivery mode (`Connector::delivery_mode`).
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

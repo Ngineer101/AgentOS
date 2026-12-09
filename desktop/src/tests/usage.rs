@@ -1,0 +1,487 @@
+//! UI & admin-boundary tests for `Settings -> Usage`, inline Connectors
+//! footprint, and the Home Tokens card shortcut.
+
+use super::{ui_scene, ui_state};
+use crate::look::Look;
+use crate::model::{Tab, UsageSubTab};
+use agenthost_proto::*;
+
+fn sample_usage_report() -> UsageReport {
+    UsageReport {
+        since: Some(1_700_000_000_000),
+        until: 1_700_600_000_000,
+        sessions: 2,
+        interactive_sessions: 1,
+        automation_sessions: 1,
+        turns: 10,
+        prior_total_tokens: Some(80_000),
+        prior_cache_hit_pct: Some(72),
+        tokens: TokenBreakdown {
+            fresh_input: 12_000,
+            cache_read: 95_000,
+            cache_write: 8_000,
+            cache_write_5m: 6_000,
+            cache_write_1h: 2_000,
+            output: 4_500,
+            thought: 1_500,
+        },
+        warm_cache_hit_pct: Some(88),
+        cold_cache_hit_pct: Some(45),
+        cache_busts: 1,
+        billed_usd: 0.42,
+        billed_cache_saved_usd: 0.18,
+        billed_sources: vec!["Vercel Gateway".into()],
+        sub_equiv_usd: 4.85,
+        sub_cache_saved_usd: 2.10,
+        interactive_equiv_usd: 4.85,
+        automation_equiv_usd: 0.42,
+        wasted_tokens: 6_200,
+        rewound_tokens: 4_800,
+        rewound_count: 1,
+        cancelled_error_tokens: 900,
+        background_tokens: 500,
+        daily: vec![
+            DailyTokenBucket {
+                day_start_ms: 1_700_500_000_000,
+                tokens: TokenBreakdown {
+                    fresh_input: 5_000,
+                    cache_read: 40_000,
+                    cache_write: 3_000,
+                    cache_write_5m: 3_000,
+                    cache_write_1h: 0,
+                    output: 2_000,
+                    thought: 500,
+                },
+                cost_usd: 1.5,
+            },
+            DailyTokenBucket {
+                day_start_ms: 1_700_586_400_000,
+                tokens: TokenBreakdown {
+                    fresh_input: 7_000,
+                    cache_read: 55_000,
+                    cache_write: 5_000,
+                    cache_write_5m: 3_000,
+                    cache_write_1h: 2_000,
+                    output: 2_500,
+                    thought: 1_000,
+                },
+                cost_usd: 3.77,
+            },
+        ],
+        startup_summary: StartupContextSummary {
+            mcp_raw_tokens: 11_200,
+            claude_effective_tokens: 4_100,
+            eager_effective_tokens: 15_300,
+            builtins_tokens: 2_800,
+            builtins_count: 14,
+            skills_catalog_tokens: 450,
+            memory_tokens: 650,
+            repo_instructions_tokens: 200,
+        },
+        models: vec![
+            ModelUsageRow {
+                model_id: "claude-opus-4-6".into(),
+                agent: AgentKind::Claude,
+                profile_name: Some("Work".into()),
+                source: TelemetrySource::ClaudeJsonl,
+                billing: BillingKind::SubEquiv,
+                sessions: 1,
+                turns: 6,
+                tokens: TokenBreakdown {
+                    fresh_input: 8_000,
+                    cache_read: 75_000,
+                    cache_write: 8_000,
+                    cache_write_5m: 6_000,
+                    cache_write_1h: 2_000,
+                    output: 3_000,
+                    thought: 1_000,
+                },
+                cost_usd: 4.85,
+                cache_saved_usd: 2.10,
+                avg_ttft_ms: None,
+                avg_tok_per_sec: None,
+                extras: ModelNativeExtras {
+                    api_calls: 14,
+                    subagent_runs: 2,
+                    subagent_tokens: 9_000,
+                    peak_context_tokens: 82_000,
+                    context_window_size: Some(200_000),
+                    compactions: 1,
+                    native_tool_search_active: Some(true),
+                    gateway_deferred_tools: 0,
+                    effort: Some("high".into()),
+                },
+            },
+            ModelUsageRow {
+                model_id: "moonshotai/kimi-k2.5".into(),
+                agent: AgentKind::Opencode,
+                profile_name: None,
+                source: TelemetrySource::GatewaySse,
+                billing: BillingKind::ApiExact,
+                sessions: 1,
+                turns: 4,
+                tokens: TokenBreakdown {
+                    fresh_input: 4_000,
+                    cache_read: 20_000,
+                    cache_write: 0,
+                    cache_write_5m: 0,
+                    cache_write_1h: 0,
+                    output: 1_500,
+                    thought: 500,
+                },
+                cost_usd: 0.42,
+                cache_saved_usd: 0.18,
+                avg_ttft_ms: Some(380),
+                avg_tok_per_sec: Some(64.2),
+                extras: ModelNativeExtras::default(),
+            },
+        ],
+        mcp_servers: vec![McpServerUsage {
+            connector_id: "con_posthog".into(),
+            name: "PostHog".into(),
+            enabled: true,
+            is_builtin: false,
+            workspace_count: 2,
+            tools_enabled: 1,
+            tools_total: 1,
+            raw_schema_bytes: 42_800,
+            raw_schema_tokens: 10_600,
+            effective_eager_tokens: 42_400,
+            eager_turns: 4,
+            claude_native_deferred: true,
+            runtime_payload_tokens: 3_200,
+            calls: 2,
+            errors: 0,
+            denials: 0,
+            truncated: 0,
+            p50_latency_ms: Some(310),
+            p95_latency_ms: Some(520),
+            delivery_mode: McpDeliveryMode::Auto,
+            per_harness: vec![
+                HarnessDeliveryStatus {
+                    agent: AgentKind::Claude,
+                    status: "Native Tool Search".into(),
+                    eager: false,
+                },
+                HarnessDeliveryStatus {
+                    agent: AgentKind::Opencode,
+                    status: "Eager (billed API)".into(),
+                    eager: true,
+                },
+            ],
+            tools: vec![McpToolUsage {
+                name: "exec".into(),
+                exposed_name: "posthog__exec".into(),
+                kind: ToolKind::Read,
+                policy: ToolPolicy::Auto,
+                raw_schema_bytes: 42_800,
+                raw_schema_tokens: 10_600,
+                calls: 2,
+                errors: 0,
+                denials: 0,
+                truncated: 0,
+                payload_tokens: 3_200,
+                avg_payload_tokens: 1_600,
+                p50_latency_ms: Some(310),
+            }],
+        }],
+        sandbox_tools: vec![ToolPayloadRow {
+            name: "Bash".into(),
+            connector_name: None,
+            is_mcp: false,
+            calls: 12,
+            payload_tokens: 8_400,
+            avg_payload_tokens: 700,
+            truncated: 1,
+            errors: 0,
+            p50_latency_ms: Some(140),
+        }],
+        heaviest_tools: vec![ToolPayloadRow {
+            name: "posthog__exec".into(),
+            connector_name: Some("PostHog".into()),
+            is_mcp: true,
+            calls: 2,
+            payload_tokens: 3_200,
+            avg_payload_tokens: 1_600,
+            truncated: 0,
+            errors: 0,
+            p50_latency_ms: Some(310),
+        }],
+        mcp_alerts: vec![McpAlert {
+            connector_id: "con_posthog".into(),
+            name: "PostHog".into(),
+            kind: McpAlertKind::HeavyEager,
+            raw_schema_tokens: 10_600,
+            raw_schema_bytes: 42_800,
+            eager_turns: 4,
+            eager_tokens: 42_400,
+            calls: 2,
+            summary: "PostHog exposes 1 tool (~10.6K tokens). Sent eagerly across 4 non-deferred turns.".into(),
+        }],
+        mcp_total_calls: 2,
+        mcp_ok_calls: 2,
+        mcp_errors: 0,
+        mcp_denials: 0,
+        mcp_truncated: 0,
+        mcp_p50_latency_ms: Some(310),
+        mcp_p95_latency_ms: Some(520),
+        mcp_runtime_payload_tokens: 3_200,
+        sandbox_runtime_payload_tokens: 8_400,
+        deferral_policy: McpDeferralPolicy::default(),
+        workspaces: vec![WorkspaceContextBudget {
+            workspace_id: "ws_relay".into(),
+            name: "Relay".into(),
+            scratch: false,
+            sessions: 2,
+            mcp_raw_tokens: 10_600,
+            builtins_tokens: 2_800,
+            skills_catalog_tokens: 450,
+            memory_tokens: 650,
+            memory_topics: 3,
+            memory_reads: 2,
+            memory_read_tokens: 1_100,
+            repo_instruction_file: Some("CLAUDE.md".into()),
+            repo_instruction_bytes: 940,
+            repo_instruction_tokens: 200,
+        }],
+        skills: vec![SkillUsageRow {
+            skill_id: "agents:apple-design".into(),
+            name: "apple-design".into(),
+            scope: "All workspaces".into(),
+            is_project: false,
+            catalog_tokens: 120,
+            body_tokens: 2_100,
+            file_count: 3,
+            total_bytes: 12_400,
+            invocations: 1,
+            loaded_tokens: 2_100,
+            catalog_x_turns: 1_200,
+        }],
+        sessions_list: vec![SessionUsageSummary {
+            session_id: "ses_u1".into(),
+            workspace_id: "ws_relay".into(),
+            workspace_name: "Relay".into(),
+            title: "Deep usage forensics".into(),
+            agent: AgentKind::Claude,
+            model_id: Some("claude-opus-4-6".into()),
+            profile_name: Some("Work".into()),
+            state: SessionState::Idle,
+            created_at: 1_700_590_000_000,
+            active_ms: 48_000,
+            wait_ms: 4_000,
+            turns: 6,
+            tokens: TokenBreakdown {
+                fresh_input: 8_000,
+                cache_read: 75_000,
+                cache_write: 8_000,
+                cache_write_5m: 6_000,
+                cache_write_1h: 2_000,
+                output: 3_000,
+                thought: 1_000,
+            },
+            cost_usd: 4.85,
+            billing: BillingKind::SubEquiv,
+            source: TelemetrySource::ClaudeJsonl,
+            is_automation: false,
+            subagent_count: 1,
+            cache_busts: 1,
+            compactions: 1,
+            rewound_tokens: 4_800,
+            rewound_count: 1,
+            pr_number: Some(42),
+        }],
+    }
+}
+
+fn sample_session_detail(summary: SessionUsageSummary) -> SessionUsageDetail {
+    SessionUsageDetail {
+        summary,
+        effort: Some("high".into()),
+        api_calls: 14,
+        peak_context_tokens: 82_000,
+        context_window_size: Some(200_000),
+        avg_tok_per_sec: Some(58.4),
+        avg_ttft_ms: Some(410),
+        startup_baseline_tokens: 4_100,
+        turns: vec![
+            TurnUsagePoint {
+                turn_index: 1,
+                prompt_seq: 1,
+                ts: 1_700_590_100_000,
+                duration_ms: 6_000,
+                context_tokens: 18_000,
+                tokens: TokenBreakdown {
+                    fresh_input: 4_000,
+                    cache_read: 10_000,
+                    cache_write: 4_000,
+                    cache_write_5m: 4_000,
+                    cache_write_1h: 0,
+                    output: 800,
+                    thought: 200,
+                },
+                model_id: Some("claude-opus-4-6".into()),
+                stop_reason: "end_turn".into(),
+                cache_bust: false,
+                compaction_drop_tokens: 0,
+            },
+            TurnUsagePoint {
+                turn_index: 2,
+                prompt_seq: 5,
+                ts: 1_700_590_200_000,
+                duration_ms: 9_000,
+                context_tokens: 42_000,
+                tokens: TokenBreakdown {
+                    fresh_input: 4_000,
+                    cache_read: 0,
+                    cache_write: 4_000,
+                    cache_write_5m: 2_000,
+                    cache_write_1h: 2_000,
+                    output: 1_200,
+                    thought: 300,
+                },
+                model_id: Some("claude-opus-4-6".into()),
+                stop_reason: "end_turn".into(),
+                cache_bust: true,
+                compaction_drop_tokens: 0,
+            },
+        ],
+        tool_payloads: vec![ToolPayloadRow {
+            name: "posthog__exec".into(),
+            connector_name: Some("PostHog".into()),
+            is_mcp: true,
+            calls: 2,
+            payload_tokens: 3_200,
+            avg_payload_tokens: 1_600,
+            truncated: 0,
+            errors: 0,
+            p50_latency_ms: Some(310),
+        }],
+        subagents: vec![SubagentUsageRow {
+            call_id: "sub_1".into(),
+            description: "Explore usage schema".into(),
+            agent_type: "Explore".into(),
+            model_id: Some("claude-haiku-4-5".into()),
+            tool_calls: 5,
+            duration_ms: 4_200,
+            tokens: 9_000,
+            report_tokens: 650,
+        }],
+        side_questions_count: 1,
+        side_and_title_tokens: 500,
+        internals: SessionInternals {
+            tools_total: 14,
+            tools_ok: 13,
+            tools_failed: 1,
+            tools_denied: 0,
+            tools_truncated: 1,
+            p50_tool_ms: Some(180),
+            p95_tool_ms: Some(520),
+            avg_approval_wait_ms: Some(2_000),
+            sandbox_denials: 0,
+            net_denied: 1,
+            allowed_hosts_count: 2,
+            is_fork: false,
+            checkpoints_count: 3,
+            prompts_queued: 1,
+            prompts_dropped: 0,
+            events_count: 84,
+            cgroup_current_bytes: Some(128 * 1024 * 1024),
+            cgroup_peak_bytes: Some(210 * 1024 * 1024),
+            cgroup_limit_bytes: Some(2 * 1024 * 1024 * 1024),
+            cgroup_oom_kills: Some(0),
+            cgroup_cpu_ms: Some(14_200),
+            worktree_bytes: Some(18 * 1024 * 1024),
+        },
+    }
+}
+
+#[test]
+fn settings_usage_renders_all_subtabs_in_mac_and_gnome() {
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = ui_scene("home", look, (1280.0, 820.0));
+        let report = sample_usage_report();
+        let detail = sample_session_detail(report.sessions_list[0].clone());
+        ui.update(move |s, _| {
+            if let Some(info) = s.info.as_mut() {
+                info.protocol_version = PROTOCOL_VERSION;
+            }
+            s.admin = true;
+            s.usage = Some(report.clone());
+            s.usage_sel_session = Some("ses_u1".into());
+            s.usage_session_detail = Some(detail.clone());
+            s.settings = Some(Tab::Usage);
+            s.usage_subtab = UsageSubTab::Overview;
+        });
+        ui.frame(0.016);
+        assert!(ui.find("usage-kpi-tokens").is_some(), "overview kpis missing on {look:?}");
+        assert!(ui.find("usage-models-table").is_some());
+
+        // Switch to MCP & Tools and check admin deferral CTA + policy card
+        ui.update(|s, _| s.usage_subtab = UsageSubTab::McpTools);
+        ui.frame(0.016);
+        assert!(ui.find("usage-mcp-alert-banner").is_some());
+        assert!(ui.find("usage-auto-defer").is_some(), "admin should see Auto-Defer CTA");
+        assert!(ui.find("usage-defer-eager-toggle").is_some(), "admin should see deferral toggle");
+
+        // Switch to Skills & Context
+        ui.update(|s, _| s.usage_subtab = UsageSubTab::SkillsContext);
+        ui.frame(0.016);
+        assert!(ui.find("usage-ws-budgets").is_some());
+        assert!(ui.find("usage-skills-table").is_some());
+
+        // Switch to Sessions & Technical
+        ui.update(|s, _| s.usage_subtab = UsageSubTab::Sessions);
+        ui.frame(0.016);
+        assert!(ui.find("usage-sessions-list").is_some());
+        assert!(ui.find("usage-session-curve").is_some());
+        assert!(ui.find("usage-session-internals").is_some());
+    }
+}
+
+#[test]
+fn non_admin_remote_desktop_cannot_mutate_usage_deferral_or_connector_delivery() {
+    let mut ui = ui_scene("home", Look::Mac, (1280.0, 820.0));
+    let report = sample_usage_report();
+    ui.update(move |s, _| {
+        if let Some(info) = s.info.as_mut() {
+            info.protocol_version = PROTOCOL_VERSION;
+        }
+        s.admin = false;
+        s.usage = Some(report.clone());
+        s.settings = Some(Tab::Usage);
+        s.usage_subtab = UsageSubTab::McpTools;
+    });
+    ui.frame(0.016);
+
+    // Non-admin must NOT see mutating deferral controls.
+    assert!(ui.find("usage-mcp-alert-banner").is_some(), "alert banner is read-only and still visible");
+    assert!(ui.find("usage-auto-defer").is_none(), "non-admin must not get Auto-Defer CTA");
+    assert!(ui.find("usage-defer-eager-toggle").is_none(), "non-admin must not get deferral switch");
+    assert!(ui.find("usage-policy-claude").is_none(), "non-admin must not get Claude policy picker");
+    assert!(ui.find("usage-deliv-con_posthog").is_none(), "non-admin must not get delivery picker");
+
+    // Inline Connectors footprint renders cleanly for non-admin too.
+    ui.update(|s, _| {
+        s.settings = Some(Tab::Connectors);
+        s.sel_conn = Some("con_gh".into());
+    });
+    ui.frame(0.016);
+    assert!(ui.find("conn-footprint-con_gh").is_some());
+    assert!(ui.find("conn-view-usage-con_gh").is_some());
+}
+
+#[test]
+fn home_tokens_card_opens_settings_usage() {
+    let mut ui = ui_scene("home", Look::Mac, (1280.0, 820.0));
+    ui.update(|s, _| {
+        if let Some(info) = s.info.as_mut() {
+            info.protocol_version = PROTOCOL_VERSION;
+        }
+    });
+    ui.frame(0.016);
+    let (x, y) = ui.find("home-tokens").expect("home-tokens card rendered");
+    ui.pointer_down(x, y);
+    ui.pointer_up(x, y);
+    ui.frame(0.016);
+    assert!(ui_state(&mut ui, |s| s.settings == Some(Tab::Usage) && s.usage_subtab == UsageSubTab::Overview));
+}

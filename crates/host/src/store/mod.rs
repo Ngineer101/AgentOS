@@ -17,7 +17,7 @@ mod workspaces;
 pub use automations::AutomationRow;
 pub use connectors::{ConnectorRow, RawTool};
 pub use devices::{caps_to_json, DeviceRecord, PushRow};
-pub use events::{PromptAppend, StatEvent, StatWhat};
+pub use events::{GatewayRequestRow, PromptAppend, StatEvent, StatWhat};
 #[cfg(test)]
 pub(crate) use events::parse_usage;
 pub use memory::{MemoryPageOp, MemoryStoreError};

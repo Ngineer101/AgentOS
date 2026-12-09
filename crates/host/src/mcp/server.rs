@@ -143,7 +143,7 @@ impl Gateway {
                 Ok(Some(s)) => s.agent,
                 _ => return error(StatusCode::NOT_FOUND, "unknown session"),
             };
-            return self.ctx.models.forward(agent, kind, rest, req).await;
+            return self.ctx.models.forward(&session_id, agent, kind, rest, req).await;
         }
         self.serve(req).await.map(|b| b.map_err(|e| match e {}).boxed_unsync())
     }
@@ -250,7 +250,7 @@ impl Gateway {
                 if self.memory_on(workspace_id) {
                     instructions.push_str(memory_tools::INSTRUCTIONS);
                 }
-                if self.tool_schema_budget(session_id).is_some() {
+                if self.may_defer_tools(session_id, workspace_id) {
                     instructions.push_str(" Oversized or overflow connector tools may be deferred behind agenthost__tool_schema and agenthost__call_tool.");
                 }
                 Ok(json!({
@@ -266,18 +266,20 @@ impl Gateway {
                 if self.memory_on(workspace_id) {
                     builtins.extend(memory_tools::memory_tool_defs());
                 }
-                let connectors: Vec<Value> = self
+                let connectors: Vec<(McpDeliveryMode, Value)> = self
                     .list_tools(workspace_id)
                     .into_iter()
-                    .map(|(_, _, def)| def)
+                    .map(|(c, _, def)| (c.delivery_mode, def))
                     .collect();
-                let tools = match self.tool_schema_budget(session_id) {
-                    Some(budget) => overflow_tools::pack_tools_for_budget(builtins, connectors, budget),
-                    None => {
-                        builtins.extend(connectors);
-                        builtins
-                    }
-                };
+                let policy = overflow_tools::deferral_policy(&self.ctx.store);
+                let agent = self.session_agent(session_id);
+                let tools = overflow_tools::pack_tools_harness_aware(
+                    agent,
+                    builtins,
+                    connectors,
+                    &policy,
+                    self.ctx.cfg.mcp_tool_budget_override,
+                );
                 Ok(json!({"tools": tools}))
             }
             "tools/call" => {
@@ -466,16 +468,26 @@ impl Gateway {
                 "connector_id": conn.connector_id, "connector_name": conn.name, "tool_kind": tool.kind, "policy": policy
             }),
         );
-        let finish = |status: &str, output: &str| {
+        let finish = |status: &str, output: &str, raw_bytes: Option<usize>, sent_bytes: Option<usize>| {
             let (out, truncated) = truncate(output, crate::session::TOOL_OUTPUT_LIMIT);
+            let mut payload = json!({
+                "tool_call_id": call_id, "name": tool.name, "status": status, "output": out,
+                "truncated": truncated, "source": "mcp", "connector_id": conn.connector_id
+            });
+            if let Some(rb) = raw_bytes {
+                payload["raw_bytes"] = json!(rb);
+            }
+            if let Some(sb) = sent_bytes {
+                payload["sent_bytes"] = json!(sb);
+            }
             let _ = self.ctx.append(
                 session_id,
                 EventType::ToolResult,
-                marked(json!({"tool_call_id": call_id, "name": tool.name, "status": status, "output": out, "truncated": truncated, "source": "mcp", "connector_id": conn.connector_id}), &by_mode),
+                marked(payload, &by_mode),
             );
         };
         if self.rate_limited(session_id) {
-            finish("failed", "rate limit reached");
+            finish("failed", "rate limit reached", None, None);
             return text_result(
                 "AgentOS: too many MCP calls this minute; try again shortly",
                 true,
@@ -492,7 +504,7 @@ impl Gateway {
                 .await_approval(session_id, &conn.connector_id, &conn.name, &tool.name, &args, None)
                 .await;
             if decision != ApprovalDecision::Approve {
-                finish("denied", "the user denied this call");
+                finish("denied", "the user denied this call", None, None);
                 return text_result("The user denied this tool call.", true);
             }
         }
@@ -508,13 +520,16 @@ impl Gateway {
                 let is_error = result["isError"].as_bool().unwrap_or(false);
                 let text = crate::acp::content_text(&result["content"]);
                 let size = result.to_string().len();
-                if size > RESULT_LIMIT {
+                let sent_size = if size > RESULT_LIMIT {
                     let (t, _) = truncate(&text, RESULT_LIMIT - 1024);
                     result = text_result(
                         &format!("{t}\n[AgentOS: result truncated from {size} bytes]"),
                         is_error,
                     );
-                }
+                    result.to_string().len()
+                } else {
+                    size
+                };
                 finish(
                     if is_error { "failed" } else { "completed" },
                     if text.is_empty() {
@@ -522,11 +537,13 @@ impl Gateway {
                     } else {
                         &text
                     },
+                    Some(size),
+                    Some(sent_size),
                 );
                 result
             }
             Err(e) => {
-                finish("failed", &e.to_string());
+                finish("failed", &e.to_string(), None, None);
                 text_result(
                     &format!("AgentOS: the connector {} failed: {e}", conn.name),
                     true,

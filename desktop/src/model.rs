@@ -28,12 +28,22 @@ pub enum Tab {
     Workspaces,
     Connectors,
     Skills,
+    Usage,
     Devices,
     Archived,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [Tab::General, Tab::Agents, Tab::Workspaces, Tab::Connectors, Tab::Skills, Tab::Devices, Tab::Archived];
+    pub const ALL: [Tab; 8] = [
+        Tab::General,
+        Tab::Agents,
+        Tab::Workspaces,
+        Tab::Connectors,
+        Tab::Skills,
+        Tab::Usage,
+        Tab::Devices,
+        Tab::Archived,
+    ];
     pub fn title(self) -> &'static str {
         match self {
             Tab::General => "General",
@@ -41,10 +51,55 @@ impl Tab {
             Tab::Workspaces => "Workspaces",
             Tab::Connectors => "Connectors",
             Tab::Skills => "Skills",
+            Tab::Usage => "Usage",
             Tab::Devices => "Devices",
             Tab::Archived => "Archived",
         }
     }
+}
+
+/// Sub-tabs inside `Settings -> Usage`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UsageSubTab {
+    Overview,
+    McpTools,
+    SkillsContext,
+    Sessions,
+}
+
+impl UsageSubTab {
+    pub const ALL: [UsageSubTab; 4] = [
+        UsageSubTab::Overview,
+        UsageSubTab::McpTools,
+        UsageSubTab::SkillsContext,
+        UsageSubTab::Sessions,
+    ];
+    pub fn title(self) -> &'static str {
+        match self {
+            UsageSubTab::Overview => "Overview & Models",
+            UsageSubTab::McpTools => "MCP & Tools",
+            UsageSubTab::SkillsContext => "Skills & Context",
+            UsageSubTab::Sessions => "Sessions & Technical",
+        }
+    }
+}
+
+/// Filter pills on the Sessions & Technical sub-tab.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SessionUsageFilter {
+    All,
+    Automations,
+    CacheBusts,
+    Subagents,
+}
+
+/// Sort order for the Sessions & Technical list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SessionUsageSort {
+    Tokens,
+    Cost,
+    CacheMiss,
+    Duration,
 }
 
 /// An in-app pop-up menu (where the platform has no native one, and on GNOME).
@@ -789,6 +844,22 @@ pub struct App {
     pub stats_gen: u64,
     /// When the numbers were last asked for.
     pub stats_asked: Option<std::time::Instant>,
+    /// Deep token usage & forensics report (`Settings -> Usage`, protocol 31).
+    pub usage: Option<UsageReport>,
+    pub usage_gen: u64,
+    pub usage_subtab: UsageSubTab,
+    pub usage_range: crate::home::Range,
+    pub usage_ws: Option<String>,
+    pub usage_agent: Option<AgentKind>,
+    pub usage_expanded_model: Option<String>,
+    pub usage_expanded_mcp: Option<String>,
+    pub usage_mcp_view_sandbox: bool,
+    pub usage_sel_session: Option<String>,
+    pub usage_session_detail: Option<SessionUsageDetail>,
+    pub usage_session_gen: u64,
+    pub usage_session_filter: SessionUsageFilter,
+    pub usage_session_sort: SessionUsageSort,
+    pub usage_session_search: TextEdit,
     pub transcripts: HashMap<String, Transcript>,
     /// Sessions subscribed on the current connection.
     pub subscribed: HashSet<String>,
@@ -1111,6 +1182,21 @@ pub fn init() -> App {
         stats_range: crate::home::Range::Week,
         stats_gen: 0,
         stats_asked: None,
+        usage: None,
+        usage_gen: 0,
+        usage_subtab: UsageSubTab::Overview,
+        usage_range: crate::home::Range::Week,
+        usage_ws: None,
+        usage_agent: None,
+        usage_expanded_model: None,
+        usage_expanded_mcp: None,
+        usage_mcp_view_sandbox: false,
+        usage_sel_session: None,
+        usage_session_detail: None,
+        usage_session_gen: 0,
+        usage_session_filter: SessionUsageFilter::All,
+        usage_session_sort: SessionUsageSort::Tokens,
+        usage_session_search: TextEdit::new(""),
         transcripts: HashMap::new(),
         subscribed: HashSet::new(),
         expanded: HashSet::new(),
@@ -1644,8 +1730,103 @@ impl App {
             }
             Tab::Connectors => self.refresh(Refresh::Connectors),
             Tab::Skills => self.refresh(Refresh::Skills),
+            Tab::Usage => self.refresh_usage(),
             Tab::Devices => self.refresh(Refresh::Devices),
             Tab::Archived => self.refresh(Refresh::Archived),
+        }
+    }
+
+    /// Host supports deep token usage (`usage.get`, `usage.session`, protocol 31).
+    pub fn host_has_usage(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 31)
+    }
+
+    /// Open `Settings -> Usage` directly on a chosen sub-tab.
+    pub fn open_usage(&mut self, subtab: UsageSubTab) {
+        self.usage_subtab = subtab;
+        self.open_settings(Tab::Usage);
+    }
+
+    /// Ask the host for the current `Settings -> Usage` report.
+    pub fn refresh_usage(&mut self) {
+        if !self.host_has_usage() {
+            return;
+        }
+        self.usage_gen += 1;
+        self.fetch_usage();
+    }
+
+    fn fetch_usage(&self) {
+        if !self.host_has_usage() {
+            return;
+        }
+        let now = crate::view::now_ms();
+        let offset = crate::home::utc_offset_ms(now);
+        let day = crate::home::day_start(now);
+        let p = UsageParams {
+            since: self.usage_range.since(now, day),
+            day_start: Some(day),
+            days: crate::home::CHART_DAYS,
+            tz_offset_ms: Some(offset),
+            workspace_id: self.usage_ws.clone(),
+            agent: self.usage_agent,
+        };
+        self.call(
+            Tag::Usage(self.usage_gen),
+            m::USAGE_GET,
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+    }
+
+    pub fn set_usage_range(&mut self, r: crate::home::Range) {
+        if r != self.usage_range {
+            self.usage_range = r;
+            self.usage = None;
+            self.refresh_usage();
+        }
+    }
+
+    pub fn select_usage_session(&mut self, sid: String) {
+        self.usage_sel_session = Some(sid.clone());
+        self.usage_session_detail = None;
+        if !self.host_has_usage() {
+            return;
+        }
+        self.usage_session_gen += 1;
+        let p = UsageSessionParams { session_id: sid.clone() };
+        self.call(
+            Tag::UsageSession(self.usage_session_gen, sid),
+            m::USAGE_SESSION,
+            serde_json::to_value(p).unwrap_or_default(),
+        );
+    }
+
+    /// Update host-wide harness-aware MCP deferral policy (admin only).
+    pub fn set_deferral_policy(&mut self, policy: McpDeferralPolicy) {
+        if !self.admin {
+            return;
+        }
+        self.act(
+            "Update MCP deferral policy",
+            m::USAGE_SET_DEFERRAL,
+            serde_json::to_value(&policy).unwrap_or_default(),
+            Refresh::Usage,
+        );
+    }
+
+    /// Change a connector's harness-aware delivery mode (admin only).
+    pub fn set_connector_delivery(&mut self, cid: &str, mode: McpDeliveryMode) {
+        if !self.admin {
+            return;
+        }
+        self.act(
+            "Update connector delivery mode",
+            m::CONNECTOR_UPDATE,
+            json!({"connector_id": cid, "delivery_mode": mode}),
+            Refresh::Connectors,
+        );
+        if self.settings == Some(Tab::Usage) {
+            self.refresh_usage();
         }
     }
 
@@ -2393,6 +2574,7 @@ impl App {
             Refresh::Archived => self.call(Tag::Archived, m::SESSION_LIST, json!({"archived": true})),
             Refresh::Automations => self.call(Tag::Automations, m::AUTOMATION_LIST, json!({})),
             Refresh::Notes => self.call(Tag::Notes, m::NOTE_LIST, json!({})),
+            Refresh::Usage => self.fetch_usage(),
             Refresh::ModelGateways => {
                 self.call(Tag::HostInfo, m::HOST_INFO, json!({}));
                 if self.host_has_model_gateways() {
@@ -3539,6 +3721,28 @@ impl App {
                 }
                 (Tag::Stats(g), Ok(v)) if g == self.stats_gen => self.stats = parse(v),
                 (Tag::Stats(_), _) => {}
+                (Tag::Usage(g), Ok(v)) if g == self.usage_gen => {
+                    self.usage = parse(v);
+                    // Auto-select top session if none selected yet.
+                    if self.usage_sel_session.is_none() {
+                        if let Some(first) = self
+                            .usage
+                            .as_ref()
+                            .and_then(|u| u.sessions_list.first())
+                            .map(|s| s.session_id.clone())
+                        {
+                            self.select_usage_session(first);
+                        }
+                    }
+                }
+                (Tag::Usage(_), _) => {}
+                (Tag::UsageSession(g, ref sid), Ok(v))
+                    if g == self.usage_session_gen
+                        && self.usage_sel_session.as_deref() == Some(sid.as_str()) =>
+                {
+                    self.usage_session_detail = parse(v);
+                }
+                (Tag::UsageSession(_, _), _) => {}
                 // An older host without notes: the screen says to update it.
                 (Tag::Notes, Err(_)) => self.notes.clear(),
                 (Tag::Changes(id), r) => {

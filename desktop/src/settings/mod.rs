@@ -15,6 +15,7 @@ mod connectors;
 mod devices;
 mod general;
 mod skills;
+mod usage;
 mod workspaces;
 
 pub(crate) use workspaces::pick_workspace_folder;
@@ -33,6 +34,7 @@ fn tab_icon(tab: Tab) -> &'static Icon {
         Tab::Workspaces => &ic::TAB_WORKSPACES,
         Tab::Connectors => &ic::TAB_CONNECTORS,
         Tab::Skills => &ic::TAB_SKILLS,
+        Tab::Usage => &ic::TAB_USAGE,
         Tab::Devices => &ic::TAB_DEVICES,
         Tab::Archived => &ic::TAB_ARCHIVED,
     }
@@ -112,8 +114,11 @@ pub fn sidebar(s: &App, tab: Tab, t: &Theme) -> El {
             .child(row().grow(1.0).min_w(0.0).justify_center().child(text("Preferences").font(TextStyle::new(t.fs, MEDIUM)).color(t.text).truncate()))
             .child(el().w(34.0));
     }
-    // A host from before skills has no list of them to show.
-    for tb in Tab::ALL.into_iter().filter(|tb| *tb != Tab::Skills || s.host_has_skills() || tab == Tab::Skills) {
+    // Hosts from before skills or usage omit those tabs until updated.
+    for tb in Tab::ALL.into_iter().filter(|tb| {
+        (*tb != Tab::Skills || s.host_has_skills() || tab == Tab::Skills)
+            && (*tb != Tab::Usage || s.host_has_usage() || tab == Tab::Usage)
+    }) {
         pages = pages.child(page_row(t, tb, tb == tab));
     }
     let sb = col()
@@ -217,6 +222,9 @@ fn toolbar(t: &Theme, lead: El, actions: Vec<El>, centred: bool) -> El {
 /// over a centred column; a list page is its list, then the chosen one under a toolbar of
 /// its own. `pane_w` is the pane's width when last laid out.
 pub fn pane(s: &App, tab: Tab, t: &Theme, pane_w: Option<f32>) -> El {
+    if tab == Tab::Usage {
+        return usage::pane(s, t, pane_w);
+    }
     let mac = t.mac();
     let l = lay(t, pane_w);
     let page = match tab {

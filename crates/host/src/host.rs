@@ -19,6 +19,9 @@ pub trait ConnectorAdmin: Send + Sync {
     async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError>;
     fn pending(&self) -> Vec<PendingApproval>;
     fn respond(&self, p: &ApprovalRespondParams, who: &Principal) -> Result<(), RpcError>;
+    fn builtin_tool_defs(&self) -> Vec<Value> {
+        crate::mcp::default_builtin_tool_defs(true, true)
+    }
 }
 
 /// Device pairing and revocation, implemented by remote access.

@@ -14,7 +14,7 @@
 //! Adding one is a [`ModelGatewayKind`] and an entry there.
 
 use crate::secrets::SecretStore;
-use crate::store::Store;
+use crate::store::{GatewayRequestRow, Store};
 use crate::util::now_ms;
 use agenthost_proto::jsonrpc::RpcError;
 use agenthost_proto::{AgentKind, AgentStatus, ModelGateway, ModelGatewayKind, ModelGatewaySetParams};
@@ -24,9 +24,10 @@ use http_body_util::{BodyExt, Full, Limited, StreamBody};
 use hyper::body::Frame;
 use hyper::{Request, Response, StatusCode};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The body of a forwarded answer (streamed) or of the gateway's own answers.
 pub type Body = UnsyncBoxBody<Bytes, std::io::Error>;
@@ -245,8 +246,13 @@ impl ModelGateways {
 
     /// Forward one request from `agent` to `kind`'s gateway, the real key on
     /// it. `rest` is the path (and query) after `/ai/<kind>`.
+    ///
+    /// Passively inspects streamed response chunks to record exact billed USD
+    /// cost, token usage, TTFT/duration, and `/v1/models` dynamic pricing
+    /// without buffering the stream.
     pub async fn forward<B>(
         &self,
+        session_id: &str,
         agent: AgentKind,
         kind: ModelGatewayKind,
         rest: &str,
@@ -285,6 +291,13 @@ impl ModelGateways {
             Ok(b) => b.to_bytes(),
             Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large or broke off"),
         };
+        let path_only = rest.split(['?', '#']).next().unwrap_or("");
+        let req_model = extract_request_model(&body);
+        let is_models_list = path_only == "/v1/models";
+        let track_usage = method == hyper::Method::POST && !is_models_list;
+        let started_at = Instant::now();
+        let ts = now_ms();
+
         let url = format!("{}{rest}", self.upstream.as_deref().unwrap_or(d.upstream));
         let sent = self.http.request(method, &url).headers(headers).body(body).send().await;
         let upstream = match sent {
@@ -294,18 +307,67 @@ impl ModelGateways {
                 return error(StatusCode::BAD_GATEWAY, &format!("{} could not be reached: {}", kind.display_name(), describe(&e)));
             }
         };
-        let mut out = Response::builder().status(upstream.status().as_u16());
+        let status_code = upstream.status().as_u16();
+        let header_cost = header_cost_usd(upstream.headers());
+        let is_sse = upstream
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+
+        let mut out = Response::builder().status(status_code);
         for (name, value) in upstream.headers() {
             if forwardable_response_header(name.as_str()) {
                 out = out.header(name.as_str(), value.as_bytes());
             }
         }
-        let stream = futures_util::stream::unfold(Some(upstream), |r| async move {
-            let mut r = r?;
+        let tap = if is_models_list && (200..300).contains(&status_code) {
+            Some(StreamTap::Models(Vec::new()))
+        } else if track_usage {
+            Some(StreamTap::Usage(Box::new(UsageTap {
+                store: self.store.clone(),
+                session_id: session_id.to_string(),
+                gateway: kind.as_str().to_string(),
+                status: status_code,
+                ts,
+                started_at,
+                ttft_ms: None,
+                is_sse,
+                model: req_model,
+                input_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 0,
+                thought_tokens: 0,
+                cost_usd: header_cost,
+                line_buf: Vec::new(),
+                json_buf: Vec::new(),
+                recorded: false,
+            })))
+        } else {
+            None
+        };
+        let stream = futures_util::stream::unfold(Some((upstream, tap)), |state| async move {
+            let (mut r, mut tap) = state?;
             match r.chunk().await {
-                Ok(Some(b)) => Some((Ok(Frame::data(b)), Some(r))),
-                Ok(None) => None,
-                Err(e) => Some((Err(std::io::Error::other(describe(&e))), None)),
+                Ok(Some(b)) => {
+                    if let Some(t) = tap.as_mut() {
+                        t.observe(&b);
+                    }
+                    Some((Ok(Frame::data(b)), Some((r, tap))))
+                }
+                Ok(None) => {
+                    if let Some(t) = tap.take() {
+                        t.finish();
+                    }
+                    None
+                }
+                Err(e) => {
+                    if let Some(t) = tap.take() {
+                        t.finish();
+                    }
+                    Some((Err(std::io::Error::other(describe(&e))), None))
+                }
             }
         });
         out.body(BodyExt::boxed_unsync(StreamBody::new(stream)))
@@ -424,6 +486,316 @@ pub fn opencode_config(content: &str, base: &str, kinds: &[ModelGatewayKind]) ->
         o.insert("provider".into(), serde_json::Value::Object(providers));
     }
     cfg.to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Passive telemetry tap for forwarded gateway streams
+// ---------------------------------------------------------------------------
+
+const MAX_MODELS_BODY: usize = 4 * 1024 * 1024;
+const MAX_TAP_JSON_BODY: usize = 256 * 1024;
+const MAX_TAP_LINE_BUF: usize = 256 * 1024;
+
+enum StreamTap {
+    Models(Vec<u8>),
+    Usage(Box<UsageTap>),
+}
+
+impl StreamTap {
+    fn observe(&mut self, chunk: &[u8]) {
+        match self {
+            StreamTap::Models(buf) => {
+                if buf.len() + chunk.len() <= MAX_MODELS_BODY {
+                    buf.extend_from_slice(chunk);
+                }
+            }
+            StreamTap::Usage(u) => u.observe(chunk),
+        }
+    }
+
+    fn finish(self) {
+        match self {
+            StreamTap::Models(buf) => parse_models_pricing(&buf),
+            StreamTap::Usage(mut u) => u.flush(),
+        }
+    }
+}
+
+struct UsageTap {
+    store: Arc<Store>,
+    session_id: String,
+    gateway: String,
+    status: u16,
+    ts: i64,
+    started_at: Instant,
+    ttft_ms: Option<u64>,
+    is_sse: bool,
+    model: Option<String>,
+    input_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+    output_tokens: u64,
+    thought_tokens: u64,
+    cost_usd: Option<f64>,
+    line_buf: Vec<u8>,
+    json_buf: Vec<u8>,
+    recorded: bool,
+}
+
+impl UsageTap {
+    fn observe(&mut self, chunk: &[u8]) {
+        if chunk.is_empty() {
+            return;
+        }
+        if self.ttft_ms.is_none() {
+            self.ttft_ms = Some(self.started_at.elapsed().as_millis() as u64);
+        }
+        if self.is_sse {
+            self.line_buf.extend_from_slice(chunk);
+            while let Some(pos) = self.line_buf.iter().position(|&b| b == b'\n') {
+                let line_bytes: Vec<u8> = self.line_buf.drain(..=pos).collect();
+                if let Ok(line) = std::str::from_utf8(&line_bytes) {
+                    self.inspect_sse_line(line.trim());
+                }
+            }
+            if self.line_buf.len() > MAX_TAP_LINE_BUF {
+                self.line_buf.clear();
+            }
+        } else if self.json_buf.len() + chunk.len() <= MAX_TAP_JSON_BODY {
+            self.json_buf.extend_from_slice(chunk);
+        }
+    }
+
+    fn inspect_sse_line(&mut self, line: &str) {
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            return;
+        };
+        if data.is_empty() || data == "[DONE]" {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return;
+        };
+        self.absorb_json(&v);
+    }
+
+    fn absorb_json(&mut self, v: &Value) {
+        if let Some(m) = v["model"]
+            .as_str()
+            .or_else(|| v["message"]["model"].as_str())
+            .or_else(|| v["response"]["model"].as_str())
+        {
+            if !m.is_empty() {
+                self.model = Some(m.to_string());
+            }
+        }
+
+        // Exact cost from Vercel AI Gateway / OpenRouter style envelopes.
+        if let Some(c) = extract_cost(v) {
+            self.cost_usd = Some(c);
+        }
+
+        // Usage can sit at root, `message.usage` (Anthropic message_start),
+        // `response.usage` (OpenAI Responses), or `delta.usage`.
+        for candidate in [
+            v.get("usage"),
+            v.get("message").and_then(|m| m.get("usage")),
+            v.get("response").and_then(|r| r.get("usage")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !candidate.is_object() {
+                continue;
+            }
+            if let Some(c) = extract_cost(candidate) {
+                self.cost_usd = Some(c);
+            }
+            // Anthropic format: input_tokens is non-cached fresh input;
+            // OpenAI format: prompt_tokens includes cached_tokens!
+            if let Some(prompt_tok) = candidate["prompt_tokens"].as_u64() {
+                let cached = candidate["prompt_tokens_details"]["cached_tokens"]
+                    .as_u64()
+                    .or_else(|| candidate["cached_tokens"].as_u64())
+                    .unwrap_or(0);
+                self.input_tokens = self.input_tokens.max(prompt_tok.saturating_sub(cached));
+                self.cache_read_tokens = self.cache_read_tokens.max(cached);
+            } else if let Some(in_tok) = candidate["input_tokens"].as_u64() {
+                // Distinguish OpenAI Responses (`input_tokens_details.cached_tokens`)
+                // from Anthropic (`cache_read_input_tokens` + `cache_creation_input_tokens`).
+                if let Some(cached) = candidate["input_tokens_details"]["cached_tokens"].as_u64() {
+                    self.input_tokens = self.input_tokens.max(in_tok.saturating_sub(cached));
+                    self.cache_read_tokens = self.cache_read_tokens.max(cached);
+                } else {
+                    self.input_tokens = self.input_tokens.max(in_tok);
+                }
+            }
+            if let Some(cr) = candidate["cache_read_input_tokens"]
+                .as_u64()
+                .or_else(|| candidate["cachedInputTokens"].as_u64())
+                .or_else(|| candidate["cached_input_tokens"].as_u64())
+            {
+                self.cache_read_tokens = self.cache_read_tokens.max(cr);
+            }
+            if let Some(cw) = candidate["cache_creation_input_tokens"]
+                .as_u64()
+                .or_else(|| candidate["cacheWriteTokens"].as_u64())
+                .or_else(|| candidate["cache_write_tokens"].as_u64())
+            {
+                self.cache_write_tokens = self.cache_write_tokens.max(cw);
+            }
+            if let Some(out_tok) = candidate["output_tokens"]
+                .as_u64()
+                .or_else(|| candidate["completion_tokens"].as_u64())
+            {
+                self.output_tokens = self.output_tokens.max(out_tok);
+            }
+            if let Some(r_tok) = candidate["completion_tokens_details"]["reasoning_tokens"]
+                .as_u64()
+                .or_else(|| candidate["output_tokens_details"]["reasoning_tokens"].as_u64())
+                .or_else(|| candidate["reasoning_tokens"].as_u64())
+                .or_else(|| candidate["reasoningTokens"].as_u64())
+            {
+                self.thought_tokens = self.thought_tokens.max(r_tok);
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.recorded {
+            return;
+        }
+        self.recorded = true;
+        if self.is_sse && !self.line_buf.is_empty() {
+            let tail = std::mem::take(&mut self.line_buf);
+            if let Ok(line) = std::str::from_utf8(&tail) {
+                self.inspect_sse_line(line.trim());
+            }
+        } else if !self.is_sse && !self.json_buf.is_empty() {
+            let body = std::mem::take(&mut self.json_buf);
+            if let Ok(v) = serde_json::from_slice::<Value>(&body) {
+                self.absorb_json(&v);
+            }
+        }
+        if !(200..300).contains(&self.status)
+            && self.cost_usd.is_none()
+            && self.input_tokens == 0
+            && self.output_tokens == 0
+        {
+            return;
+        }
+        let duration_ms = self.started_at.elapsed().as_millis() as i64;
+        let row = GatewayRequestRow {
+            session_id: self.session_id.clone(),
+            gateway: self.gateway.clone(),
+            model: self.model.clone(),
+            ts: self.ts,
+            ttft_ms: self.ttft_ms.map(|v| v as i64),
+            duration_ms,
+            input_tokens: self.input_tokens.saturating_add(self.cache_write_tokens),
+            cached_tokens: self.cache_read_tokens,
+            output_tokens: self.output_tokens,
+            reasoning_tokens: self.thought_tokens,
+            cost_usd: self.cost_usd,
+            cost_exact: self.cost_usd.is_some(),
+        };
+        if let Err(e) = self.store.gateway_request_insert(&row) {
+            tracing::debug!("record gateway request telemetry: {e:#}");
+        }
+    }
+}
+
+impl Drop for UsageTap {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+fn extract_request_model(body: &[u8]) -> Option<String> {
+    if body.is_empty() || body.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(body).ok()?;
+    v["model"].as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn header_cost_usd(headers: &reqwest::header::HeaderMap) -> Option<f64> {
+    for name in ["x-vercel-ai-gateway-cost", "x-ai-gateway-cost", "x-cost"] {
+        if let Some(v) = headers.get(name).and_then(|h| h.to_str().ok()) {
+            if let Ok(c) = v.trim().parse::<f64>() {
+                if c.is_finite() && c >= 0.0 {
+                    return Some(c);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_f64_any(v: &Value) -> Option<f64> {
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        .filter(|c| c.is_finite() && *c >= 0.0)
+}
+
+fn extract_cost(v: &Value) -> Option<f64> {
+    parse_f64_any(&v["cost"])
+        .or_else(|| parse_f64_any(&v["usage"]["cost"]))
+        .or_else(|| parse_f64_any(&v["providerMetadata"]["gateway"]["cost"]))
+        .or_else(|| parse_f64_any(&v["gateway"]["cost"]))
+}
+
+/// Parse `/v1/models` responses (Vercel AI Gateway / OpenRouter shape) and cache
+/// per-model pricing in `usage::pricing`.
+fn parse_models_pricing(body: &[u8]) {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return;
+    };
+    let Some(arr) = v["data"].as_array() else {
+        return;
+    };
+    for m in arr {
+        let Some(id) = m["id"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let p = &m["pricing"];
+        if !p.is_object() {
+            continue;
+        }
+        // Gateway `/v1/models` typically reports USD per single token (string or number).
+        let Some(input_tok) = parse_f64_any(&p["input"]).or_else(|| parse_f64_any(&p["prompt"])) else {
+            continue;
+        };
+        let Some(output_tok) = parse_f64_any(&p["output"]).or_else(|| parse_f64_any(&p["completion"])) else {
+            continue;
+        };
+        let to_per_m = |rate: f64| if rate < 0.01 { rate * 1_000_000.0 } else { rate };
+        let input_per_m = to_per_m(input_tok);
+        let output_per_m = to_per_m(output_tok);
+        let cache_read_per_m = parse_f64_any(&p["input_cache_read"])
+            .or_else(|| parse_f64_any(&p["cache_read"]))
+            .map(to_per_m)
+            .unwrap_or(input_per_m * 0.1);
+        let cache_write_5m_per_m = parse_f64_any(&p["input_cache_write"])
+            .or_else(|| parse_f64_any(&p["cache_write"]))
+            .map(to_per_m)
+            .unwrap_or(input_per_m * 1.25);
+        let context_window = m["context_window"]
+            .as_u64()
+            .or_else(|| m["context_length"].as_u64())
+            .unwrap_or(200_000);
+        crate::usage::pricing::record_dynamic_pricing(
+            id,
+            crate::usage::pricing::ModelPricing {
+                input_per_m,
+                cache_read_per_m,
+                cache_write_5m_per_m,
+                cache_write_1h_per_m: cache_write_5m_per_m * 1.6,
+                output_per_m,
+                context_window,
+            },
+        );
+    }
 }
 
 #[cfg(test)]
@@ -577,7 +949,7 @@ mod tests {
         // The key is in the secret store, not the settings.
         assert!(!serde_json::to_string(&g.store.setting_get::<serde_json::Value>(SETTING).unwrap()).unwrap().contains("vck_real"));
 
-        let resp = g.forward(AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/messages?beta=true", request("/v1/messages?beta=true")).await;
+        let resp = g.forward("ses_test", AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/messages?beta=true", request("/v1/messages?beta=true")).await;
         let (target, headers, body) = up.seen.recv().await.unwrap();
         assert_eq!(target, "/v1/messages?beta=true");
         assert_eq!(headers["authorization"], "Bearer vck_real_key_9876");
@@ -601,7 +973,7 @@ mod tests {
         // A new host reads the key back from the secret store.
         drop(g);
         let g = gateways(dir.path(), &up.url);
-        let _ = g.forward(AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/models", request("/v1/models")).await;
+        let _ = g.forward("ses_test", AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/models", request("/v1/models")).await;
         let (_, headers, _) = up.seen.recv().await.unwrap();
         assert_eq!(headers["authorization"], "Bearer vck_real_key_9876");
         up.release.send(()).await.unwrap();
@@ -613,14 +985,14 @@ mod tests {
         let mut up = upstream().await;
         let g = gateways(dir.path(), &up.url);
         // Not set up yet.
-        let r = g.forward(AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/messages", request("/v1/messages")).await;
+        let r = g.forward("ses_test", AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/messages", request("/v1/messages")).await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
         g.set(ModelGatewaySetParams { kind: ModelGatewayKind::Vercel, api_key: "vck_k".into() }).unwrap();
         // An agent it doesn't serve.
-        let r = g.forward(AgentKind::Claude, ModelGatewayKind::Vercel, "/v1/messages", request("/v1/messages")).await;
+        let r = g.forward("ses_test", AgentKind::Claude, ModelGatewayKind::Vercel, "/v1/messages", request("/v1/messages")).await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
         // Outside the model APIs.
-        let r = g.forward(AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/../v2/keys", request("/v1/../v2/keys")).await;
+        let r = g.forward("ses_test", AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/../v2/keys", request("/v1/../v2/keys")).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
         let body = r.into_body().collect().await.unwrap().to_bytes();
         assert!(String::from_utf8_lossy(&body).contains("agenthost:"));
@@ -628,7 +1000,7 @@ mod tests {
         g.remove(ModelGatewayKind::Vercel).unwrap();
         assert!(g.remove(ModelGatewayKind::Vercel).is_err());
         assert!(g.secrets.get(&secret_name(ModelGatewayKind::Vercel)).unwrap().is_none());
-        let r = g.forward(AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/messages", request("/v1/messages")).await;
+        let r = g.forward("ses_test", AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/messages", request("/v1/messages")).await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
         assert!(up.seen.try_recv().is_err(), "nothing reached the gateway");
     }
@@ -667,4 +1039,78 @@ mod tests {
         assert!(!missing.available);
     }
 
+    #[tokio::test]
+    async fn captures_exact_sse_usage_cost_and_models_pricing() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| async move {
+                        let path = req.uri().path().to_string();
+                        let _ = req.into_body().collect().await;
+                        if path == "/v1/models" {
+                            let body = r#"{"data":[{"id":"acme/super-fast-v1","context_window":131072,"pricing":{"input":"0.000002","output":"0.000008","input_cache_read":"0.0000002"}}]}"#;
+                            return Ok::<_, std::convert::Infallible>(
+                                Response::builder()
+                                    .status(200)
+                                    .header("content-type", "application/json")
+                                    .body(Full::new(Bytes::from(body)))
+                                    .unwrap(),
+                            );
+                        }
+                        let sse = concat!(
+                            "data: {\"id\":\"chatcmpl-1\",\"model\":\"moonshotai/kimi-k2.5\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+                            "data: {\"id\":\"chatcmpl-1\",\"model\":\"moonshotai/kimi-k2.5\",\"usage\":{\"prompt_tokens\":10000,\"prompt_tokens_details\":{\"cached_tokens\":8000},\"completion_tokens\":500,\"completion_tokens_details\":{\"reasoning_tokens\":120},\"cost\":0.0142}}\n\n",
+                            "data: [DONE]\n\n"
+                        );
+                        Ok(Response::builder()
+                            .status(200)
+                            .header("content-type", "text/event-stream")
+                            .body(Full::new(Bytes::from(sse)))
+                            .unwrap())
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(stream), svc)
+                        .await;
+                });
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let g = gateways(dir.path(), &url);
+        g.set(ModelGatewaySetParams { kind: ModelGatewayKind::Vercel, api_key: "vck_live_1234".into() }).unwrap();
+
+        // 1. Streamed SSE completion records exact usage, cost, and TTFT.
+        let resp = g.forward("ses_gw_1", AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/chat/completions", request("/v1/chat/completions")).await;
+        assert_eq!(resp.status(), 200);
+        let _ = resp.into_body().collect().await.unwrap();
+
+        let rows = g.store.gateway_requests_for_session("ses_gw_1").unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.model.as_deref(), Some("moonshotai/kimi-k2.5"));
+        assert_eq!(row.input_tokens, 2_000);
+        assert_eq!(row.cached_tokens, 8_000);
+        assert_eq!(row.output_tokens, 500);
+        assert_eq!(row.reasoning_tokens, 120);
+        assert!(row.cost_exact);
+        assert!((row.cost_usd.unwrap() - 0.0142).abs() < 1e-6);
+        assert!(row.ttft_ms.is_some());
+
+        // 2. /v1/models populates dynamic pricing cache.
+        let mreq = Request::builder()
+            .method("GET")
+            .uri("http://mcp.agenthost.internal/s/tok/ai/vercel/v1/models")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let mresp = g.forward("ses_gw_1", AgentKind::Opencode, ModelGatewayKind::Vercel, "/v1/models", mreq).await;
+        assert_eq!(mresp.status(), 200);
+        let _ = mresp.into_body().collect().await.unwrap();
+
+        let p = crate::usage::pricing::pricing_for(Some("acme/super-fast-v1"), AgentKind::Opencode);
+        assert!((p.input_per_m - 2.0).abs() < 1e-6);
+        assert!((p.output_per_m - 8.0).abs() < 1e-6);
+        assert_eq!(p.context_window, 131_072);
+    }
 }

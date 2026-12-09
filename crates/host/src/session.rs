@@ -1766,6 +1766,10 @@ struct Actor {
     pre_turn_checkpoint: Option<crate::worktree::Checkpoint>,
     /// Event `seq` immediately preceding the current turn's `prompt` event.
     pre_turn_cutoff_seq: i64,
+    /// Latest `usage_update` context window snapshot during the active turn.
+    turn_context_used: Option<u64>,
+    turn_context_size: Option<u64>,
+    turn_cost_usd: Option<f64>,
     /// An in-place prompt edit waiting for an active turn to cancel before rewinding.
     pending_edit: Option<PendingEdit>,
 }
@@ -1900,6 +1904,9 @@ impl Actor {
             turn_had_output: false,
             pre_turn_checkpoint: None,
             pre_turn_cutoff_seq: 0,
+            turn_context_used: None,
+            turn_context_size: None,
+            turn_cost_usd: None,
             pending_edit: None,
         }
     }
@@ -2176,6 +2183,17 @@ impl Actor {
         }
         if self.spec.kind == AgentKind::Claude {
             agents::forget_gateway_auth_failure(&self.spec.claude_config_dir(&self.ctx.cfg));
+            let policy = crate::mcp::deferral_policy(&self.ctx.store);
+            if policy.claude_tool_search_pct > 0
+                && !self.spec.env.iter().any(|(k, _)| k == "ENABLE_TOOL_SEARCH")
+            {
+                let val = if policy.claude_tool_search_pct >= 100 {
+                    "true".to_string()
+                } else {
+                    format!("auto:{}", policy.claude_tool_search_pct)
+                };
+                self.spec.env.push(("ENABLE_TOOL_SEARCH".into(), val));
+            }
         }
         let workspace_path = PathBuf::from(&self.workspace.path);
         if self.workspace.kind == WorkspaceKind::Scratch {
@@ -2567,6 +2585,15 @@ impl Actor {
         if self.state != SessionState::Starting {
             self.ctx.publish_session(&self.session.session_id);
         }
+    }
+
+    fn active_config_value(&self, key: &str) -> Option<String> {
+        self.session
+            .config_options
+            .iter()
+            .find(|o| o.category.as_deref() == Some(key) || o.id.eq_ignore_ascii_case(key))
+            .map(|o| o.current_value.clone())
+            .filter(|v| !v.is_empty())
     }
 
     /// Store the agent's slash commands as it reports them, and tell clients.
@@ -3123,7 +3150,11 @@ impl Actor {
             );
         }
         let payload = match result {
-            Ok(v) => json!({"side_id": side_id, "stop_reason": v["stopReason"].as_str().unwrap_or("end_turn")}),
+            Ok(v) => json!({
+                "side_id": side_id,
+                "stop_reason": v["stopReason"].as_str().unwrap_or("end_turn"),
+                "usage": v.get("usage").cloned().unwrap_or(Value::Null),
+            }),
             Err(e) => json!({"side_id": side_id, "stop_reason": "error", "error": e.message}),
         };
         self.append(EventType::SideEnd, payload);
@@ -3585,6 +3616,9 @@ impl Actor {
                 .unwrap_or_else(|_| Err(RpcError::internal("agent exited")))
         }));
         self.turn_prompt_seq = seq;
+        self.turn_context_used = None;
+        self.turn_context_size = None;
+        self.turn_cost_usd = None;
         self.failures.clear();
         self.cancel_requested = false;
         self.host_cancel_reason = None;
@@ -3726,6 +3760,21 @@ impl Actor {
             payload["host_reason"] = json!(reason);
         }
         payload["prompt_seq"] = json!(self.turn_prompt_seq);
+        if let Some(model) = self.active_config_value("model") {
+            payload["model"] = json!(model);
+        }
+        if let Some(effort) = self.active_config_value("thought_level").or_else(|| self.active_config_value("effort")) {
+            payload["effort"] = json!(effort);
+        }
+        if let Some(used) = self.turn_context_used.take() {
+            payload["context_used"] = json!(used);
+        }
+        if let Some(size) = self.turn_context_size.take() {
+            payload["context_size"] = json!(size);
+        }
+        if let Some(cost) = self.turn_cost_usd.take() {
+            payload["cost_usd"] = json!(cost);
+        }
         // Messages written to follow a finished turn wait for the user's word
         // when it did not finish.
         let finished = payload["stop_reason"] == "end_turn";
@@ -3905,6 +3954,17 @@ impl Actor {
             "session_info_update" => {
                 if let Some(t) = u["title"].as_str().and_then(title::from_agent) {
                     self.set_auto_title(&t, TitleSource::Agent);
+                }
+            }
+            "usage_update" => {
+                if let Some(used) = u["used"].as_u64() {
+                    self.turn_context_used = Some(used);
+                }
+                if let Some(size) = u["size"].as_u64() {
+                    self.turn_context_size = Some(size);
+                }
+                if let Some(cost) = u["cost"]["amount"].as_f64() {
+                    self.turn_cost_usd = Some(cost);
                 }
             }
             _ => {}
@@ -4174,6 +4234,7 @@ impl Actor {
                 };
             }
         }
+        let raw_bytes = output.len();
         let (output, truncated) = truncate(&output, TOOL_OUTPUT_LIMIT);
         let sandbox_denied = looks_like_sandbox_denial(&output);
         // A finished subagent's last words come before its report.
@@ -4182,7 +4243,16 @@ impl Actor {
             self.flush_subagent(p);
         }
         if !is_mcp {
-            let mut payload = json!({"tool_call_id": id, "name": title, "status": status, "output": output, "truncated": truncated, "sandbox_denied": sandbox_denied, "exit_code": exit_code});
+            let mut payload = json!({
+                "tool_call_id": id,
+                "name": title,
+                "status": status,
+                "output": output,
+                "truncated": truncated,
+                "raw_bytes": raw_bytes,
+                "sandbox_denied": sandbox_denied,
+                "exit_code": exit_code,
+            });
             if let Some(p) = &parent {
                 payload["parent_tool_call_id"] = json!(p);
             }

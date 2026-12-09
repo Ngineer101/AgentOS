@@ -716,6 +716,27 @@ impl Conn {
             }
 
             m::STATS_GET => to_value(crate::stats::get(&h.ctx, &params(p)?)?),
+            m::USAGE_GET => {
+                let builtins = h
+                    .connectors
+                    .get()
+                    .map(|c| c.builtin_tool_defs())
+                    .unwrap_or_else(|| {
+                        crate::mcp::default_builtin_tool_defs(h.browsers.support().available, true)
+                    });
+                to_value(crate::usage::get(&h.ctx, &builtins, &params(p)?)?)
+            }
+            m::USAGE_SESSION => {
+                let builtins = h
+                    .connectors
+                    .get()
+                    .map(|c| c.builtin_tool_defs())
+                    .unwrap_or_else(|| {
+                        crate::mcp::default_builtin_tool_defs(h.browsers.support().available, true)
+                    });
+                to_value(crate::usage::session_detail(&h.ctx, &builtins, &params(p)?)?)
+            }
+            m::USAGE_SET_DEFERRAL => to_value(crate::usage::set_deferral(&h.ctx, params(p)?)?),
 
             m::MEMORY_PAGES => to_value(crate::memories::pages(&h.ctx, &params(p)?)?),
             m::MEMORY_PAGE_SAVE => to_value(crate::memories::page_save(&h.ctx, params(p)?)?),

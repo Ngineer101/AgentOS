@@ -126,6 +126,9 @@ fn conn_trail(s: &App, c: &Connector) -> (String, bool) {
     match c.status.as_str() {
         "needs_sign_in" => ("Sign in".into(), true),
         "error" => ("Error".into(), true),
+        _ if c.delivery_mode == McpDeliveryMode::ForceLazy => ("Lazy".into(), false),
+        _ if c.schema_tokens >= 2_500 => (format!("~{}", crate::home::compact_tokens(c.schema_tokens)), true),
+        _ if c.schema_tokens > 0 => (format!("~{}", crate::home::compact_tokens(c.schema_tokens)), false),
         _ => (c.tools.len().to_string(), false),
     }
 }
@@ -655,6 +658,16 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme, l: Lay) -> (El, Vec<El>, 
             if tool.policy_override.is_some() {
                 cell = cell.child(row().gap(4.0).center_y().child(t.dot(t.accent, 6.0)).child(text("changed").font(TextStyle::new(if mac { 10.5 } else { 12.0 }, 400.0)).color(t.accent_text)));
             }
+            let tool_name_cell = row()
+                .grow(1.0)
+                .min_w(0.0)
+                .pr(8.0)
+                .gap(6.0)
+                .center_y()
+                .child(text(tool.name.clone()).font(TextStyle::new(t.fs_mono, 400.0).mono()).color(t.text).truncate().shrink())
+                .children((tool.schema_tokens > 0).then(|| {
+                    t.faint(format!("~{} tok", crate::home::compact_tokens(tool.schema_tokens)))
+                }));
             let mut r = row()
                 .key(format!("tool-{}", tool.name))
                 .w_full()
@@ -662,7 +675,7 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme, l: Lay) -> (El, Vec<El>, 
                 .px(pad)
                 .center_y()
                 .help(tool.description.clone().unwrap_or_default())
-                .child(row().grow(1.0).min_w(0.0).pr(8.0).child(text(tool.name.clone()).font(TextStyle::new(t.fs_mono, 400.0).mono()).color(t.text).truncate()))
+                .child(tool_name_cell)
                 .child(row().w(kind_w).child(t.small(if tool.kind == ToolKind::Read { "Reads" } else { "Changes" }).font(t.font())))
                 .child(cell);
             if n % 2 == 1 {
@@ -701,7 +714,79 @@ fn connector_detail(s: &App, c: &Connector, t: &Theme, l: Lay) -> (El, Vec<El>, 
         .w_full()
         .gap(gap)
         .child(t.group_title("Account"))
-        .child(t.group(vec![account], 0.0))
+        .child(t.group(vec![account], 0.0));
+
+    // Inline Context Footprint & Harness-Aware Delivery card (protocol 31)
+    if s.host_has_usage() || c.schema_tokens > 0 {
+        let mode_label = |m: McpDeliveryMode| match m {
+            McpDeliveryMode::Auto => "Auto (Harness)",
+            McpDeliveryMode::ForceLazy => "Force Lazy",
+            McpDeliveryMode::AlwaysEager => "Always Eager",
+        };
+        let deliv_key = format!("conn-deliv-{}", c.connector_id);
+        let cur_mode = c.delivery_mode;
+        let deliv_picker = if s.admin {
+            let (dk, cid_d) = (deliv_key.clone(), c.connector_id.clone());
+            popup_button(t, deliv_key, mode_label(cur_mode)).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                if rune::popup_menu_supported() {
+                    let mut menu = rune::PopupMenu::new();
+                    for m in [McpDeliveryMode::Auto, McpDeliveryMode::ForceLazy, McpDeliveryMode::AlwaysEager] {
+                        menu = menu.item(rune::PopupItem::new(m.as_str(), mode_label(m)).checked(m == cur_mode));
+                    }
+                    let cid2 = cid_d.clone();
+                    tx.popup_menu(menu, dk.clone(), move |s: &mut App, picked, _| {
+                        if let Some(m) = picked.and_then(McpDeliveryMode::parse) {
+                            s.set_connector_delivery(&cid2, m);
+                        }
+                    });
+                } else {
+                    let next = match cur_mode {
+                        McpDeliveryMode::Auto => McpDeliveryMode::ForceLazy,
+                        McpDeliveryMode::ForceLazy => McpDeliveryMode::AlwaysEager,
+                        McpDeliveryMode::AlwaysEager => McpDeliveryMode::Auto,
+                    };
+                    s.set_connector_delivery(&cid_d, next);
+                }
+            })
+        } else {
+            popup_button(t, deliv_key, mode_label(cur_mode)).disabled(true).opacity(0.55)
+        };
+        let size_detail = if c.schema_bytes >= 1024 {
+            format!("~{} tokens ({:.1} KB JSON)", crate::home::compact_tokens(c.schema_tokens), c.schema_bytes as f64 / 1024.0)
+        } else {
+            format!("~{} tokens ({} B JSON)", crate::home::compact_tokens(c.schema_tokens), c.schema_bytes)
+        };
+        let usage_link = if s.host_has_usage() {
+            let cid_u = c.connector_id.clone();
+            t.small_button("View in Usage →", move |s: &mut App| {
+                s.usage_expanded_mcp = Some(cid_u.clone());
+                s.open_usage(crate::model::UsageSubTab::McpTools);
+            })
+            .key(format!("conn-view-usage-{}", c.connector_id))
+        } else {
+            el()
+        };
+        side = side
+            .child(el().h(10.0))
+            .child(t.group_title(if mac { "Context footprint" } else { "Context Footprint" }))
+            .child(
+                t.group(
+                    vec![
+                        form_row(t, "Raw schema size", Some(size_detail), usage_link),
+                        form_row(
+                            t,
+                            "Delivery mode",
+                            Some("Auto lets Claude use native Tool Search and defers eager harnesses per Usage policy.".into()),
+                            deliv_picker,
+                        ),
+                    ],
+                    pad,
+                )
+                .key(format!("conn-footprint-{}", c.connector_id)),
+            );
+    }
+
+    side = side
         .child(el().h(10.0))
         .child(t.group_title(if mac { "By default" } else { "By Default" }))
         .child(t.group(vec![default_row("Tools that read", "read", c.read_policy), default_row("Tools that change things", "write", c.write_policy)], pad));

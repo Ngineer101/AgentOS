@@ -120,6 +120,7 @@ impl ConnectorAdmin for Arc<Gateway> {
                     oauth_meta: None,
                     created_at: now_ms(),
                     icon: None,
+                    delivery_mode: McpDeliveryMode::Auto,
                 };
                 if let Some(t) = &a.token {
                     self.secrets
@@ -211,6 +212,9 @@ impl ConnectorAdmin for Arc<Gateway> {
                 }
                 if let Some(rp) = u.read_policy {
                     c.read_policy = rp;
+                }
+                if let Some(dm) = u.delivery_mode {
+                    c.delivery_mode = dm;
                 }
                 if let Some(t) = u.token {
                     self.secrets
@@ -323,5 +327,9 @@ impl ConnectorAdmin for Arc<Gateway> {
                 "no such pending approval (already answered or expired)",
             )),
         }
+    }
+
+    fn builtin_tool_defs(&self) -> Vec<Value> {
+        self.builtin_tool_defs_for_usage()
     }
 }

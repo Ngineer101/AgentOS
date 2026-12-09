@@ -89,6 +89,22 @@ fn git_tools() -> Vec<Value> {
     ]
 }
 
+/// Fallback built-in tool list when no running `Gateway` is attached.
+pub(super) fn default_builtin_tool_defs(include_browser: bool, include_memory: bool) -> Vec<Value> {
+    let mut tools = git_tools();
+    tools.push(run_command_def());
+    tools.push(file_tools::send_file_def());
+    tools.push(automation_tools::create_automation_def());
+    if include_browser {
+        tools.extend(browser_tool_defs());
+    }
+    tools.push(pr_tool_def());
+    if include_memory {
+        tools.extend(memory_tools::memory_tool_defs());
+    }
+    tools
+}
+
 impl Gateway {
     /// The host's own tools, as listed to agents.
     pub(super) fn builtin_tools(&self) -> Vec<Value> {

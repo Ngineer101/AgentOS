@@ -231,6 +231,15 @@ pub const NOTE_LIST: &str = "note.list";
 /// [`crate::Stats`] out. Counts only; nothing a device that reads sessions
 /// could not count itself.
 pub const STATS_GET: &str = "stats.get";
+/// Deep token usage, MCP/skills context overhead, model pricing & session
+/// telemetry (protocol 31): [`crate::UsageParams`] in, [`crate::UsageReport`] out.
+pub const USAGE_GET: &str = "usage.get";
+/// Deep per-session token & technical forensics (protocol 31):
+/// [`crate::UsageSessionParams`] in, [`crate::SessionUsageDetail`] out.
+pub const USAGE_SESSION: &str = "usage.session";
+/// Update host-wide harness-aware MCP deferral policy (protocol 31, admin only):
+/// [`crate::McpDeferralPolicy`] in, [`crate::McpDeferralPolicy`] out.
+pub const USAGE_SET_DEFERRAL: &str = "usage.set_deferral";
 pub const NOTE_CREATE: &str = "note.create";
 pub const NOTE_UPDATE: &str = "note.update";
 pub const NOTE_DELETE: &str = "note.delete";
@@ -378,7 +387,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_PAGES
-        | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET => Read,
+        | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET | USAGE_GET | USAGE_SESSION => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_EDIT_PREVIEW | SESSION_EDIT_PROMPT | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -405,7 +414,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         APPROVAL_RESPOND | SESSION_SET_APPROVAL_MODE | SESSION_ALLOW_HOST => Approvals,
         HOST_CHECK | WORKSPACE_ADD | WORKSPACE_UPDATE | WORKSPACE_REMOVE | CONNECTOR_ADD
         | CONNECTOR_UPDATE | CONNECTOR_REMOVE | CONNECTOR_SIGN_IN | CONNECTOR_REFRESH
-        | CONNECTOR_SEARCH | BUILTIN_SET_POLICY | APPROVAL_SET_STILL_ASK
+        | CONNECTOR_SEARCH | BUILTIN_SET_POLICY | APPROVAL_SET_STILL_ASK | USAGE_SET_DEFERRAL
         | DEVICE_PAIR_START | DEVICE_PAIR_CONFIRM | DEVICE_RENAME | DEVICE_REVOKE
         // A profile's folder becomes writable inside every session that uses it.
         | AGENT_PROFILE_ADD | AGENT_PROFILE_REMOVE
@@ -477,6 +486,7 @@ mod tests {
             BROWSER_CLEAR,
             BROWSER_WINDOW,
             APPROVAL_SET_STILL_ASK,
+            USAGE_SET_DEFERRAL,
         ] {
             assert!(!phone.contains(&required_capability(m).unwrap()), "{m}");
         }
@@ -543,6 +553,8 @@ mod tests {
             MEMORY_REVERT,
             MEMORY_CONSOLIDATE,
             STATS_GET,
+            USAGE_GET,
+            USAGE_SESSION,
             AGENT_LOGIN_START,
             AGENT_LOGIN_CODE,
             AGENT_LOGIN_CANCEL,

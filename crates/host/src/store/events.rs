@@ -504,6 +504,149 @@ impl Store {
         )?;
         Ok(n.max(0) as usize)
     }
+
+    /// All non-inherited events since `since` (ms) needed for `usage.get`.
+    pub fn usage_events(&self, since: Option<i64>) -> Result<Vec<Event>> {
+        let db = self.db();
+        let mut st = db.prepare(
+            "SELECT e.session_id, e.seq, e.type, e.payload, e.ts
+             FROM events e
+             JOIN sessions s ON s.session_id = e.session_id
+             WHERE e.ts >= ?1
+               AND e.seq > COALESCE(s.forked_base_seq, 0)
+               AND e.type IN (
+                   'session.state', 'prompt', 'turn.end', 'tool.call', 'tool.result',
+                   'approval.requested', 'approval.resolved', 'net.denied',
+                   'side.question', 'side.end', 'subagent.message',
+                   'session.rewound', 'prompt.dropped'
+               )
+             ORDER BY e.ts, e.seq",
+        )?;
+        let rows = st
+            .query_map(params![since.unwrap_or(i64::MIN)], row_event)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// All non-inherited events for one session (`usage.session`).
+    pub fn session_usage_events(&self, session_id: &str) -> Result<Vec<Event>> {
+        let db = self.db();
+        let mut st = db.prepare(
+            "SELECT e.session_id, e.seq, e.type, e.payload, e.ts
+             FROM events e
+             JOIN sessions s ON s.session_id = e.session_id
+             WHERE e.session_id = ?1
+               AND e.seq > COALESCE(s.forked_base_seq, 0)
+             ORDER BY e.seq",
+        )?;
+        let rows = st
+            .query_map(params![session_id], row_event)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Count checkpoints recorded for one session.
+    pub fn session_checkpoint_count(&self, session_id: &str) -> Result<u32> {
+        let n: i64 = self.db().query_row(
+            "SELECT (SELECT COUNT(*) FROM session_checkpoints WHERE session_id = ?1)
+                  + (SELECT COUNT(*) FROM session_turn_checkpoints WHERE session_id = ?1)",
+            params![session_id],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u32)
+    }
+
+    /// Record one forwarded model gateway request's observed telemetry.
+    pub fn gateway_request_insert(&self, r: &GatewayRequestRow) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO gateway_requests
+             (session_id, gateway, model, ts, ttft_ms, duration_ms, input_tokens, cached_tokens, output_tokens, reasoning_tokens, cost_usd, cost_exact)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                r.session_id,
+                r.gateway,
+                r.model,
+                r.ts,
+                r.ttft_ms,
+                r.duration_ms,
+                r.input_tokens as i64,
+                r.cached_tokens as i64,
+                r.output_tokens as i64,
+                r.reasoning_tokens as i64,
+                r.cost_usd,
+                r.cost_exact as i64,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// All gateway requests recorded at or after `since` (ms).
+    pub fn gateway_requests_since(&self, since: Option<i64>) -> Result<Vec<GatewayRequestRow>> {
+        let db = self.db();
+        let mut st = db.prepare(
+            "SELECT session_id, gateway, model, ts, ttft_ms, duration_ms,
+                    input_tokens, cached_tokens, output_tokens, reasoning_tokens,
+                    cost_usd, cost_exact
+             FROM gateway_requests
+             WHERE ts >= ?1
+             ORDER BY ts",
+        )?;
+        let rows = st
+            .query_map(params![since.unwrap_or(i64::MIN)], row_gateway_req)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Gateway requests for one session.
+    pub fn gateway_requests_for_session(&self, session_id: &str) -> Result<Vec<GatewayRequestRow>> {
+        let db = self.db();
+        let mut st = db.prepare(
+            "SELECT session_id, gateway, model, ts, ttft_ms, duration_ms,
+                    input_tokens, cached_tokens, output_tokens, reasoning_tokens,
+                    cost_usd, cost_exact
+             FROM gateway_requests
+             WHERE session_id = ?1
+             ORDER BY ts",
+        )?;
+        let rows = st
+            .query_map(params![session_id], row_gateway_req)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+}
+
+/// One forwarded model-gateway HTTP request observed by [`crate::model_gateways`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct GatewayRequestRow {
+    pub session_id: String,
+    pub gateway: String,
+    pub model: Option<String>,
+    pub ts: i64,
+    pub ttft_ms: Option<i64>,
+    pub duration_ms: i64,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub cost_usd: Option<f64>,
+    pub cost_exact: bool,
+}
+
+fn row_gateway_req(r: &Row) -> rusqlite::Result<GatewayRequestRow> {
+    Ok(GatewayRequestRow {
+        session_id: r.get(0)?,
+        gateway: r.get(1)?,
+        model: r.get(2)?,
+        ts: r.get(3)?,
+        ttft_ms: r.get(4)?,
+        duration_ms: r.get(5)?,
+        input_tokens: r.get::<_, i64>(6)?.max(0) as u64,
+        cached_tokens: r.get::<_, i64>(7)?.max(0) as u64,
+        output_tokens: r.get::<_, i64>(8)?.max(0) as u64,
+        reasoning_tokens: r.get::<_, i64>(9)?.max(0) as u64,
+        cost_usd: r.get(10)?,
+        cost_exact: r.get::<_, i64>(11)? != 0,
+    })
 }
 
 /// Parse ACP / provider `usage` objects from a `turn.end` event into

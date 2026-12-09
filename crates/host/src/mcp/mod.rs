@@ -49,7 +49,7 @@ mod server;
 pub use approvals::{RUN_EVERYTHING_CONFIRMED_KEY, STILL_ASK_KEY};
 pub use file_tools::SEND_FILE_TOOL;
 pub use memory_tools::{MEMORY_READ_TOOL, MEMORY_SEARCH_TOOL, MEMORY_TOOL_PREFIX, MEMORY_WRITE_TOOL};
-pub use overflow_tools::{CALL_TOOL_TOOL, TOOL_SCHEMA_TOOL};
+pub use overflow_tools::{deferral_policy, CALL_TOOL_TOOL, DEFERRAL_POLICY_KEY, TOOL_SCHEMA_TOOL};
 pub use remote_client::NeedsSignIn;
 
 use approvals::{marked, Asked, Pending};
@@ -145,6 +145,20 @@ impl Gateway {
     pub fn set_automations(&self, a: Arc<crate::automations::Automations>) {
         let _ = self.automations.set(a);
     }
+
+    /// Exact schemas of the host's built-in tools (including memory tools) for
+    /// token/byte accounting in `usage.get`.
+    pub fn builtin_tool_defs_for_usage(&self) -> Vec<Value> {
+        let mut tools = self.builtin_tools();
+        tools.extend(memory_tools::memory_tool_defs());
+        tools
+    }
+}
+
+/// Fallback built-in tool definitions for usage estimation when the gateway is
+/// not started (e.g. unit tests or offline inspection).
+pub fn default_builtin_tool_defs(include_browser: bool, include_memory: bool) -> Vec<Value> {
+    builtin_tools::default_builtin_tool_defs(include_browser, include_memory)
 }
 
 impl GatewayApi for Gateway {
@@ -320,6 +334,7 @@ mod tests {
             enabled: true,
             read_policy: ToolPolicy::Auto,
             write_policy: ToolPolicy::Ask,
+            delivery_mode: McpDeliveryMode::Auto,
             status: "ok".into(),
             status_detail: None,
             icon: None,

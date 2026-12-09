@@ -202,14 +202,17 @@ fn base(s: &mut App) {
         write_policy: ToolPolicy::Ask,
         read_policy: ToolPolicy::Auto,
         tools: vec![
-            ConnectorTool { name: "search_issues".into(), description: Some("Search issues and pull requests".into()), kind: ToolKind::Read, policy: ToolPolicy::Auto, policy_override: None },
-            ConnectorTool { name: "get_file_contents".into(), description: Some("Read a file from a repository".into()), kind: ToolKind::Read, policy: ToolPolicy::Auto, policy_override: None },
-            ConnectorTool { name: "create_issue".into(), description: Some("Open a new issue".into()), kind: ToolKind::Write, policy: ToolPolicy::Ask, policy_override: None },
-            ConnectorTool { name: "create_pull_request".into(), description: Some("Open a pull request".into()), kind: ToolKind::Write, policy: ToolPolicy::Auto, policy_override: Some(ToolPolicy::Auto) },
-            ConnectorTool { name: "merge_pull_request".into(), description: Some("Merge a pull request".into()), kind: ToolKind::Write, policy: ToolPolicy::Disabled, policy_override: Some(ToolPolicy::Disabled) },
+            ConnectorTool { name: "search_issues".into(), description: Some("Search issues and pull requests".into()), kind: ToolKind::Read, policy: ToolPolicy::Auto, policy_override: None, schema_bytes: 980, schema_tokens: 240 },
+            ConnectorTool { name: "get_file_contents".into(), description: Some("Read a file from a repository".into()), kind: ToolKind::Read, policy: ToolPolicy::Auto, policy_override: None, schema_bytes: 1120, schema_tokens: 280 },
+            ConnectorTool { name: "create_issue".into(), description: Some("Open a new issue".into()), kind: ToolKind::Write, policy: ToolPolicy::Ask, policy_override: None, schema_bytes: 1350, schema_tokens: 340 },
+            ConnectorTool { name: "create_pull_request".into(), description: Some("Open a pull request".into()), kind: ToolKind::Write, policy: ToolPolicy::Auto, policy_override: Some(ToolPolicy::Auto), schema_bytes: 1480, schema_tokens: 370 },
+            ConnectorTool { name: "merge_pull_request".into(), description: Some("Merge a pull request".into()), kind: ToolKind::Write, policy: ToolPolicy::Disabled, policy_override: Some(ToolPolicy::Disabled), schema_bytes: 820, schema_tokens: 210 },
         ],
         created_at: t,
         icon: None,
+        schema_bytes: 5750,
+        schema_tokens: 1440,
+        delivery_mode: McpDeliveryMode::Auto,
     }];
     let sentry = |id: &str, name: &str, status: &str| Connector {
         connector_id: id.into(),
@@ -223,14 +226,17 @@ fn base(s: &mut App) {
         read_policy: ToolPolicy::Auto,
         tools: if status == "ok" {
             vec![
-                ConnectorTool { name: "search_issues".into(), description: Some("Search issues in an organization".into()), kind: ToolKind::Read, policy: ToolPolicy::Auto, policy_override: None },
-                ConnectorTool { name: "update_issue".into(), description: Some("Resolve, assign or ignore an issue".into()), kind: ToolKind::Write, policy: ToolPolicy::Ask, policy_override: None },
+                ConnectorTool { name: "search_issues".into(), description: Some("Search issues in an organization".into()), kind: ToolKind::Read, policy: ToolPolicy::Auto, policy_override: None, schema_bytes: 1100, schema_tokens: 270 },
+                ConnectorTool { name: "update_issue".into(), description: Some("Resolve, assign or ignore an issue".into()), kind: ToolKind::Write, policy: ToolPolicy::Ask, policy_override: None, schema_bytes: 1050, schema_tokens: 260 },
             ]
         } else {
             vec![]
         },
         created_at: t,
         icon: Some(ICON_SENTRY.into()),
+        schema_bytes: if status == "ok" { 2150 } else { 0 },
+        schema_tokens: if status == "ok" { 530 } else { 0 },
+        delivery_mode: McpDeliveryMode::Auto,
     };
     s.connectors.push(sentry("con_sw", "Sentry (work)", "ok"));
     s.connectors.push(sentry("con_sp", "Sentry (personal)", "needs_sign_in"));
@@ -246,10 +252,13 @@ fn base(s: &mut App) {
         read_policy: ToolPolicy::Auto,
         tools: ["read_wiki_structure", "read_wiki_contents", "ask_question"]
             .iter()
-            .map(|n| ConnectorTool { name: n.to_string(), description: None, kind: ToolKind::Read, policy: ToolPolicy::Auto, policy_override: None })
+            .map(|n| ConnectorTool { name: n.to_string(), description: None, kind: ToolKind::Read, policy: ToolPolicy::Auto, policy_override: None, schema_bytes: 640, schema_tokens: 160 })
             .collect(),
         created_at: t,
         icon: None,
+        schema_bytes: 1920,
+        schema_tokens: 480,
+        delivery_mode: McpDeliveryMode::Auto,
     });
     s.builtins = vec![
         BuiltinTool { name: "create_pull_request".into(), title: "Open pull requests".into(), description: "Opens a GitHub pull request with your GitHub CLI login.".into(), policy: ToolPolicy::Ask, can_auto: true, allowed: vec![] },

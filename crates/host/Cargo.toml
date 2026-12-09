@@ -48,6 +48,8 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 hmac = "0.12"
 url = "2"
 libc = "0.2"
+# Exact BPE token counting (o200k_base) for MCP schemas, skills, memory, and tool payloads.
+tiktoken-rs = "0.12"
 hound = "3.5"
 tar = "0.4"
 bzip2 = "0.6"

@@ -36,6 +36,8 @@ pub struct ConnectorRow {
     pub created_at: i64,
     /// A `data:` URL, set in the background after the connector is added.
     pub icon: Option<String>,
+    /// Harness-aware schema delivery mode (protocol 31).
+    pub delivery_mode: McpDeliveryMode,
 }
 
 impl ConnectorRow {
@@ -74,16 +76,21 @@ fn row_connector(r: &Row) -> rusqlite::Result<ConnectorRow> {
             .transpose()?,
         created_at: r.get(11)?,
         icon: r.get(12)?,
+        delivery_mode: r
+            .get::<_, Option<String>>(13)?
+            .as_deref()
+            .and_then(McpDeliveryMode::parse)
+            .unwrap_or_default(),
     })
 }
-const CONN_COLS: &str = "connector_id, name, url, auth, enabled, status, status_detail, read_policy, write_policy, tools, oauth_meta, created_at, icon";
+const CONN_COLS: &str = "connector_id, name, url, auth, enabled, status, status_detail, read_policy, write_policy, tools, oauth_meta, created_at, icon, delivery_mode";
 
 impl Store {
     // ---- connectors ----
 
     pub fn connector_insert(&self, c: &ConnectorRow) -> Result<()> {
         self.db().execute(
-            &format!("INSERT INTO connectors ({CONN_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
+            &format!("INSERT INTO connectors ({CONN_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
             params![
                 c.connector_id,
                 c.name,
@@ -97,7 +104,8 @@ impl Store {
                 serde_json::to_string(&c.tools)?,
                 c.oauth_meta.as_ref().map(|v| v.to_string()),
                 c.created_at,
-                c.icon
+                c.icon,
+                c.delivery_mode.as_str()
             ],
         )?;
         Ok(())
@@ -105,7 +113,7 @@ impl Store {
 
     pub fn connector_save(&self, c: &ConnectorRow) -> Result<()> {
         self.db().execute(
-            "UPDATE connectors SET name = ?2, url = ?3, auth = ?4, enabled = ?5, status = ?6, status_detail = ?7, read_policy = ?8, write_policy = ?9, tools = ?10, oauth_meta = ?11 WHERE connector_id = ?1",
+            "UPDATE connectors SET name = ?2, url = ?3, auth = ?4, enabled = ?5, status = ?6, status_detail = ?7, read_policy = ?8, write_policy = ?9, tools = ?10, oauth_meta = ?11, delivery_mode = ?12 WHERE connector_id = ?1",
             params![
                 c.connector_id,
                 c.name,
@@ -117,7 +125,8 @@ impl Store {
                 enum_str(&c.read_policy),
                 enum_str(&c.write_policy),
                 serde_json::to_string(&c.tools)?,
-                c.oauth_meta.as_ref().map(|v| v.to_string())
+                c.oauth_meta.as_ref().map(|v| v.to_string()),
+                c.delivery_mode.as_str()
             ],
         )?;
         Ok(())
@@ -193,20 +202,36 @@ impl Store {
         Ok(())
     }
 
-    /// The connector as clients see it, with effective tool policy.
+    /// The connector as clients see it, with effective tool policy and schema weights.
     pub fn connector_view(&self, c: &ConnectorRow) -> Result<Connector> {
         let overrides = self.tool_policies(&c.connector_id)?;
+        let slug = agenthost_proto::connector_slug(&c.name);
+        let mut total_bytes: u64 = 0;
+        let mut total_tokens: u64 = 0;
         let tools = c
             .tools
             .iter()
             .map(|t| {
                 let (policy, policy_override) = c.effective_policy(t, &overrides);
+                let exposed = format!("{slug}__{}", t.name);
+                let desc = format!("[{}] {}", c.name, t.description.as_deref().unwrap_or_default());
+                let (schema_bytes, schema_tokens) = crate::usage::tokenizer::tool_schema_size(
+                    &exposed,
+                    Some(desc.trim()),
+                    &t.definition,
+                );
+                if policy != ToolPolicy::Disabled {
+                    total_bytes = total_bytes.saturating_add(schema_bytes);
+                    total_tokens = total_tokens.saturating_add(schema_tokens);
+                }
                 ConnectorTool {
                     name: t.name.clone(),
                     description: t.description.clone(),
                     kind: t.kind,
                     policy,
                     policy_override,
+                    schema_bytes,
+                    schema_tokens,
                 }
             })
             .collect();
@@ -223,6 +248,9 @@ impl Store {
             tools,
             created_at: c.created_at,
             icon: c.icon.clone(),
+            delivery_mode: c.delivery_mode,
+            schema_bytes: total_bytes,
+            schema_tokens: total_tokens,
         })
     }
 }

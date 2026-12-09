@@ -296,6 +296,51 @@ pub fn shared(name: &str) -> Option<Group> {
     GROUPS.get()?.open(name, false)
 }
 
+/// Live OS resource counters for a session's Linux cgroup (when cgroups are active).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CgroupMetrics {
+    pub current_bytes: Option<u64>,
+    pub peak_bytes: Option<u64>,
+    pub limit_bytes: Option<u64>,
+    pub oom_kills: Option<u64>,
+    pub cpu_ms: Option<u64>,
+}
+
+/// Read live cgroup memory & CPU counters for `session_id` (Linux only, `None` when inactive).
+pub fn session_metrics(session_id: &str) -> Option<CgroupMetrics> {
+    let g = GROUPS.get()?;
+    let dir = g.base.join(session_id);
+    if !dir.is_dir() {
+        return None;
+    }
+    let read_u64 = |name: &str| -> Option<u64> {
+        let s = std::fs::read_to_string(dir.join(name)).ok()?;
+        s.trim().parse::<u64>().ok()
+    };
+    let oom_kills = std::fs::read_to_string(dir.join("memory.events"))
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("oom_kill "))
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        });
+    let cpu_ms = std::fs::read_to_string(dir.join("cpu.stat"))
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("usage_usec "))
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .map(|usec| usec / 1000)
+        });
+    Some(CgroupMetrics {
+        current_bytes: read_u64("memory.current"),
+        peak_bytes: read_u64("memory.peak"),
+        limit_bytes: read_u64("memory.max").or(g.limits.memory_max),
+        oom_kills,
+        cpu_ms,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

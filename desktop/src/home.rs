@@ -68,7 +68,7 @@ impl Range {
 }
 
 /// How far local time is ahead of UTC at `at` (ms), in ms.
-fn utc_offset_ms(at: i64) -> i64 {
+pub(crate) fn utc_offset_ms(at: i64) -> i64 {
     #[cfg(unix)]
     {
         let secs = (at / 1000) as libc::time_t;
@@ -97,7 +97,7 @@ fn day_start_at(now: i64, offset: i64) -> i64 {
 }
 
 /// "21 Nov" for the local day that starts at `day_start` (ms).
-fn day_label(day_start: i64, offset: i64) -> String {
+pub(crate) fn day_label(day_start: i64, offset: i64) -> String {
     // Civil date from a day count (Howard Hinnant's algorithm).
     let z = (day_start + offset).div_euclid(DAY_MS) + 719_468;
     let era = z.div_euclid(146_097);
@@ -1242,14 +1242,23 @@ fn tokens_card(s: &App, t: &Theme) -> El {
         left_head = left_head.child(text(compact_tokens(total)).font(TextStyle::new(t.fs_small + 0.5, 600.0)).color(t.text2));
     }
     let mut head = row().w_full().gap(8.0).center_y().justify_between().child(left_head);
+    let mut right_head = row().gap(6.0).center_y();
     if let Some(pct) = tok.and_then(TokenStats::cache_hit_pct) {
-        head = head.child(
+        right_head = right_head.child(
             badge_pill(format!("{pct}% cached"), green_text, green.alpha(0.14), None)
                 .help(format!("{} of {} input tokens served from prompt cache", compact_tokens(tok.map_or(0, |x| x.cached)), compact_tokens(tok.map_or(0, |x| x.cached + x.input)))),
         );
     }
+    if s.host_has_usage() {
+        right_head = right_head.child(
+            text("Details →")
+                .font(TextStyle::new(11.0, MEDIUM))
+                .color(t.accent_text),
+        );
+    }
+    head = head.child(right_head);
 
-    let c = card(t)
+    let mut c = card(t)
         .key("home-tokens")
         .grow(1.0)
         .min_w(300.0)
@@ -1258,6 +1267,15 @@ fn tokens_card(s: &App, t: &Theme) -> El {
         .gap(12.0)
         .justify_between()
         .child(head);
+    if s.host_has_usage() {
+        c = c
+            .role("button")
+            .label("Open Usage details")
+            .help("Inspect token breakdown, MCP schemas & session forensics in Settings → Usage")
+            .focusable(true)
+            .hover(Color::WHITE.alpha(0.045))
+            .on_press(|s: &mut App| s.open_usage(crate::model::UsageSubTab::Overview));
+    }
 
     let Some(st) = st else {
         return c.child(t.small("Counting…"));

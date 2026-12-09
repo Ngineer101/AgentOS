@@ -21,10 +21,21 @@ use super::*;
 
 pub const TOOL_SCHEMA_TOOL: &str = "agenthost__tool_schema";
 pub const CALL_TOOL_TOOL: &str = "agenthost__call_tool";
+/// Settings key storing [`McpDeferralPolicy`].
+pub const DEFERRAL_POLICY_KEY: &str = "mcp_deferral_policy";
 
 /// Safe eager tool-schema budget for Antigravity (`agy acp`), leaving ~11 KB
 /// of headroom below its ~56 KB eviction threshold.
 pub(super) const ANTIGRAVITY_TOOL_SCHEMA_BUDGET: usize = 44 * 1024;
+
+/// Read the host's harness-aware MCP deferral policy (default when unset).
+pub fn deferral_policy(store: &crate::store::Store) -> McpDeferralPolicy {
+    store
+        .setting_get::<McpDeferralPolicy>(DEFERRAL_POLICY_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
 
 /// Bytes reserved for [`TOOL_SCHEMA_TOOL`] + [`CALL_TOOL_TOOL`] when tools are
 /// deferred. [`call_tool_def`] caps its inline catalog so the pair never
@@ -250,20 +261,178 @@ pub(super) fn pack_tools_for_budget(
     out
 }
 
+/// Harness-aware tool packing across all agents:
+///
+/// - **Antigravity** (or explicit `budget_override`): always enforces a hard
+///   byte ceiling so oversized tools are never silently evicted, deferring
+///   `ForceLazy` tools first and packing the smallest remaining tools into the
+///   budget.
+/// - **Claude Code**: never double-defers `Auto` / `AlwaysEager` connectors
+///   (Claude uses its native Tool Search); only defers connectors explicitly
+///   marked [`McpDeliveryMode::ForceLazy`].
+/// - **Eager harnesses (OpenCode, Codex, Cursor, Fake)**: defers `ForceLazy`
+///   connectors; when `policy.defer_eager_harnesses` is on, also defers any
+///   `Auto` tool above `policy.eager_tool_threshold_tokens` and packs remaining
+///   `Auto` tools into `policy.eager_total_budget_tokens` while keeping
+///   `AlwaysEager` tools direct.
+pub(super) fn pack_tools_harness_aware(
+    agent: Option<AgentKind>,
+    builtins: Vec<Value>,
+    connectors: Vec<(McpDeliveryMode, Value)>,
+    policy: &McpDeferralPolicy,
+    budget_override: Option<usize>,
+) -> Vec<Value> {
+    if connectors.is_empty() {
+        return builtins;
+    }
+
+    // Hard byte budget path (Antigravity or explicit test/config override).
+    let hard_budget = budget_override.or_else(|| {
+        matches!(agent, Some(AgentKind::Antigravity)).then_some(ANTIGRAVITY_TOOL_SCHEMA_BUDGET)
+    });
+    if let Some(budget) = hard_budget {
+        let mut forced_deferred = Vec::new();
+        let mut eligible = Vec::new();
+        for (mode, def) in connectors {
+            if mode == McpDeliveryMode::ForceLazy {
+                forced_deferred.push(def);
+            } else {
+                eligible.push(def);
+            }
+        }
+        if forced_deferred.is_empty() {
+            return pack_tools_for_budget(builtins, eligible, budget);
+        }
+        let builtins_bytes: usize = builtins.iter().map(tool_schema_bytes).sum();
+        let remaining = budget.saturating_sub(builtins_bytes.saturating_add(MAX_META_TOOLS_BYTES));
+        let mut ranked: Vec<(usize, usize)> = eligible
+            .iter()
+            .enumerate()
+            .map(|(i, def)| (tool_schema_bytes(def), i))
+            .collect();
+        ranked.sort_unstable();
+        let mut kept = vec![false; eligible.len()];
+        let mut used = 0usize;
+        for (sz, idx) in ranked {
+            if used.saturating_add(sz) <= remaining {
+                used += sz;
+                kept[idx] = true;
+            }
+        }
+        let mut direct = Vec::new();
+        let mut deferred = forced_deferred;
+        for (idx, def) in eligible.into_iter().enumerate() {
+            if kept[idx] {
+                direct.push(def);
+            } else {
+                deferred.push(def);
+            }
+        }
+        let mut out = builtins;
+        out.push(tool_schema_def());
+        out.push(call_tool_def(&deferred));
+        out.extend(direct);
+        return out;
+    }
+
+    let is_claude = agent == Some(AgentKind::Claude);
+    let mut direct = Vec::new();
+    let mut auto_candidates: Vec<(u64, Value)> = Vec::new();
+    let mut deferred = Vec::new();
+
+    for (mode, def) in connectors {
+        match mode {
+            McpDeliveryMode::ForceLazy => deferred.push(def),
+            McpDeliveryMode::AlwaysEager => direct.push(def),
+            McpDeliveryMode::Auto => {
+                if is_claude || !policy.defer_eager_harnesses {
+                    direct.push(def);
+                } else {
+                    let (_, toks) = crate::usage::tokenizer::tool_value_size(&def);
+                    if policy.eager_tool_threshold_tokens > 0 && toks > policy.eager_tool_threshold_tokens {
+                        deferred.push(def);
+                    } else {
+                        auto_candidates.push((toks, def));
+                    }
+                }
+            }
+        }
+    }
+
+    if !auto_candidates.is_empty() {
+        if policy.eager_total_budget_tokens > 0 {
+            let mut order: Vec<(u64, usize)> = auto_candidates
+                .iter()
+                .enumerate()
+                .map(|(i, (t, _))| (*t, i))
+                .collect();
+            order.sort_unstable();
+            let mut keep = vec![false; auto_candidates.len()];
+            let mut used = 0u64;
+            for (toks, idx) in order {
+                if used.saturating_add(toks) <= policy.eager_total_budget_tokens {
+                    used = used.saturating_add(toks);
+                    keep[idx] = true;
+                }
+            }
+            for (idx, (_, def)) in auto_candidates.into_iter().enumerate() {
+                if keep[idx] {
+                    direct.push(def);
+                } else {
+                    deferred.push(def);
+                }
+            }
+        } else {
+            direct.extend(auto_candidates.into_iter().map(|(_, def)| def));
+        }
+    }
+
+    if deferred.is_empty() {
+        let mut out = builtins;
+        out.extend(direct);
+        return out;
+    }
+
+    let mut out = builtins;
+    out.push(tool_schema_def());
+    out.push(call_tool_def(&deferred));
+    out.extend(direct);
+    out
+}
+
 impl Gateway {
+    /// Agent kind for `session_id`, if known.
+    pub(super) fn session_agent(&self, session_id: &str) -> Option<AgentKind> {
+        self.ctx
+            .store
+            .session_get(session_id)
+            .ok()
+            .flatten()
+            .map(|s| s.agent)
+    }
+
+    /// Whether deferred meta-tools may be active for `session_id` (for `initialize` instructions).
+    pub(super) fn may_defer_tools(&self, session_id: &str, workspace_id: &str) -> bool {
+        if self.tool_schema_budget(session_id).is_some() {
+            return true;
+        }
+        let policy = deferral_policy(&self.ctx.store);
+        let agent = self.session_agent(session_id);
+        if agent != Some(AgentKind::Claude) && policy.defer_eager_harnesses {
+            return true;
+        }
+        self.list_tools(workspace_id)
+            .iter()
+            .any(|(c, _, _)| c.delivery_mode == McpDeliveryMode::ForceLazy)
+    }
+
     /// Eager tool-schema budget for `session_id`, if its agent silently drops
     /// tools beyond a fixed cap.
     pub(super) fn tool_schema_budget(&self, session_id: &str) -> Option<usize> {
         if let Some(budget) = self.ctx.cfg.mcp_tool_budget_override {
             return Some(budget);
         }
-        let agent = self
-            .ctx
-            .store
-            .session_get(session_id)
-            .ok()
-            .flatten()
-            .map(|s| s.agent)?;
+        let agent = self.session_agent(session_id)?;
         match agent {
             AgentKind::Antigravity => Some(ANTIGRAVITY_TOOL_SCHEMA_BUDGET),
             _ => None,
@@ -578,5 +747,66 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(call_desc.contains("posthog_personal__exec"), "{call_desc}");
+    }
+
+    #[test]
+    fn harness_aware_packing_respects_native_tool_search_and_delivery_modes() {
+        let builtins = vec![mk_tool("agenthost__git_fetch", "Fetch", "short")];
+        let huge_text = "analytics query schema description ".repeat(400);
+        let big_auto = (McpDeliveryMode::Auto, mk_tool("posthog__exec", "PostHog exec", &huge_text));
+        let small_auto = (McpDeliveryMode::Auto, mk_tool("linear__list", "List issues", "tiny"));
+        let forced = (McpDeliveryMode::ForceLazy, mk_tool("notion__search", "Search docs", "tiny"));
+        let eager_pinned = (McpDeliveryMode::AlwaysEager, mk_tool("sentry__events", "Events", &huge_text));
+
+        let policy_on = McpDeferralPolicy {
+            claude_tool_search_pct: 5,
+            defer_eager_harnesses: true,
+            eager_tool_threshold_tokens: 500,
+            eager_total_budget_tokens: 2_000,
+        };
+        let policy_off = McpDeferralPolicy {
+            defer_eager_harnesses: false,
+            ..policy_on.clone()
+        };
+
+        // 1. Claude Code: never double-defers Auto connectors, only defers ForceLazy.
+        let claude_out = pack_tools_harness_aware(
+            Some(AgentKind::Claude),
+            builtins.clone(),
+            vec![big_auto.clone(), small_auto.clone(), forced.clone()],
+            &policy_on,
+            None,
+        );
+        let claude_names: Vec<&str> = claude_out.iter().map(|v| v["name"].as_str().unwrap()).collect();
+        assert!(claude_names.contains(&"posthog__exec"), "Claude Auto must not be double-deferred");
+        assert!(claude_names.contains(&"linear__list"));
+        assert!(!claude_names.contains(&"notion__search"), "ForceLazy must be deferred even on Claude");
+        assert!(claude_names.contains(&CALL_TOOL_TOOL));
+
+        // 2. OpenCode with defer_eager_harnesses=false: keeps Auto direct, defers ForceLazy.
+        let oc_off = pack_tools_harness_aware(
+            Some(AgentKind::Opencode),
+            builtins.clone(),
+            vec![big_auto.clone(), forced.clone()],
+            &policy_off,
+            None,
+        );
+        let oc_off_names: Vec<&str> = oc_off.iter().map(|v| v["name"].as_str().unwrap()).collect();
+        assert!(oc_off_names.contains(&"posthog__exec"));
+        assert!(!oc_off_names.contains(&"notion__search"));
+
+        // 3. OpenCode with defer_eager_harnesses=true: defers oversized Auto, keeps AlwaysEager & small Auto.
+        let oc_on = pack_tools_harness_aware(
+            Some(AgentKind::Opencode),
+            builtins,
+            vec![big_auto, small_auto, eager_pinned],
+            &policy_on,
+            None,
+        );
+        let oc_on_names: Vec<&str> = oc_on.iter().map(|v| v["name"].as_str().unwrap()).collect();
+        assert!(!oc_on_names.contains(&"posthog__exec"), "oversized Auto tool should defer on eager harness");
+        assert!(oc_on_names.contains(&"linear__list"));
+        assert!(oc_on_names.contains(&"sentry__events"), "AlwaysEager stays direct on OpenCode");
+        assert!(oc_on_names.contains(&TOOL_SCHEMA_TOOL));
     }
 }

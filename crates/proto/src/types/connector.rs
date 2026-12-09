@@ -43,6 +43,12 @@ pub struct ConnectorTool {
     /// Per-tool override, if one is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_override: Option<ToolPolicy>,
+    /// Serialized MCP schema size in bytes (protocol 31).
+    #[serde(default)]
+    pub schema_bytes: u64,
+    /// Tokenized MCP schema size (`tiktoken o200k_base`, protocol 31).
+    #[serde(default)]
+    pub schema_tokens: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -66,6 +72,15 @@ pub struct Connector {
     /// the host when the connector was added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// How this connector's tool schemas are delivered across harnesses (protocol 31).
+    #[serde(default)]
+    pub delivery_mode: crate::McpDeliveryMode,
+    /// Combined enabled-tool schema bytes (protocol 31).
+    #[serde(default)]
+    pub schema_bytes: u64,
+    /// Combined enabled-tool schema tokens (`tiktoken o200k_base`, protocol 31).
+    #[serde(default)]
+    pub schema_tokens: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -208,6 +223,9 @@ pub struct ConnectorAddParams {
     /// For `bearer` auth. Goes straight to the keychain.
     #[serde(default)]
     pub token: Option<String>,
+    /// Update harness-aware delivery mode (`auto`, `force_lazy`, `always_eager`, protocol 31).
+    #[serde(default)]
+    pub delivery_mode: Option<crate::McpDeliveryMode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -226,6 +244,9 @@ pub struct ConnectorUpdateParams {
     pub tool_policies: Option<std::collections::BTreeMap<String, Option<ToolPolicy>>>,
     #[serde(default)]
     pub token: Option<String>,
+    /// Update harness-aware delivery mode (`auto`, `force_lazy`, `always_eager`, protocol 31).
+    #[serde(default)]
+    pub delivery_mode: Option<crate::McpDeliveryMode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

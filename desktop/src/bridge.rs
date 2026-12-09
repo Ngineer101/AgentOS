@@ -151,6 +151,10 @@ pub enum Tag {
     Memory(crate::memory::MemTag),
     /// `stats.get`, the n-th asked: Home's numbers.
     Stats(u64),
+    /// `usage.get`, the n-th asked: Settings -> Usage report (protocol 31).
+    Usage(u64),
+    /// `usage.session`, the n-th asked for a session id (protocol 31).
+    UsageSession(u64, String),
     /// Housekeeping whose answer doesn't matter.
     Quiet,
 }
@@ -173,6 +177,7 @@ pub enum Refresh {
     Archived,
     Automations,
     Notes,
+    Usage,
     /// `model_gateway.list`, and `host.info` (a gateway can make an agent ready).
     ModelGateways,
 }

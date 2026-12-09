@@ -109,7 +109,7 @@
       "session_changed": "session.changed",
       "session_delta": "session.delta"
     },
-    "protocol_version": 30,
+    "protocol_version": 31,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -334,16 +334,21 @@
       "auth": "oauth",
       "connector_id": "conn_1",
       "created_at": 1700000000000,
+      "delivery_mode": "auto",
       "enabled": true,
       "name": "GitHub",
       "read_policy": "auto",
+      "schema_bytes": 0,
+      "schema_tokens": 0,
       "status": "ready",
       "tools": [
         {
           "description": "List PRs",
           "kind": "read",
           "name": "list_prs",
-          "policy": "auto"
+          "policy": "auto",
+          "schema_bytes": 0,
+          "schema_tokens": 0
         }
       ],
       "url": "https://mcp.github.example",
@@ -399,7 +404,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 30,
+      "protocol_version": 31,
       "relay": {
         "configured": true,
         "connected": true,

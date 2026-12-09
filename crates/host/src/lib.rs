@@ -45,6 +45,7 @@ pub mod store;
 pub mod terminal;
 pub mod title;
 pub mod uploads;
+pub mod usage;
 pub mod util;
 pub mod voice;
 mod voice_level;

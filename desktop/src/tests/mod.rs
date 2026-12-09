@@ -7,6 +7,7 @@ mod notes_memory;
 mod panels;
 mod remote_pairing;
 mod ui_interactions;
+mod usage;
 
 use crate::bridge;
 use crate::model::{self, Conn};

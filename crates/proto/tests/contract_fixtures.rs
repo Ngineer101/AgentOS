@@ -158,8 +158,13 @@ fn build_contract() -> Value {
             kind: ToolKind::Read,
             policy: ToolPolicy::Auto,
             policy_override: None,
+            schema_bytes: 0,
+            schema_tokens: 0,
         }],
         icon: None,
+        delivery_mode: McpDeliveryMode::Auto,
+        schema_bytes: 0,
+        schema_tokens: 0,
         created_at: 1_700_000_000_000,
     };
 

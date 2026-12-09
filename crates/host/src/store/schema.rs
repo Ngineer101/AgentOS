@@ -239,6 +239,23 @@ CREATE TABLE IF NOT EXISTS session_turn_checkpoints (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (session_id, prompt_seq)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS gateway_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    gateway TEXT NOT NULL,
+    model TEXT,
+    ts INTEGER NOT NULL,
+    ttft_ms INTEGER,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL,
+    cost_exact INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS gateway_requests_by_session ON gateway_requests(session_id, ts);
+CREATE INDEX IF NOT EXISTS gateway_requests_by_ts ON gateway_requests(ts);
 "#;
 
 /// Columns added after the first release, for databases created before them.
@@ -298,4 +315,6 @@ pub(super) const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     // Which ACP session emitted a forkable cursor, so earlier cursors stay
     // usable even after an in-place prompt edit swaps `sessions.acp_session_id`.
     ("session_checkpoints", "acp_session_id", "TEXT"),
+    // Harness-aware MCP schema delivery mode (`auto`, `force_lazy`, `always_eager`, protocol 31).
+    ("connectors", "delivery_mode", "TEXT"),
 ];
