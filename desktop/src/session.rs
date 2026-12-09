@@ -745,6 +745,24 @@ fn drop_overlay(s: &App, t: &Theme) -> Option<El> {
 // Composer
 // ---------------------------------------------------------------------------
 
+/// Why a failed session failed, when it was for want of a login.
+struct LoginFailure {
+    /// The login can be signed in from the app.
+    sign_in: bool,
+    /// The command that signs it in on the host.
+    fix: Option<String>,
+}
+
+/// The host marks a failure for want of a login with `sign_in` (true when the
+/// app can do it, false when only the host can) in the detail of the state event.
+fn login_failure(s: &App, sess: &Session) -> Option<LoginFailure> {
+    let events = &s.transcripts.get(&sess.session_id)?.events;
+    let last = events.iter().rev().find(|e| e.kind == EventType::SessionState)?;
+    let p = &last.payload;
+    (p["state"] == "failed").then_some(())?;
+    Some(LoginFailure { sign_in: p["sign_in"].as_bool()?, fix: p["fix"].as_str().map(String::from) })
+}
+
 fn composer(s: &App, sess: &Session, t: &Theme) -> El {
     let mac = t.mac();
     let id = sess.session_id.as_str();
@@ -757,20 +775,38 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
     }
     if sess.state == SessionState::Failed {
         let reason = sess.state_reason.clone().unwrap_or_else(|| "The agent stopped unexpectedly.".into());
-        area = area.child(
-            row()
-                .key("failed-reason")
-                .w_full()
-                .gap(10.0)
-                .px(12.0)
-                .py(10.0)
-                .center_y()
-                .radius(t.card_radius)
-                .fill(t.danger.alpha(0.10))
-                .border(if t.mac() { 0.5 } else { 1.0 }, t.danger.alpha(0.35))
-                .child(t.dot(t.danger, 8.0))
-                .child(col().grow(1.0).min_w(0.0).gap(1.0).child(t.strong("The session failed")).child(t.small(reason).wrap_anywhere())),
-        );
+        // Its login ran out (or was never made): say so, with the way back in.
+        let login = login_failure(s, sess);
+        let (title, body) = match &login {
+            Some(l) => {
+                let label = s.login_label(sess);
+                let next = if s.can_resume(sess) { "then resume this session" } else { "then start the session again" };
+                let body = match (l.sign_in, &l.fix) {
+                    (true, _) => format!("Its login has expired or was never made. Sign in again, {next}."),
+                    (false, Some(fix)) => format!("Its login has expired or was never made. Run `{fix}` on the host, {next}."),
+                    (false, None) => format!("Its login has expired or was never made. Sign in on the host, {next}."),
+                };
+                (format!("{label} is signed out"), body)
+            }
+            None => ("The session failed".to_string(), reason),
+        };
+        let mut card = row()
+            .key("failed-reason")
+            .w_full()
+            .gap(10.0)
+            .px(12.0)
+            .py(10.0)
+            .center_y()
+            .radius(t.card_radius)
+            .fill(t.danger.alpha(0.10))
+            .border(if t.mac() { 0.5 } else { 1.0 }, t.danger.alpha(0.35))
+            .child(t.dot(t.danger, 8.0))
+            .child(col().grow(1.0).min_w(0.0).gap(1.0).child(t.strong(title)).child(t.small(body).wrap_anywhere()));
+        if login.is_some_and(|l| l.sign_in) {
+            let (agent, profile) = (sess.agent, sess.profile_id.clone());
+            card = card.child(t.small_button("Sign In", move |s: &mut App| s.sign_in_for(agent, profile.clone())).key("failed-sign-in").help("Sign this agent in again from here"));
+        }
+        area = area.child(card);
     }
     if sess.state.is_terminal() {
         let how = if sess.state == SessionState::Failed { "failed" } else { "ended" };
@@ -2373,7 +2409,14 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             if !matches!(st.as_str(), "failed" | "ended") {
                 return None;
             }
-            let mut c = col().w_full().items_center().gap(4.0).child(t.faint(format!("Session {st}{}", p["reason"].as_str().map(|r| format!(": {r}")).unwrap_or_default())));
+            let line = format!("Session {st}{}", p["reason"].as_str().map(|r| format!(": {r}")).unwrap_or_default());
+            // A failure reads as one; an end is only a note.
+            let line = if st == "failed" { text(line).font(t.font_small()).color(t.danger).wrap_anywhere() } else { t.faint(line) };
+            let mut c = col().w_full().items_center().gap(4.0).child(line);
+            // What the agent itself said when it turned the session down for want of a login.
+            if let Some(said) = p["agent_error"].as_str().filter(|x| !x.is_empty()) {
+                c = c.child(t.faint(clip(said, 300)).wrap_anywhere());
+            }
             if let Some(fix) = p["fix"].as_str() {
                 c = c.child(row().gap(6.0).child(t.faint("Fix:")).child(t.mono(fix.to_string())));
             }
@@ -2387,19 +2430,34 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             if sr == "end_turn" {
                 return None;
             }
-            let line = t.faint(format!("Turn {sr}{}", p["host_reason"].as_str().or(p["error"].as_str()).map(|r| format!(" — {r}")).unwrap_or_default()));
+            let why = p["host_reason"].as_str().or(p["error"].as_str()).filter(|r| !r.is_empty());
+            if sr != "error" {
+                return Some(t.faint(format!("Turn {sr}{}", why.map(|r| format!(" — {r}")).unwrap_or_default())));
+            }
+            // A failed turn is a card, so a long reason reads at full width and isn't missed.
+            let mac = t.mac();
+            let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(t.strong("Turn failed"));
+            if let Some(r) = why {
+                words = words.child(text(clip(r, 2000)).font(t.font_small()).color(t.text2).selectable(true).wrap_anywhere());
+            }
+            let mut card = row()
+                .key("turn-failed")
+                .w_full()
+                .gap(if mac { 10.0 } else { 12.0 })
+                .center_y()
+                .radius(t.card_radius)
+                .px(if mac { 12.0 } else { 14.0 })
+                .py(if mac { 9.0 } else { 10.0 })
+                .fill(t.danger.alpha(0.10))
+                .border(if mac { 0.5 } else { 1.0 }, t.danger.alpha(0.35))
+                .child(icon(&ic::WARN, 16.0).color(t.danger))
+                .child(words);
             // Its login ran out: sign in again from here (protocol 25).
             if p["sign_in"] == true {
                 let (agent, profile) = (sess.agent, sess.profile_id.clone());
-                col()
-                    .w_full()
-                    .items_center()
-                    .gap(6.0)
-                    .child(line)
-                    .child(t.small_button(&format!("Sign In to {}", agent.display_name()), move |s: &mut App| s.sign_in_for(agent, profile.clone())).key("turn-sign-in"))
-            } else {
-                line
+                card = card.child(t.small_button(&format!("Sign In to {}", s.login_label(sess)), move |s: &mut App| s.sign_in_for(agent, profile.clone())).key("turn-sign-in"));
             }
+            card
         }
     })
 }

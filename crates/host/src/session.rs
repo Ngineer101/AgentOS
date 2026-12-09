@@ -4402,9 +4402,28 @@ impl std::error::Error for StartFailure {}
 /// An agent's "log in first" error, as ACP's `auth_required` or in words.
 fn is_login_error(reason: &str) -> bool {
     let r = reason.to_ascii_lowercase();
-    ["authentication required", "auth_required", "not logged in", "please log in", "log back in", "sign in again", "not signed in"]
-        .iter()
-        .any(|p| r.contains(p))
+    [
+        "authentication required",
+        "authentication failed",
+        "authentication expired",
+        "authentication_error",
+        "auth_required",
+        "not logged in",
+        "please log in",
+        "log back in",
+        "login required",
+        "run /login",
+        "sign in again",
+        "not signed in",
+        "token has expired",
+        "token expired",
+        "token is expired",
+        "invalid api key",
+        "invalid_grant",
+        "401 unauthorized",
+    ]
+    .iter()
+    .any(|p| r.contains(p))
 }
 
 fn prefix_failure(e: anyhow::Error, prefix: &str) -> anyhow::Error {
@@ -4550,7 +4569,13 @@ mod tests {
     fn login_errors() {
         assert!(is_login_error("session/new: Authentication required"));
         assert!(is_login_error("Authentication expired. Please log back in."));
+        assert!(is_login_error("session/new: OAuth token has expired"));
+        assert!(is_login_error("API Error: 401 Unauthorized"));
+        assert!(is_login_error("Invalid API key · Please run /login"));
         assert!(!is_login_error("agent exited (code 1)"));
+        // A tool's own trouble isn't the agent's login.
+        assert!(!is_login_error("session/prompt failed: model rate limit reached"));
+        assert!(!is_login_error("could not read /srv/app/tokens/expired.json"));
     }
 
     #[test]

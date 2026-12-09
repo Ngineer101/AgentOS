@@ -62,6 +62,62 @@ fn opencode_signs_in_with_a_hidden_api_key_and_a_failed_turn_offers_it() {
     }
 }
 
+/// A session that failed for want of a login says so where the message box was, with
+/// Sign In when the app can do it and the host's command when it can't. Any other
+/// failure keeps its plain reason and offers no sign-in.
+#[test]
+fn a_session_failed_for_want_of_a_login_offers_sign_in() {
+    use crate::look::Look;
+    let scene = |look: Look, detail: Option<serde_json::Value>| {
+        let mut ui = crate::app_offline().headless_runtime((1280.0, 900.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "failed").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            let sid = "ses_5".to_string();
+            if let Some(mut payload) = detail.clone() {
+                payload["state"] = "failed".into();
+                payload["reason"] = "not logged in".into();
+                s.sessions.iter_mut().find(|x| x.session_id == sid).unwrap().state_reason = Some("not logged in".into());
+                let t = s.transcripts.entry(sid.clone()).or_default();
+                let seq = t.events.last().map(|e| e.seq + 1).unwrap_or(1);
+                t.events.push(Event { session_id: sid, seq, kind: EventType::SessionState, payload, ts: 1 });
+            }
+        });
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        ui
+    };
+    let said = |ui: &rune::Runtime<model::App>, what: &str| ui.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(what)));
+    for look in [Look::Mac, Look::Gnome] {
+        // The app can sign it in.
+        let mut ui = scene(look, Some(serde_json::json!({"fix": "codex login", "sign_in": true})));
+        assert!(said(&ui, "Codex is signed out"), "{look:?}: the failure names the login");
+        let (x, y) = ui.find("failed-sign-in").unwrap_or_else(|| panic!("{look:?}: no Sign In on the failed session"));
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        let tab = std::rc::Rc::new(std::cell::Cell::new(None));
+        let t2 = tab.clone();
+        ui.update(move |s, _| t2.set(s.settings));
+        assert_eq!(tab.get(), Some(model::Tab::Agents), "{look:?}: Sign In opens the Agents page");
+
+        // Only the host can: its command, and no button.
+        let ui = scene(look, Some(serde_json::json!({"fix": "codex login", "sign_in": false})));
+        assert!(said(&ui, "Codex is signed out") && said(&ui, "Run `codex login` on the host"), "{look:?}");
+        assert!(ui.find("failed-sign-in").is_none(), "{look:?}");
+
+        // Not a login failure (not installed has a fix too, but no `sign_in`).
+        let ui = scene(look, Some(serde_json::json!({"fix": "npm i -g @openai/codex"})));
+        assert!(said(&ui, "The session failed") && !said(&ui, "signed out"), "{look:?}");
+        assert!(ui.find("failed-sign-in").is_none(), "{look:?}");
+        let ui = scene(look, None);
+        assert!(said(&ui, "The session failed") && ui.find("failed-sign-in").is_none(), "{look:?}");
+    }
+}
+
 fn login_changed(l: AgentLogin) -> bridge::FromHost {
     bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification { jsonrpc: "2.0".into(), method: agenthost_proto::methods::N_AGENT_LOGIN_CHANGED.into(), params: serde_json::to_value(l).unwrap() })
 }
