@@ -74,7 +74,12 @@ struct ApprovalRequestRow: View {
                     Button(a.approveLabel) { answer(pending, approve: true) }
                         .buttonStyle(CapsuleButtonStyle(fill: .accentColor))
                 }
-                .disabled(sending || !model.link.isOnline)
+                .disabled(sending || model.queuedAnswers[pending.approvalId] != nil)
+                if let queued = model.queuedAnswers[pending.approvalId] {
+                    Label(queued ? "Approved · sends when connected" : "Denied · sends when connected", systemImage: "clock")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if let error {
                     Text(error).font(.footnote).foregroundStyle(Palette.red)
                 }
@@ -118,7 +123,12 @@ struct ApprovalRequestRow: View {
                     Button("Approve") { answer(pending, approve: true) }
                         .buttonStyle(CapsuleButtonStyle(fill: .accentColor))
                 }
-                .disabled(sending || !model.link.isOnline)
+                .disabled(sending || model.queuedAnswers[pending.approvalId] != nil)
+                if let queued = model.queuedAnswers[pending.approvalId] {
+                    Label(queued ? "Approved · sends when connected" : "Denied · sends when connected", systemImage: "clock")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if let error {
                     Text(error).font(.footnote).foregroundStyle(Palette.red)
                 }

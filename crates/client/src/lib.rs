@@ -16,6 +16,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 
+/// The size of one piece of an upload, and how many may be unanswered at once.
+const UPLOAD_PIECE_BYTES: usize = 96 * 1024;
+const UPLOAD_WINDOW: usize = 4;
+
 type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>;
 
 /// A connected, greeted client.
@@ -60,12 +64,28 @@ impl Client {
     /// Run the protocol over any line transport (the relay tunnel uses this).
     pub async fn over(
         out: mpsc::Sender<String>,
+        inbound: mpsc::Receiver<String>,
+        client_name: &str,
+    ) -> Result<(Client, mpsc::Receiver<Notification>)> {
+        Self::over_paced(out, inbound, client_name, false).await
+    }
+
+    /// [`Client::over`], and with `delta_ack` the client acknowledges every
+    /// `session.delta` so the host sends streaming text no faster than the
+    /// link carries it (protocol 33; older hosts ignore both the flag and
+    /// the acknowledgements).
+    pub async fn over_paced(
+        out: mpsc::Sender<String>,
         mut inbound: mpsc::Receiver<String>,
         client_name: &str,
+        delta_ack: bool,
     ) -> Result<(Client, mpsc::Receiver<Notification>)> {
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let (ntx, nrx) = mpsc::channel::<Notification>(4096);
         let pend = pending.clone();
+        // Weak: dropping the `Client` must still close the outbound queue
+        // (that is how a tunnel is closed).
+        let ack_out = out.downgrade();
         tokio::spawn(async move {
             while let Some(line) = inbound.recv().await {
                 match Message::parse(&line) {
@@ -77,6 +97,17 @@ impl Client {
                         }
                     }
                     Ok(Message::Notification(n)) => {
+                        if delta_ack && n.method == methods::N_SESSION_DELTA {
+                            // Never wait here: a lost ack only costs the
+                            // host's short fallback wait.
+                            let ack = Notification::new(
+                                methods::N_SESSION_DELTA_ACK,
+                                json!({"session_id": n.params["session_id"]}),
+                            );
+                            if let Some(o) = ack_out.upgrade() {
+                                let _ = o.try_send(Message::Notification(ack).to_json());
+                            }
+                        }
                         if ntx.send(n).await.is_err() {
                             // Nobody listens for notifications; keep serving responses.
                         }
@@ -103,7 +134,7 @@ impl Client {
         let hello: HelloResult = c
             .call(
                 methods::HELLO,
-                json!({"protocol_version": PROTOCOL_VERSION, "client_name": client_name, "client_version": env!("CARGO_PKG_VERSION")}),
+                json!({"protocol_version": PROTOCOL_VERSION, "client_name": client_name, "client_version": env!("CARGO_PKG_VERSION"), "delta_ack": delta_ack}),
             )
             .await?;
         c.hello = hello;
@@ -112,6 +143,20 @@ impl Client {
 
     /// Send a raw request.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let rx = self.start(method, params).await?;
+        rx.await
+            .unwrap_or_else(|_| Err(RpcError::internal("connection closed")))
+    }
+
+    /// Queue a request and return where its answer will arrive, without
+    /// waiting for it. The host answers requests in the order they were
+    /// queued, so several can be on their way at once (one round trip for
+    /// all of them instead of one each).
+    async fn start(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<oneshot::Receiver<Result<Value, RpcError>>, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
@@ -120,8 +165,7 @@ impl Client {
             self.pending.lock().unwrap().remove(&id);
             return Err(RpcError::internal("connection closed"));
         }
-        rx.await
-            .unwrap_or_else(|_| Err(RpcError::internal("connection closed")))
+        Ok(rx)
     }
 
     /// Send a request and decode the result.
@@ -239,22 +283,41 @@ impl Client {
                 json!({"name": name, "size": total, "mime": mime}),
             )
             .await?;
-        let chunk = b.chunk_bytes.clamp(1, UPLOAD_CHUNK_BYTES);
+        // Small pieces, several on their way at once: the link is never
+        // idle waiting for an answer, progress moves steadily, and a slow
+        // link is not asked to carry one huge message before anything counts.
+        let chunk = b.chunk_bytes.clamp(1, UPLOAD_PIECE_BYTES);
+        let mut in_flight = std::collections::VecDeque::new();
         let mut offset = 0usize;
+        let mut done = 0u64;
         progress(0, total);
-        for piece in data.chunks(chunk) {
-            let _: UploadAppendResult = self
-                .call(
-                    methods::UPLOAD_APPEND,
-                    json!({
-                        "upload_id": b.upload_id,
-                        "offset": offset,
-                        "data": base64::engine::general_purpose::STANDARD.encode(piece),
-                    }),
-                )
-                .await?;
-            offset += piece.len();
-            progress(offset as u64, total);
+        let mut pieces = data.chunks(chunk);
+        loop {
+            while in_flight.len() < UPLOAD_WINDOW {
+                let Some(piece) = pieces.next() else { break };
+                let rx = self
+                    .start(
+                        methods::UPLOAD_APPEND,
+                        json!({
+                            "upload_id": b.upload_id,
+                            "offset": offset,
+                            "data": base64::engine::general_purpose::STANDARD.encode(piece),
+                        }),
+                    )
+                    .await
+                    .map_err(|e| anyhow!(e))?;
+                offset += piece.len();
+                in_flight.push_back((rx, piece.len() as u64));
+            }
+            let Some((rx, len)) = in_flight.pop_front() else { break };
+            let v = rx
+                .await
+                .unwrap_or_else(|_| Err(RpcError::internal("connection closed")))
+                .map_err(|e| anyhow!(e))?;
+            let _: UploadAppendResult = serde_json::from_value(v)
+                .map_err(|e| anyhow!("bad response to {}: {e}", methods::UPLOAD_APPEND))?;
+            done += len;
+            progress(done, total);
         }
         self.call(methods::UPLOAD_FINISH, json!({"upload_id": b.upload_id}))
             .await

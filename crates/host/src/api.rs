@@ -13,7 +13,7 @@ use agenthost_proto::methods::{self as m, Capability};
 use agenthost_proto::*;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -117,6 +117,8 @@ struct Conn {
     /// Browser tabs this connection gets the picture of, by tab id.
     browser_tabs: HashMap<String, crate::browser::Attachment>,
     greeted: bool,
+    /// Set when the client paces streaming text (`delta_ack` in `hello`).
+    delta_gate: Option<Arc<DeltaGate>>,
     pending_after: Option<After>,
     /// This connection in `Ctx::presence`.
     presence: u64,
@@ -159,6 +161,7 @@ pub async fn serve_connection(
         terminals: HashMap::new(),
         browser_tabs: HashMap::new(),
         greeted: false,
+        delta_gate: None,
         pending_after: None,
         last_seen_written: None,
     };
@@ -177,6 +180,7 @@ pub async fn serve_connection(
                         if conn.out.send(Message::Response(resp).to_json()).await.is_err() { break; }
                         conn.after_response().await;
                     }
+                    Ok(Message::Notification(n)) => conn.on_notification(n),
                     Ok(_) => {}
                     Err(e) => {
                         let _ = conn.out.send(Message::Response(Response::err(Value::Null, e)).to_json()).await;
@@ -266,6 +270,21 @@ enum After {
 
 
 impl Conn {
+    /// A notification from the client. Only `session.delta_ack` exists, and
+    /// it only releases streaming text this connection is already subscribed
+    /// to, so it needs what `events.subscribe` needs and nothing more.
+    fn on_notification(&mut self, n: Notification) {
+        if !self.greeted
+            || n.method != m::N_SESSION_DELTA_ACK
+            || !self.principal.capabilities.contains(&Capability::Sessions)
+        {
+            return;
+        }
+        if let (Some(gate), Some(sid)) = (&self.delta_gate, n.params["session_id"].as_str()) {
+            gate.ack(sid);
+        }
+    }
+
     async fn notify(&self, method: &str, params: Value) {
         let _ = self
             .out
@@ -323,6 +342,7 @@ impl Conn {
                     .with_data(json!({"min_protocol_version": MIN_PROTOCOL_VERSION, "protocol_version": PROTOCOL_VERSION})));
                 }
                 self.greeted = true;
+                self.delta_gate = hp.delta_ack.then(|| Arc::new(DeltaGate::default()));
                 to_value(HelloResult {
                     host_id: h.ctx.host_id.clone(),
                     host_version: env!("CARGO_PKG_VERSION").into(),
@@ -858,7 +878,7 @@ impl Conn {
     async fn after_response(&mut self) {
         match self.pending_after.take() {
             Some(After::Replay { session_id, after_seq, sub_id }) => {
-                let t = spawn_subscription(self.host.clone(), self.out.clone(), session_id, after_seq);
+                let t = spawn_subscription(self.host.clone(), self.out.clone(), session_id, after_seq, self.delta_gate.clone());
                 self.subs.insert(sub_id, t);
             }
             Some(After::Terminal { terminal_id, offset }) => {
@@ -918,18 +938,119 @@ impl Conn {
     }
 }
 
+/// Paces `session.delta` for one connection whose client acknowledges them
+/// (protocol 33). Per session: how many deltas are on their way to the
+/// client. While any are, later chunks are merged on the host instead of
+/// queued behind them, so a slow link gets one current batch per round trip
+/// rather than a growing backlog of stale text. Durable events are never
+/// held or dropped: only this ephemeral text is.
+#[derive(Default)]
+struct DeltaGate {
+    in_flight: std::sync::Mutex<HashMap<String, u32>>,
+    changed: tokio::sync::Notify,
+}
+
+/// A client that stops acknowledging (a bug, a lost ack) must not freeze the
+/// text: after this long the next batch goes anyway.
+const DELTA_ACK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Merged text waiting for an ack is bounded: past this the oldest is dropped
+/// (the coalesced event that follows carries the whole message anyway).
+const DELTA_HELD_MAX: usize = 256 * 1024;
+
+impl DeltaGate {
+    fn ack(&self, session_id: &str) {
+        let mut m = self.in_flight.lock().unwrap();
+        // Acks for sessions with nothing in flight are ignored, so a client
+        // cannot grow this map: entries exist only for live subscriptions.
+        if let Some(n) = m.get_mut(session_id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                self.changed.notify_waiters();
+            }
+        }
+    }
+    fn clear(&self, session_id: &str) -> bool {
+        self.in_flight.lock().unwrap().get(session_id).copied().unwrap_or(0) == 0
+    }
+    fn sent(&self, session_id: &str, n: u32) {
+        self.in_flight.lock().unwrap().insert(session_id.to_string(), n);
+    }
+    fn forget(&self, session_id: &str) {
+        self.in_flight.lock().unwrap().remove(session_id);
+    }
+}
+
+/// Streaming text held back for a paced client, merged by stream.
+#[derive(Default)]
+struct HeldDeltas {
+    held: VecDeque<SessionDelta>,
+    bytes: usize,
+}
+
+impl HeldDeltas {
+    fn push(&mut self, d: SessionDelta) {
+        self.bytes += d.text.len();
+        match self.held.back_mut() {
+            Some(last) if last.kind == d.kind && last.side_id == d.side_id => last.text.push_str(&d.text),
+            _ => self.held.push_back(d),
+        }
+        while self.bytes > DELTA_HELD_MAX && self.held.len() > 1 {
+            if let Some(old) = self.held.pop_front() {
+                self.bytes -= old.text.len();
+            }
+        }
+    }
+    /// A stored event supersedes the streaming text before it, exactly as
+    /// clients clear theirs: sending that text after the event would show a
+    /// finished message as still being written.
+    fn superseded_by(&mut self, e: &Event) {
+        match e.kind {
+            EventType::AgentMessage
+            | EventType::AgentThought
+            | EventType::ToolCall
+            | EventType::TurnEnd
+            | EventType::SessionRewound => self.held.retain(|d| d.side_id.is_some()),
+            EventType::SideMessage | EventType::SideEnd => {
+                let side = e.payload["side_id"].as_str();
+                self.held.retain(|d| d.side_id.as_deref() != side || side.is_none());
+            }
+            _ => return,
+        }
+        self.bytes = self.held.iter().map(|d| d.text.len()).sum();
+    }
+    fn take(&mut self) -> Vec<SessionDelta> {
+        self.bytes = 0;
+        self.held.drain(..).collect()
+    }
+    fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+}
+
 /// Replay stored events after `after_seq`, then stream live ones, with no
 /// gaps and no duplicates: subscribe to the bus first, read the store, then
 /// forward only events newer than the last one sent, re-reading the store
-/// whenever a gap appears or the bus overflows.
+/// whenever a gap appears or the bus overflows. Streaming text goes as it
+/// comes, or, with a `gate`, one acknowledged batch at a time.
 fn spawn_subscription(
     host: Arc<Host>,
     out: mpsc::Sender<String>,
     session_id: String,
     after_seq: i64,
+    gate: Option<Arc<DeltaGate>>,
 ) -> JoinHandle<()> {
+    /// Removes the session from the gate when the subscription ends.
+    struct Forget(Option<Arc<DeltaGate>>, String);
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            if let Some(g) = &self.0 {
+                g.forget(&self.1);
+            }
+        }
+    }
     let mut rx = host.ctx.bus.subscribe();
     tokio::spawn(async move {
+        let _forget = Forget(gate.clone(), session_id.clone());
         let send_event = |e: &Event| {
             Message::Notification(Notification::new(
                 m::N_EVENT,
@@ -937,7 +1058,12 @@ fn spawn_subscription(
             ))
             .to_json()
         };
+        let send_delta = |d: &SessionDelta| {
+            Message::Notification(Notification::new(m::N_SESSION_DELTA, serde_json::to_value(d).unwrap())).to_json()
+        };
         let mut last = after_seq;
+        let mut held = HeldDeltas::default();
+        let mut sent_at = tokio::time::Instant::now();
         // Replay in pages.
         macro_rules! catch_up {
             () => {
@@ -948,6 +1074,7 @@ fn spawn_subscription(
                     };
                     let n = page.len();
                     for e in &page {
+                        held.superseded_by(e);
                         if out.send(send_event(e)).await.is_err() {
                             return;
                         }
@@ -961,9 +1088,33 @@ fn spawn_subscription(
         }
         catch_up!();
         loop {
-            match rx.recv().await {
+            // With text held: wake when the client acknowledges, or after
+            // DELTA_ACK_WAIT. Registered before the check, so no ack is missed.
+            let acked = gate.as_ref().map(|g| g.changed.notified());
+            tokio::pin!(acked);
+            if let Some(g) = &gate {
+                if !held.is_empty() && (g.clear(&session_id) || sent_at.elapsed() >= DELTA_ACK_WAIT) {
+                    let batch = held.take();
+                    g.sent(&session_id, batch.len() as u32);
+                    sent_at = tokio::time::Instant::now();
+                    for d in &batch {
+                        if out.send(send_delta(d)).await.is_err() {
+                            return;
+                        }
+                    }
+                    continue;
+                }
+            }
+            let waiting = gate.is_some() && !held.is_empty();
+            let msg = tokio::select! {
+                m = rx.recv() => m,
+                _ = async { acked.as_pin_mut().unwrap().await }, if waiting => continue,
+                _ = tokio::time::sleep_until(sent_at + DELTA_ACK_WAIT), if waiting => continue,
+            };
+            match msg {
                 Ok(BusMsg::Event(e)) if e.session_id == session_id => {
                     if e.seq == last + 1 {
+                        held.superseded_by(&e);
                         if out.send(send_event(&e)).await.is_err() {
                             return;
                         }
@@ -973,9 +1124,9 @@ fn spawn_subscription(
                     }
                 }
                 Ok(BusMsg::Delta(d)) if d.session_id == session_id => {
-                    let n =
-                        Notification::new(m::N_SESSION_DELTA, serde_json::to_value(&d).unwrap());
-                    if out.send(Message::Notification(n).to_json()).await.is_err() {
+                    if gate.is_some() {
+                        held.push(d);
+                    } else if out.send(send_delta(&d)).await.is_err() {
                         return;
                     }
                 }
@@ -1307,5 +1458,73 @@ mod tests {
         }
         assert!(custom_host(&"a".repeat(254)).is_err());
         assert!(custom_hosts(&["ok.example".into(), "*".into()]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod delta_pacing_tests {
+    use super::*;
+
+    fn d(kind: EventType, side: Option<&str>, text: &str) -> SessionDelta {
+        SessionDelta { session_id: "s".into(), kind, text: text.into(), side_id: side.map(str::to_string) }
+    }
+    fn ev(kind: EventType, payload: Value) -> Event {
+        Event { session_id: "s".into(), seq: 1, kind, payload, ts: 0 }
+    }
+
+    #[test]
+    fn held_text_merges_per_stream_and_keeps_order() {
+        let mut h = HeldDeltas::default();
+        h.push(d(EventType::AgentThought, None, "th"));
+        h.push(d(EventType::AgentThought, None, "ink"));
+        h.push(d(EventType::AgentMessage, None, "he"));
+        h.push(d(EventType::AgentMessage, None, "llo"));
+        let out = h.take();
+        assert_eq!(out.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(), ["think", "hello"]);
+        assert!(h.is_empty());
+    }
+
+    #[test]
+    fn a_stored_event_drops_the_text_it_supersedes() {
+        let mut h = HeldDeltas::default();
+        h.push(d(EventType::AgentMessage, None, "main"));
+        h.push(d(EventType::SideMessage, Some("side_1"), "one"));
+        h.push(d(EventType::SideMessage, Some("side_2"), "two"));
+        // The finished main message: side conversations keep streaming.
+        h.superseded_by(&ev(EventType::AgentMessage, json!({"text": "main"})));
+        // One side conversation's finished answer: only its text goes.
+        h.superseded_by(&ev(EventType::SideMessage, json!({"side_id": "side_1"})));
+        let out = h.take();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].side_id.as_deref(), Some("side_2"));
+        // Events that end no stream leave held text alone.
+        h.push(d(EventType::AgentMessage, None, "x"));
+        h.superseded_by(&ev(EventType::SessionState, json!({"state": "running"})));
+        assert!(!h.is_empty());
+    }
+
+    #[test]
+    fn held_text_is_bounded() {
+        let mut h = HeldDeltas::default();
+        let big = "x".repeat(DELTA_HELD_MAX / 2 + 1);
+        h.push(d(EventType::AgentThought, None, &big));
+        h.push(d(EventType::AgentMessage, None, &big));
+        h.push(d(EventType::AgentThought, None, &big));
+        assert!(h.bytes <= DELTA_HELD_MAX + big.len());
+        assert!(h.held.len() < 3);
+    }
+
+    #[test]
+    fn acks_only_count_for_sessions_with_text_in_flight() {
+        let g = DeltaGate::default();
+        g.ack("unknown");
+        assert!(g.in_flight.lock().unwrap().is_empty());
+        g.sent("s", 2);
+        assert!(!g.clear("s"));
+        g.ack("s");
+        assert!(!g.clear("s"));
+        g.ack("s");
+        g.ack("s");
+        assert!(g.clear("s"));
     }
 }

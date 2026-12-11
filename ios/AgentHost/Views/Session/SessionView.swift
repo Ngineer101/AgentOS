@@ -87,6 +87,9 @@ private struct SessionScreen: View {
     private var isTerminal: Bool { SessionStateName.isTerminal(session?.state ?? "") }
     private var isBusy: Bool { SessionStateName.isBusy(session?.state ?? "") }
     private var canPrompt: Bool { model.link.isOnline && !isTerminal }
+    /// Writing and sending need no connection: a message sent without one
+    /// waits on the phone and goes as soon as the host is reached.
+    private var canWrite: Bool { !isTerminal }
     private var sides: [SideConversation] { model.sideConversations(sessionId) }
 
     /// "Working…" under the transcript while the agent is quiet (nil while
@@ -610,7 +613,7 @@ private struct SessionScreen: View {
                 text: $draft,
                 isFocused: $promptFocused,
                 placeholder: placeholder,
-                isEnabled: canPrompt,
+                isEnabled: canWrite,
                 insets: UIEdgeInsets(top: (hasChips || isEditing) ? 6 : 13, left: 16, bottom: 6, right: 16),
                 tokenPrefix: commandToken,
                 onPasteItems: canAttach ? { providers in
@@ -628,7 +631,7 @@ private struct SessionScreen: View {
         .overlay(shape.strokeBorder(isEditing ? Color.accentColor.opacity(0.55) : Color.white.opacity(0.1), lineWidth: isEditing ? 1 : 0.5))
         .contentShape(shape)
         .onTapGesture {
-            if canPrompt { promptFocused = true }
+            if canWrite { promptFocused = true }
         }
     }
 
@@ -789,7 +792,10 @@ private struct SessionScreen: View {
     }
 
     private var canSend: Bool {
-        guard canPrompt else { return false }
+        guard canWrite else { return false }
+        // A side question or an edit is answered by the host at once: those
+        // wait for the connection instead of being queued.
+        if sideQuestion != nil || editingPrompt != nil, !model.link.isOnline { return false }
         if let q = sideQuestion { return !q.isEmpty }
         guard !composer.isUploading else { return false }
         return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !composer.ready.isEmpty

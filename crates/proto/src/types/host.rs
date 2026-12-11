@@ -61,6 +61,13 @@ pub struct HelloParams {
     pub client_name: Option<String>,
     #[serde(default)]
     pub client_version: Option<String>,
+    /// The client acknowledges every `session.delta` with a
+    /// `session.delta_ack` notification (protocol 33). The host then keeps at
+    /// most one batch of streaming text in flight per session and merges
+    /// what arrives meanwhile, so a slow link shows current text instead of
+    /// falling behind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delta_ack: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -104,7 +104,10 @@ pub use usage::*;
 /// harness-aware MCP delivery mode (`Connector::delivery_mode`).
 /// 32: provider quota and rate-limit windows (`usage.quotas`) across Claude,
 /// Codex, Antigravity/Gemini and local daily/weekly activity.
-pub const PROTOCOL_VERSION: u32 = 32;
+/// 33: streaming text paced by the client (`delta_ack` in `hello`, the
+/// `session.delta_ack` notification): one batch of `session.delta` in flight
+/// per session, the rest merged, so a slow link never queues stale text.
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

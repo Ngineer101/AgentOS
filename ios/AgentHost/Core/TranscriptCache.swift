@@ -9,6 +9,11 @@ struct CachedState: Codable {
     /// Sessions the user opened; re-subscribed after every reconnect.
     var watched: [String]
     var savedAt: Date
+    /// Messages sent but not yet acknowledged by the host, so closing the
+    /// app (or iOS ending it) loses none. Absent in older caches.
+    var outbox: [OutgoingPrompt]? = nil
+    /// Unsent text in each session's composer. Absent in older caches.
+    var drafts: [String: String]? = nil
 }
 
 /// Local cache in Application Support, written with

@@ -91,7 +91,7 @@ impl std::error::Error for Closed {}
 
 async fn next_text(ws: &mut Ws) -> Result<Value> {
     loop {
-        match tokio::time::timeout(Duration::from_secs(20), ws.next())
+        match tokio::time::timeout(STEP_TIMEOUT, ws.next())
             .await
             .map_err(|_| anyhow!("relay timed out"))?
         {
@@ -136,10 +136,20 @@ fn ensure_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+/// How long reaching the relay (DNS, TCP, TLS, the WebSocket upgrade) may
+/// take. Without a limit a network that swallows packets holds a connect for
+/// the operating system's TCP timeout, over a minute; failing sooner lets the
+/// app try again, often on a path that works.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long each later step of opening a tunnel may take (the relay's
+/// challenge and `ready`, the host's handshake answer, `hello`).
+const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+
 async fn open(url: &str) -> Result<(Ws, String)> {
     ensure_crypto_provider();
-    let (mut ws, _) = tokio_tungstenite::connect_async(url)
+    let (mut ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
         .await
+        .map_err(|_| anyhow!("timed out reaching the relay"))?
         .with_context(|| format!("connect to relay {url}"))?;
     let ch = next_text(&mut ws).await?;
     let nonce = ch["nonce"]
@@ -224,7 +234,7 @@ fn keepalive() -> (Duration, Duration) {
                 Duration::from_millis(b.trim().parse().ok()?),
             ))
         })
-        .unwrap_or((Duration::from_secs(15), Duration::from_secs(40)))
+        .unwrap_or((Duration::from_secs(8), Duration::from_secs(20)))
 }
 
 /// Relay authentication and the `Noise_IK` handshake: an open tunnel.
@@ -245,7 +255,7 @@ async fn open_tunnel(state: &DeviceState) -> Result<(Ws, tunnel::Transport)> {
     await_ready(&mut ws).await?;
     let mut hs = Handshake::connect_initiator(&noise, &host_key)?;
     ws.send(WsMsg::Binary(hs.write(&[])?)).await?;
-    hs.read(&next_binary(&mut ws, Duration::from_secs(20)).await?)?;
+    hs.read(&next_binary(&mut ws, STEP_TIMEOUT).await?)?;
     Ok((ws, hs.into_transport()?))
 }
 
@@ -324,7 +334,14 @@ pub async fn connect(
         };
         let _ = closed_tx.send(Some(reason));
     });
-    let (c, n) = Client::over(out_tx, in_rx, "agenthost-cli-remote").await?;
+    // `hello` is the first round trip on the new tunnel: bound it like the
+    // steps before it, so a link that died mid-connect fails fast too.
+    let (c, n) = tokio::time::timeout(
+        STEP_TIMEOUT,
+        Client::over_paced(out_tx, in_rx, "agenthost-cli-remote", true),
+    )
+    .await
+    .map_err(|_| anyhow!("timed out waiting for the host"))??;
     Ok((c, n, closed_rx))
 }
 

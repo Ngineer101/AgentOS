@@ -45,13 +45,16 @@ enum LinkState: Equatable {
 
 /// A prompt the user sent that the host has not acknowledged yet. The same
 /// `promptId` is reused on every retry, so the host records it once.
-struct OutgoingPrompt: Identifiable, Equatable {
+struct OutgoingPrompt: Identifiable, Equatable, Codable {
     var id: String
     var sessionId: String
     var text: String
     /// Already uploaded; sent by id with the prompt.
     var attachments: [AttachmentInfo] = []
     var failure: String?
+    /// When the user sent it. A message found in the cache long after is
+    /// not sent on its own (see `AppModel.loadCache`).
+    var queuedAt: Date? = nil
 }
 
 struct SessionGroup: Identifiable {
@@ -133,9 +136,17 @@ final class AppModel: ObservableObject {
     @Published private(set) var transcripts: [String: Transcript] = [:]
     @Published private(set) var streaming: [String: StreamingText] = [:]
     @Published private(set) var outbox: [OutgoingPrompt] = []
+    /// Answers to approvals given without a connection, by approval id
+    /// (true: approve). Sent first thing on the next connection, unless the
+    /// request has expired by then. Memory only: an answer never outlives
+    /// this run of the app.
+    @Published private(set) var queuedAnswers: [String: Bool] = [:]
     /// Unsent text in each session's composer, kept while you look at
-    /// another session. Not published: only the session's own view reads it.
-    var drafts: [String: String] = [:]
+    /// another session and across launches (in the cache, with the
+    /// transcripts). Not published: only the session's own view reads it.
+    var drafts: [String: String] = [:] {
+        didSet { if drafts != oldValue { scheduleSave() } }
+    }
     /// Each session's composer attachments (pasted screenshots, photos,
     /// files) for the same reason; uploads still running carry on.
     private var composers: [String: ComposerModel] = [:]
@@ -220,6 +231,10 @@ final class AppModel: ObservableObject {
     private var saveTask: Task<Void, Never>?
     private var dirtyTranscripts: Set<String> = []
     private var pathMonitor: NWPathMonitor?
+    /// Keeps the app running, and so the connection open, for a moment after
+    /// it leaves the screen (see `enterBackground`).
+    private var backgroundHold: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundHoldTimer: Task<Void, Never>?
     private var networkAvailable = true
     /// The network interface in use (Wi-Fi, cellular), to notice a switch.
     private var networkInterface: NWInterface.InterfaceType?
@@ -501,23 +516,67 @@ final class AppModel: ObservableObject {
         requireUnlock = on
     }
 
-    /// The app went to the background: lock when Face ID is required,
-    /// otherwise just drop the connection (it is reopened on return).
+    /// How long the connection stays open after the app leaves the screen.
+    private static let backgroundHoldSeconds: UInt64 = 20
+
+    /// The app went to the background: lock at once when Face ID is
+    /// required. Otherwise keep the connection for a moment, so a glance at
+    /// another app doesn't cost a whole reconnect and a message on its way
+    /// still gets there; then drop it (it is reopened on return).
     func enterBackground() {
         if isDemo { return }
         if requireUnlock {
             lock()
         } else if phase == .ready {
             saveNow()
-            stopConnection()
+            holdConnectionBriefly()
         }
     }
 
-    /// Back in the foreground without a lock: reconnect.
+    private func holdConnectionBriefly() {
+        guard backgroundHold == .invalid else { return }
+        backgroundHold = UIApplication.shared.beginBackgroundTask(withName: "agenthost.link") { [weak self] in
+            // iOS is about to suspend the app (called on the main thread).
+            MainActor.assumeIsolated { self?.endBackgroundHold(stop: true) }
+        }
+        guard backgroundHold != .invalid else {
+            // iOS gives no time in the background: as before.
+            stopConnection()
+            return
+        }
+        backgroundHoldTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.backgroundHoldSeconds * 1_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.backgroundHoldTimer = nil
+            self.endBackgroundHold(stop: true)
+        }
+    }
+
+    private func endBackgroundHold(stop: Bool) {
+        backgroundHoldTimer?.cancel()
+        backgroundHoldTimer = nil
+        if stop, phase == .ready {
+            saveNow()
+            stopConnection()
+        }
+        if backgroundHold != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundHold)
+            backgroundHold = .invalid
+        }
+    }
+
+    /// Back in the foreground without a lock: carry on with the connection
+    /// if it was kept, otherwise reconnect at once (no waiting out a retry
+    /// delay that started in the background).
     func enterForeground() {
         if isDemo { return }
+        endBackgroundHold(stop: false)
         guard phase == .ready else { return }
-        connect()
+        if link.isOnline, client?.isConnected() == true {
+            // Kept through the background: nothing to do.
+        } else if link != .connecting {
+            retryNow()
+        }
         Task { await refreshPushAuthorization() }
         if let sid = visibleSessionId { removeDeliveredNotifications(sessionId: sid) }
     }
@@ -594,6 +653,8 @@ final class AppModel: ObservableObject {
 
     private func clearContent() {
         saveTask?.cancel()
+        saveTask = nil
+        queuedAnswers = [:]
         drafts = [:]
         for c in composers.values { c.clear() }
         composers = [:]
@@ -704,10 +765,11 @@ final class AppModel: ObservableObject {
     private func scheduleReconnect() {
         guard phase == .ready, connectTask == nil else { return }
         attempt += 1
-        // 1, 2, 4, 8, 16, 30, 30… seconds, with jitter. While the host is
-        // offline (restarting, asleep) keep checking every few seconds so the
-        // app is back within moments of it.
-        let cap = link == .hostOffline ? 4.0 : 30.0
+        // 1, 2, 4, 8, 10, 10… seconds, with jitter: on a connection that
+        // comes and goes, a long wait is usually spent on a network that is
+        // already back. While the host is offline (restarting, asleep) keep
+        // checking every few seconds so the app is back within moments of it.
+        let cap = link == .hostOffline ? 4.0 : 10.0
         let base = min(cap, pow(2.0, Double(max(0, attempt - 1))))
         let delay = base * Double.random(in: 0.8...1.2)
         connectTask = Task { [weak self] in
@@ -772,17 +834,40 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Snapshot everything, re-subscribe, and resend unacknowledged prompts.
+    /// Send what the user is waiting on, snapshot everything and
+    /// re-subscribe, all at once. The host answers requests in the order
+    /// they were sent, so queued answers and messages go first and the whole
+    /// catch-up costs about one round trip instead of one per request.
     private func didConnect() async {
-        await refreshAll()
-        let live = sessions.filter { !SessionStateName.isTerminal($0.state) }.map(\.sessionId)
-        for sid in watched.union(live) {
-            await subscribe(sid)
+        let known = watched.union(liveSessionIds())
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.sendQueued() }
+            group.addTask { await self.refreshAll() }
+            for sid in known {
+                group.addTask { await self.subscribe(sid) }
+            }
         }
+        // Sessions the snapshot brought that the cache didn't have.
+        let fresh = liveSessionIds().subtracting(known)
+        await withTaskGroup(of: Void.self) { group in
+            for sid in fresh {
+                group.addTask { await self.subscribe(sid) }
+            }
+        }
+        await didConnectPush()
+    }
+
+    private func liveSessionIds() -> Set<String> {
+        Set(sessions.filter { !SessionStateName.isTerminal($0.state) }.map(\.sessionId))
+    }
+
+    /// Answers and messages that waited for a connection, in the order they
+    /// were given (messages to one session must arrive in order).
+    private func sendQueued() async {
+        await sendQueuedAnswers()
         for p in outbox where p.failure == nil {
             await deliver(p)
         }
-        await didConnectPush()
     }
 
     // MARK: Projects
@@ -819,42 +904,55 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Everything the app shows, asked for in one burst (not one request
+    /// after another: on a slow link each wait is a whole round trip).
     func refreshAll() async {
         guard link.isOnline else { return }
-        await refreshHostInfo()
-        if let ws: [WorkspaceInfo] = try? await call(RPC.workspaceList, [:]) {
-            workspaces = ws
+        let hasArchived = archivedSessions != nil
+        let hasAutomations = automations != nil
+        let hasNotes = notes != nil
+        let hasMemories = !memoryPages.isEmpty
+        await withTaskGroup(of: Void.self) { group in
+            // The session list first: it is what the first screen shows.
+            group.addTask { await self.refreshSessions() }
+            group.addTask { await self.refreshApprovals() }
+            group.addTask { await self.refreshHostInfo() }
+            group.addTask { await self.refreshWorkspaces() }
+            group.addTask { await self.refreshDeviceName() }
+            group.addTask { await self.refreshScreen() }
+            group.addTask { await self.refreshPushStatus() }
+            group.addTask { await self.refreshConnectors() }
+            if hasArchived { group.addTask { await self.refreshArchived() } }
+            if hasAutomations { group.addTask { await self.refreshAutomations() } }
+            if hasNotes { group.addTask { await self.refreshNotes() } }
+            if hasMemories { group.addTask { await self.refreshMemories() } }
         }
+        // Last and on its own: the host may ask the providers over the
+        // network for this, and it answers requests in order.
+        if usageQuotas != nil {
+            await refreshUsageQuotas(force: false)
+        }
+        scheduleSave()
+    }
+
+    private func refreshSessions() async {
         if let list: [SessionInfo] = try? await call(RPC.sessionList, ["watch": true]) {
             sessions = list.filter { !$0.isArchived }
         }
-        if archivedSessions != nil {
-            await refreshArchived()
-        }
+    }
+
+    private func refreshDeviceName() async {
         if let devices: [DeviceModel] = try? await call(RPC.deviceList, [:]),
            let me = devices.first(where: { $0.deviceId == credentials?.deviceId }) {
             deviceName = me.name
         }
-        await refreshApprovals()
-        await refreshScreen()
-        await refreshPushStatus()
-        if automations != nil {
-            await refreshAutomations()
-        }
-        if notes != nil {
-            await refreshNotes()
-        }
-        if !memoryPages.isEmpty {
-            await refreshMemories()
-        }
-        if usageQuotas != nil {
-            await refreshUsageQuotas(force: false)
-        }
+    }
+
+    private func refreshConnectors() async {
         if let list: [ConnectorInfo] = try? await call(RPC.connectorList, [:]) {
             connectors = list
             iconCache = [:]
         }
-        scheduleSave()
     }
 
     /// Load the archived sessions (Settings → Archived Sessions).
@@ -1005,21 +1103,26 @@ final class AppModel: ObservableObject {
             id: UUID().uuidString.lowercased(),
             sessionId: sessionId,
             text: trimmed,
-            attachments: attachments
+            attachments: attachments,
+            queuedAt: Date()
         )
         outbox.append(p)
+        scheduleSave()
         Task { await deliver(p) }
     }
 
     func retryPrompt(_ id: String) {
         guard let i = outbox.firstIndex(where: { $0.id == id }) else { return }
         outbox[i].failure = nil
+        outbox[i].queuedAt = Date()
         let p = outbox[i]
+        scheduleSave()
         Task { await deliver(p) }
     }
 
     func discardPrompt(_ id: String) {
         outbox.removeAll { $0.id == id }
+        scheduleSave()
     }
 
     /// Send (or resend) one prompt with its fixed prompt id. Transport errors
@@ -1044,9 +1147,11 @@ final class AppModel: ObservableObject {
             let _: PromptResultModel = try await call(RPC.sessionPrompt, params)
             // Accepted now or earlier (accepted == false): either way, recorded once.
             outbox.removeAll { $0.id == p.id }
+            scheduleSave()
         } catch let e as AgentHostError {
             if case .Rpc = e, let i = outbox.firstIndex(where: { $0.id == p.id }) {
                 outbox[i].failure = e.userMessage
+                scheduleSave()
             }
         } catch {}
     }
@@ -1422,11 +1527,39 @@ final class AppModel: ObservableObject {
             return
         }
         #endif
+        guard link.isOnline else {
+            // No connection: keep the answer and send it first thing on the
+            // next one. The request stays listed, marked as answered.
+            queuedAnswers[approvalId] = approve
+            return
+        }
         try await send(
             RPC.approvalRespond,
             ["approval_id": approvalId, "decision": approve ? "approve" : "deny"]
         )
         approvals.removeAll { $0.approvalId == approvalId }
+    }
+
+    /// Send the answers given without a connection. One whose request has
+    /// expired, or is no longer in the list, is dropped unsent: the host
+    /// decides what is still open, and the fresh list shows it. An answer
+    /// that could not be sent stays for the next connection.
+    private func sendQueuedAnswers() async {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        for (id, approve) in queuedAnswers {
+            guard let a = approvals.first(where: { $0.approvalId == id }), a.expiresAt > now else {
+                queuedAnswers[id] = nil
+                continue
+            }
+            do {
+                try await send(RPC.approvalRespond, ["approval_id": id, "decision": approve ? "approve" : "deny"])
+                queuedAnswers[id] = nil
+                approvals.removeAll { $0.approvalId == id }
+            } catch let e as AgentHostError {
+                // The host refused (answered elsewhere, expired): done with it.
+                if case .Rpc = e { queuedAnswers[id] = nil }
+            } catch {}
+        }
     }
 
     // MARK: Notifications
@@ -1548,6 +1681,7 @@ final class AppModel: ObservableObject {
         case EventKind.approvalResolved:
             if let id = e.payload["approval_id"].string {
                 approvals.removeAll { $0.approvalId == id }
+                queuedAnswers[id] = nil
             }
         case EventKind.sessionState:
             if let state = e.payload["state"].string,
@@ -1590,6 +1724,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Cache
 
+    /// How long after it was written a cached message still goes by itself.
+    private static let outboxAutoSendSeconds: TimeInterval = 15 * 60
+
     private func loadCache() {
         if let s = TranscriptCache.loadState() {
             hostInfo = s.hostInfo
@@ -1598,6 +1735,17 @@ final class AppModel: ObservableObject {
             deviceName = s.deviceName
             watched = Set(s.watched)
             cachedAt = s.savedAt
+            drafts = s.drafts ?? [:]
+            // A message that has waited this long is not sent behind the
+            // user's back: it is shown as not sent, to retry or discard.
+            let recent = Date().addingTimeInterval(-Self.outboxAutoSendSeconds)
+            outbox = (s.outbox ?? []).map { p in
+                var p = p
+                if p.failure == nil, (p.queuedAt ?? .distantPast) < recent {
+                    p.failure = "Not sent"
+                }
+                return p
+            }
         }
         transcripts = TranscriptCache.loadTranscripts()
     }
@@ -1621,7 +1769,9 @@ final class AppModel: ObservableObject {
             sessions: sessions,
             deviceName: deviceName,
             watched: Array(watched),
-            savedAt: now
+            savedAt: now,
+            outbox: outbox,
+            drafts: drafts
         ))
         for sid in dirtyTranscripts {
             if let t = transcripts[sid] { TranscriptCache.saveTranscript(t) }

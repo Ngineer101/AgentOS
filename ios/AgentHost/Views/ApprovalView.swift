@@ -110,6 +110,12 @@ struct ApprovalView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if let queued = model.queuedAnswers[approvalId] {
+                    Section {
+                        Label(queued ? "Approved. Sends when connected." : "Denied. Sends when connected.", systemImage: "clock")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if let error {
                     Section {
                         Text(error).foregroundStyle(.red)
@@ -136,7 +142,7 @@ struct ApprovalView: View {
                         .buttonStyle(CapsuleButtonStyle(fill: .accentColor, height: 50))
                         .disabled(initial.desktopOnly)
                 }
-                .disabled(sending || current == nil || !model.link.isOnline)
+                .disabled(sending || current == nil || model.queuedAnswers[approvalId] != nil)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
             }

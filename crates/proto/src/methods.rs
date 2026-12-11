@@ -309,6 +309,10 @@ pub const N_AGENT_LOGIN_CHANGED: &str = "agent.login_changed";
 pub const N_EVENT: &str = "event";
 /// An ephemeral streaming chunk that will be coalesced into a later event.
 pub const N_SESSION_DELTA: &str = "session.delta";
+/// Client → host notification: one `session.delta` arrived (protocol 33,
+/// only from clients that said `delta_ack` in `hello`). Params:
+/// `{"session_id": …}`.
+pub const N_SESSION_DELTA_ACK: &str = "session.delta_ack";
 /// A session was created or changed; params are a [`crate::Session`].
 pub const N_SESSION_CHANGED: &str = "session.changed";
 /// A pairing handshake finished and waits for confirmation on the desktop.
