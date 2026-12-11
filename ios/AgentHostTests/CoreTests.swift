@@ -225,4 +225,26 @@ final class CoreTests: XCTestCase {
         }
         XCTAssertEqual(replyTexts, ["reply 1", "good reply"])
     }
+
+    func testQuotaFormattingHelpers() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let shortWin = QuotaWindowModel(
+            id: "five_hour",
+            label: "5-hour",
+            windowMinutes: 300,
+            usedPct: 37.5,
+            resetsAt: Int64(now.timeIntervalSince1970 * 1000) + (2 * 3600 + 15 * 60) * 1000
+        )
+        XCTAssertTrue(shortWin.isShortTerm)
+        XCTAssertEqual(shortWin.remainingPct, 62.5)
+        XCTAssertTrue(resetText(for: shortWin, now: now).hasPrefix("Resets in 2h 15m"))
+
+        let idleWin = QuotaWindowModel(id: "5h", label: "5-hour", windowMinutes: 300, usedPct: 0, resetsAt: nil)
+        XCTAssertEqual(resetText(for: idleWin, now: now), "Window starts on next request")
+
+        XCTAssertEqual(formatCompactTokens(850), "850")
+        XCTAssertEqual(formatCompactTokens(14_200), "14.2K")
+        XCTAssertEqual(formatCompactTokens(250_000), "250K")
+        XCTAssertEqual(formatCompactTokens(1_920_000), "1.9M")
+    }
 }

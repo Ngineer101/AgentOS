@@ -582,3 +582,119 @@ pub struct SessionUsageDetail {
     #[serde(default)]
     pub internals: SessionInternals,
 }
+
+/// Parameters for `usage.quotas` (protocol 32).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UsageQuotasParams {
+    /// Bypass the host's short response cache and re-query providers now
+    /// (subject to a per-provider refresh cooldown so repeated pulls don't
+    /// trigger upstream rate limits).
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// How a provider's quota snapshot was obtained.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaSource {
+    /// Queried live from the provider's usage endpoint or CLI.
+    Live,
+    /// Read from the provider's local session logs (e.g. Codex rollout JSONL).
+    LocalLog,
+    /// No live quota API exists for this provider; local host activity only.
+    LocalUsage,
+    /// Provider is logged in but live quota lookup is currently unavailable.
+    #[default]
+    Unavailable,
+}
+
+/// One rolling or fixed quota window (e.g. 5-hour session window, 7-day weekly
+/// window, or a model-specific bucket).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QuotaWindow {
+    /// Stable identifier within the provider (e.g. `"five_hour"`, `"seven_day"`).
+    pub id: String,
+    /// Human-readable label shown on mobile (e.g. `"5-hour"`, `"Weekly"`).
+    pub label: String,
+    /// Optional model group or tier subtitle (e.g. `"Gemini Models"`, `"Sonnet"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Window duration in minutes when known (`300` = 5h, `1440` = 24h, `10080` = 7d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<u32>,
+    /// Percentage used in `0.0..=100.0`.
+    pub used_pct: f64,
+    /// Epoch milliseconds when this window resets (omitted if uninitialized/unknown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<i64>,
+}
+
+/// Optional extra/overage credit pool (e.g. Claude Extra Usage or Codex Credits).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QuotaCredits {
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_pct: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<i64>,
+}
+
+/// Host-recorded local activity for one login over the last 24h and 7d.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LocalQuotaActivity {
+    pub daily_tokens: u64,
+    pub weekly_tokens: u64,
+    pub daily_cost_usd: f64,
+    pub weekly_cost_usd: f64,
+    pub billing: BillingKind,
+}
+
+/// Quota snapshot for one logged-in agent account (default login or named profile).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProviderQuota {
+    /// Stable key (`agent` for default login, or `profile_id` for a profile).
+    pub id: String,
+    pub agent: AgentKind,
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
+    /// Subscription tier/plan when known (e.g. `"Max"`, `"Pro"`, `"Plus"`, `"Team"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    pub source: QuotaSource,
+    /// True when served from cache after a refresh failure or stale local log.
+    #[serde(default)]
+    pub stale: bool,
+    /// Quota windows ordered from shortest to longest, then model-specific.
+    #[serde(default)]
+    pub windows: Vec<QuotaWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<QuotaCredits>,
+    /// Local host-tracked 24h & 7d tokens/spend for this login.
+    #[serde(default)]
+    pub local: LocalQuotaActivity,
+    /// Epoch ms when this snapshot was measured.
+    pub fetched_at: i64,
+    /// Short user-facing note if live lookup failed or isn't supported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Complete payload returned by `usage.quotas` (protocol 32).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct UsageQuotasReport {
+    #[serde(default)]
+    pub providers: Vec<ProviderQuota>,
+    pub fetched_at: i64,
+    /// True when served from the host's in-memory quota cache.
+    #[serde(default)]
+    pub cached: bool,
+}

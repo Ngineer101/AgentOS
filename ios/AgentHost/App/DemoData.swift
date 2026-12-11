@@ -70,6 +70,8 @@ struct DemoData {
         case noteNew = "note-new"
         /// Files from the agent: a recording, an image and a log.
         case files
+        /// Mobile Usage Limits screen (daily/5h & weekly provider quotas).
+        case limits
     }
 
     /// `push.status` for a screen: this iPhone registered through the relay
@@ -97,6 +99,7 @@ struct DemoData {
     var connectors: [ConnectorInfo] = []
     var automations: [AutomationModel] = []
     var notes: [NoteModel] = []
+    var usageQuotas: UsageQuotasReportModel = UsageQuotasReportModel()
     var screenStatus = ScreenStatusModel(
         policy: ScreenPolicyModel(enabled: true, allowControl: true),
         installed: true,
@@ -179,7 +182,7 @@ struct DemoData {
             hostId: "host-demo",
             version: "0.1.0",
             os: "Linux",
-            protocolVersion: RPC.mediaProtocolVersion,
+            protocolVersion: RPC.usageQuotasProtocolVersion,
             agents: [
                 Self.agent("claude", "Claude Code", profile: ("claude-work", "Work"), dir: "~/.claude-work"),
                 Self.agent("claude", "Claude Code", profile: ("claude-personal", "Personal"), dir: "~/.claude-p"),
@@ -593,6 +596,71 @@ struct DemoData {
 
         transcripts = [Self.subagentSession: audit, Self.flakySession: flaky, Self.quickSession: rust, Self.archivedSession: quic,
                        Self.plainSession: tidy, Self.filesSession: signup]
+        usageQuotas = Self.demoUsageQuotas(now: now)
+    }
+
+    private static func demoUsageQuotas(now: Int64) -> UsageQuotasReportModel {
+        let hour: Int64 = 3_600_000
+        let day: Int64 = 24 * hour
+        return UsageQuotasReportModel(
+            providers: [
+                ProviderQuotaModel(
+                    id: "claude-work",
+                    agent: "claude",
+                    displayName: "Claude Code",
+                    profileId: "claude-work",
+                    profileName: "Work",
+                    plan: "Max 5x",
+                    source: .live,
+                    windows: [
+                        QuotaWindowModel(id: "five_hour", label: "5-hour", windowMinutes: 300, usedPct: 37, resetsAt: now + 2 * hour + 18 * 60_000),
+                        QuotaWindowModel(id: "seven_day", label: "Weekly", windowMinutes: 10_080, usedPct: 62, resetsAt: now + 3 * day + 6 * hour),
+                        QuotaWindowModel(id: "seven_day_sonnet", label: "Weekly", group: "Sonnet", windowMinutes: 10_080, usedPct: 14, resetsAt: now + 3 * day + 6 * hour),
+                    ],
+                    credits: QuotaCreditsModel(enabled: true, usedUsd: 8.40, limitUsd: 50.0, remainingUsd: 41.60, usedPct: 16.8),
+                    local: LocalQuotaActivityModel(dailyTokens: 184_000, weeklyTokens: 1_920_000, dailyCostUsd: 2.35, weeklyCostUsd: 21.40, billing: .subEquiv),
+                    fetchedAt: now - 90_000
+                ),
+                ProviderQuotaModel(
+                    id: "codex",
+                    agent: "codex",
+                    displayName: "Codex",
+                    plan: "Pro",
+                    source: .live,
+                    windows: [
+                        QuotaWindowModel(id: "primary", label: "5-hour", windowMinutes: 300, usedPct: 81, resetsAt: now + hour + 42 * 60_000),
+                        QuotaWindowModel(id: "secondary", label: "Weekly", windowMinutes: 10_080, usedPct: 44, resetsAt: now + 4 * day + 11 * hour),
+                    ],
+                    local: LocalQuotaActivityModel(dailyTokens: 92_000, weeklyTokens: 860_000, dailyCostUsd: 1.10, weeklyCostUsd: 9.80, billing: .subEquiv),
+                    fetchedAt: now - 90_000
+                ),
+                ProviderQuotaModel(
+                    id: "antigravity",
+                    agent: "antigravity",
+                    displayName: "Antigravity CLI",
+                    plan: "Google AI Pro",
+                    source: .live,
+                    windows: [
+                        QuotaWindowModel(id: "gemini:5h", label: "5-hour", group: "Gemini", windowMinutes: 300, usedPct: 24, resetsAt: now + 3 * hour + 5 * 60_000),
+                        QuotaWindowModel(id: "gemini:7d", label: "Weekly", group: "Gemini", windowMinutes: 10_080, usedPct: 51, resetsAt: now + 5 * day),
+                        QuotaWindowModel(id: "claude-gpt:5h", label: "5-hour", group: "Claude & GPT", windowMinutes: 300, usedPct: 0, resetsAt: nil),
+                    ],
+                    local: LocalQuotaActivityModel(dailyTokens: 64_000, weeklyTokens: 410_000, dailyCostUsd: 0.45, weeklyCostUsd: 3.10, billing: .subEquiv),
+                    fetchedAt: now - 90_000
+                ),
+                ProviderQuotaModel(
+                    id: "opencode",
+                    agent: "opencode",
+                    displayName: "OpenCode",
+                    plan: "API",
+                    source: .localUsage,
+                    local: LocalQuotaActivityModel(dailyTokens: 48_500, weeklyTokens: 520_000, dailyCostUsd: 0.32, weeklyCostUsd: 3.45, billing: .apiExact),
+                    fetchedAt: now - 90_000
+                ),
+            ],
+            fetchedAt: now - 90_000,
+            cached: false
+        )
     }
 
     /// Ideas kept for later in relay and notes: one became a session (the

@@ -165,6 +165,11 @@ final class AppModel: ObservableObject {
     @Published var memoryPages: [String: MemoryPagesResultModel] = [:]
     /// Each loaded workspace's reversible memory changelog, newest first.
     @Published var memoryRevisions: [String: [MemoryRevisionModel]] = [:]
+    /// Provider quota & rolling usage limits (protocol 32), loaded when the
+    /// mobile Usage Limits screen is opened. See AppModel+Quotas.swift.
+    @Published var usageQuotas: UsageQuotasReportModel?
+    @Published var usageQuotasLoading = false
+    @Published var usageQuotasError: String?
     /// Streaming side answers (`session.delta` with a `side_id`), by side id;
     /// replaced by the coalesced `side.message` event.
     @Published private(set) var sideStreaming: [String: String] = [:]
@@ -600,6 +605,9 @@ final class AppModel: ObservableObject {
         notes = nil
         memoryPages = [:]
         memoryRevisions = [:]
+        usageQuotas = nil
+        usageQuotasLoading = false
+        usageQuotasError = nil
         approvals = []
         deviceName = nil
         transcripts = [:]
@@ -838,6 +846,9 @@ final class AppModel: ObservableObject {
         }
         if !memoryPages.isEmpty {
             await refreshMemories()
+        }
+        if usageQuotas != nil {
+            await refreshUsageQuotas(force: false)
         }
         if let list: [ConnectorInfo] = try? await call(RPC.connectorList, [:]) {
             connectors = list
@@ -1669,7 +1680,8 @@ final class AppModel: ObservableObject {
         screenStatus = d.screenStatus
         automations = d.automations
         notes = d.notes
-        hostProtocolVersion = RPC.noteProtocolVersion
+        usageQuotas = d.usageQuotas
+        hostProtocolVersion = RPC.usageQuotasProtocolVersion
         notificationsEnabled = d.screen == .notifications || d.screen == .notificationsOwnKey
         pushPrefs = PushPrefsModel()
         pushStatus = d.pushStatus(for: d.screen)

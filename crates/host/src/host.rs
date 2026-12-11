@@ -118,6 +118,7 @@ impl Host {
             stopping: Default::default(),
             presence: Default::default(),
             memory_consolidator: Default::default(),
+            quota_cache: Default::default(),
             models,
         });
         let sessions = SessionManager::new(ctx.clone());

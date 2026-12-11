@@ -14,6 +14,7 @@ struct SettingsView: View {
     var body: some View {
         List {
             hostSection
+            if model.hostSupportsUsageQuotas { usageLimitsSection }
             if model.hostSupportsAutomations { automationsSection }
             if model.hostSupportsPush { notificationsSection }
             if model.hostSharesScreen { screenSection }
@@ -108,6 +109,24 @@ struct SettingsView: View {
                     Text(p).font(.footnote).foregroundStyle(Palette.orange)
                 }
             }
+        }
+    }
+
+    private var usageLimitsSection: some View {
+        Section {
+            NavigationLink(value: Route.usageLimits) {
+                HStack(spacing: 12) {
+                    SettingsIcon(systemName: "gauge.with.dots.needle.67percent", color: .teal)
+                    Text("Usage Limits")
+                    Spacer(minLength: 8)
+                    if !model.usageQuotasSummary.isEmpty {
+                        Text(model.usageQuotasSummary)
+                            .foregroundStyle((model.highestQuotaPressure ?? 0) >= 80 ? Palette.orange : Color.secondary)
+                    }
+                }
+            }
+        } footer: {
+            Text("Live 5-hour and weekly usage limits across your logged-in providers.")
         }
     }
 

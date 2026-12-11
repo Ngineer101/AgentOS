@@ -240,6 +240,9 @@ pub const USAGE_SESSION: &str = "usage.session";
 /// Update host-wide harness-aware MCP deferral policy (protocol 31, admin only):
 /// [`crate::McpDeferralPolicy`] in, [`crate::McpDeferralPolicy`] out.
 pub const USAGE_SET_DEFERRAL: &str = "usage.set_deferral";
+/// Provider quota & rolling usage limits across logged-in agents (protocol 32):
+/// [`crate::UsageQuotasParams`] in, [`crate::UsageQuotasReport`] out.
+pub const USAGE_QUOTAS: &str = "usage.quotas";
 pub const NOTE_CREATE: &str = "note.create";
 pub const NOTE_UPDATE: &str = "note.update";
 pub const NOTE_DELETE: &str = "note.delete";
@@ -387,7 +390,8 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_PAGES
-        | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET | USAGE_GET | USAGE_SESSION => Read,
+        | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET | USAGE_GET | USAGE_SESSION
+        | USAGE_QUOTAS => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_EDIT_PREVIEW | SESSION_EDIT_PROMPT | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -555,6 +559,7 @@ mod tests {
             STATS_GET,
             USAGE_GET,
             USAGE_SESSION,
+            USAGE_QUOTAS,
             AGENT_LOGIN_START,
             AGENT_LOGIN_CODE,
             AGENT_LOGIN_CANCEL,

@@ -14,6 +14,8 @@ enum Route: Hashable {
     case note(String)
     /// A workspace's memory notebook (protocol 27 hosts).
     case memory(String)
+    /// Mobile Usage Limits screen (protocol 32 hosts).
+    case usageLimits
 }
 
 /// Sessions grouped by workspace (Quick tasks first). The host's name and
@@ -95,7 +97,25 @@ struct SessionsView: View {
                         )
                         .listRowSeparator(.hidden)
                         .contextMenu {
-                            if model.hostSupportsNotes {
+                            if model.hostSupportsUsageQuotas {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            path.append(.usageLimits)
+                        } label: {
+                            ZStack(alignment: .topTrailing) {
+                                ToolbarIcon(systemName: "gauge.with.dots.needle.33percent")
+                                if let peak = model.highestQuotaPressure, peak >= 80 {
+                                    Circle()
+                                        .fill(peak >= 88 ? Palette.red : Palette.orange)
+                                        .frame(width: 8, height: 8)
+                                        .offset(x: 2, y: -2)
+                                }
+                            }
+                        }
+                        .accessibilityLabel("Usage Limits")
+                    }
+                }
+                if model.hostSupportsNotes {
                                 Button {
                                     newNoteIn = NewNoteTarget(workspaceId: group.workspaceId)
                                 } label: {
@@ -185,6 +205,24 @@ struct SessionsView: View {
                         .disabled(!model.link.isOnline)
                     }
                 }
+                if model.hostSupportsUsageQuotas {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            path.append(.usageLimits)
+                        } label: {
+                            ZStack(alignment: .topTrailing) {
+                                ToolbarIcon(systemName: "gauge.with.dots.needle.33percent")
+                                if let peak = model.highestQuotaPressure, peak >= 80 {
+                                    Circle()
+                                        .fill(peak >= 88 ? Palette.red : Palette.orange)
+                                        .frame(width: 8, height: 8)
+                                        .offset(x: 2, y: -2)
+                                }
+                            }
+                        }
+                        .accessibilityLabel("Usage Limits")
+                    }
+                }
                 if model.hostSupportsNotes {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -225,6 +263,8 @@ struct SessionsView: View {
                     NoteView(noteId: id)
                 case let .memory(workspaceId):
                     MemoryView(workspaceId: workspaceId)
+                case .usageLimits:
+                    UsageLimitsView()
                 }
             }
             .archiveFlow($archiving)
@@ -314,6 +354,7 @@ struct SessionsView: View {
         case .automationWebhook: path = [.settings, .automations, .automation(DemoData.sentryAutomation)]
         case .notes, .noteNew: path = [.notes]
         case .note: path = [.notes, .note(DemoData.rateLimitNote)]
+        case .limits: path = [.usageLimits]
         case .sessions, .pair, .pairNotifications, .pairAPNsKey: break
         }
     }

@@ -102,7 +102,9 @@ pub use usage::*;
 /// 31: deep token usage, context overhead & session forensics (`usage.get`,
 /// `usage.session`, `usage.set_deferral`), per-connector schema weights and
 /// harness-aware MCP delivery mode (`Connector::delivery_mode`).
-pub const PROTOCOL_VERSION: u32 = 31;
+/// 32: provider quota and rate-limit windows (`usage.quotas`) across Claude,
+/// Codex, Antigravity/Gemini and local daily/weekly activity.
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

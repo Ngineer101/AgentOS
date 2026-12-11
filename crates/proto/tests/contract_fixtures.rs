@@ -507,6 +507,56 @@ fn build_contract() -> Value {
         output: Some("DP-1".into()),
     };
 
+    let usage_quotas_report = UsageQuotasReport {
+        providers: vec![ProviderQuota {
+            id: "claude".into(),
+            agent: AgentKind::Claude,
+            display_name: "Claude Code".into(),
+            profile_id: None,
+            profile_name: None,
+            plan: Some("Max 5x".into()),
+            source: QuotaSource::Live,
+            stale: false,
+            windows: vec![
+                QuotaWindow {
+                    id: "five_hour".into(),
+                    label: "5-hour".into(),
+                    group: None,
+                    window_minutes: Some(300),
+                    used_pct: 37.5,
+                    resets_at: Some(1_700_018_000_000),
+                },
+                QuotaWindow {
+                    id: "seven_day".into(),
+                    label: "Weekly".into(),
+                    group: None,
+                    window_minutes: Some(10_080),
+                    used_pct: 62.0,
+                    resets_at: Some(1_700_600_000_000),
+                },
+            ],
+            credits: Some(QuotaCredits {
+                enabled: true,
+                used_usd: Some(12.5),
+                limit_usd: Some(50.0),
+                remaining_usd: Some(37.5),
+                used_pct: Some(25.0),
+                resets_at: None,
+            }),
+            local: LocalQuotaActivity {
+                daily_tokens: 120_000,
+                weekly_tokens: 940_000,
+                daily_cost_usd: 1.45,
+                weekly_cost_usd: 11.2,
+                billing: BillingKind::SubEquiv,
+            },
+            fetched_at: 1_700_000_000_000,
+            error: None,
+        }],
+        fetched_at: 1_700_000_000_000,
+        cached: false,
+    };
+
     let methods: std::collections::BTreeMap<&str, &str> = [
         ("host_info", m::HOST_INFO),
         ("workspace_list", m::WORKSPACE_LIST),
@@ -570,6 +620,7 @@ fn build_contract() -> Value {
         ("screen_status", m::SCREEN_STATUS),
         ("screen_start", m::SCREEN_START),
         ("screen_stop", m::SCREEN_STOP),
+        ("usage_quotas", m::USAGE_QUOTAS),
     ]
     .into_iter()
     .collect();
@@ -675,6 +726,7 @@ fn build_contract() -> Value {
         "push_test_result": push_test_result,
         "screen_status": screen_status,
         "screen_start_result": screen_start_result,
+        "usage_quotas_report": usage_quotas_report,
     });
 
     json!({

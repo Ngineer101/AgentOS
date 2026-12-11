@@ -737,6 +737,10 @@ impl Conn {
                 to_value(crate::usage::session_detail(&h.ctx, &builtins, &params(p)?)?)
             }
             m::USAGE_SET_DEFERRAL => to_value(crate::usage::set_deferral(&h.ctx, params(p)?)?),
+            m::USAGE_QUOTAS => {
+                let qp: UsageQuotasParams = params(p)?;
+                to_value(crate::usage::quotas::get(&h.ctx, &qp).await?)
+            }
 
             m::MEMORY_PAGES => to_value(crate::memories::pages(&h.ctx, &params(p)?)?),
             m::MEMORY_PAGE_SAVE => to_value(crate::memories::page_save(&h.ctx, params(p)?)?),

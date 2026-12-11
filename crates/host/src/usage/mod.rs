@@ -3,6 +3,7 @@
 
 pub mod native;
 pub mod pricing;
+pub mod quotas;
 pub mod tokenizer;
 
 use crate::ctx::Ctx;

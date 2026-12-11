@@ -46,6 +46,8 @@ pub struct Ctx {
     pub models: Arc<crate::model_gateways::ModelGateways>,
     /// Workspaces currently running a background memory consolidation pass.
     pub memory_consolidator: crate::memory_consolidate::Consolidator,
+    /// Short-TTL cache for provider quota snapshots (`usage.quotas`).
+    pub quota_cache: crate::usage::quotas::QuotaCache,
 }
 
 impl Ctx {

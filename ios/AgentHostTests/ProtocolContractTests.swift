@@ -90,6 +90,7 @@ final class ProtocolContractTests: XCTestCase {
             let pushTestResult: PushTestResultModel
             let screenStatus: ScreenStatusModel
             let screenStartResult: ScreenStartResultModel
+            let usageQuotasReport: UsageQuotasReportModel
 
             enum CodingKeys: String, CodingKey {
                 case hostInfo = "host_info"
@@ -125,6 +126,7 @@ final class ProtocolContractTests: XCTestCase {
                 case pushTestResult = "push_test_result"
                 case screenStatus = "screen_status"
                 case screenStartResult = "screen_start_result"
+                case usageQuotasReport = "usage_quotas_report"
             }
         }
     }
@@ -198,6 +200,11 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(m.pushTestResult.sent, 1)
         XCTAssertEqual(m.screenStatus.outputs?.first?.name, "DP-1")
         XCTAssertEqual(m.screenStartResult.ticket, "tkt_123")
+        XCTAssertEqual(m.usageQuotasReport.providers.first?.id, "claude")
+        XCTAssertEqual(m.usageQuotasReport.providers.first?.source, .live)
+        XCTAssertEqual(m.usageQuotasReport.providers.first?.windows.count, 2)
+        XCTAssertEqual(m.usageQuotasReport.providers.first?.credits?.usedUsd, 12.5)
+        XCTAssertEqual(m.usageQuotasReport.providers.first?.local.dailyTokens, 120_000)
     }
 
     func testConstantsMatchRustProto() throws {
@@ -281,6 +288,7 @@ final class ProtocolContractTests: XCTestCase {
             "screen_status": RPC.screenStatus,
             "screen_start": RPC.screenStart,
             "screen_stop": RPC.screenStop,
+            "usage_quotas": RPC.usageQuotas,
         ]
         XCTAssertEqual(expectedMethods, c.methods)
 

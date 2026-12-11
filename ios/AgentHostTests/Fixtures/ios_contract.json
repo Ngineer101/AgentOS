@@ -95,6 +95,7 @@
       "session_set_config": "session.set_config",
       "session_side_ask": "session.side_ask",
       "session_unarchive": "session.unarchive",
+      "usage_quotas": "usage.quotas",
       "workspace_list": "workspace.list",
       "workspace_set_default_agent": "workspace.set_default_agent"
     },
@@ -109,7 +110,7 @@
       "session_changed": "session.changed",
       "session_delta": "session.delta"
     },
-    "protocol_version": 31,
+    "protocol_version": 32,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -404,7 +405,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 31,
+      "protocol_version": 32,
       "relay": {
         "configured": true,
         "connected": true,
@@ -736,6 +737,51 @@
     "subscribe_result": {
       "replayed": 4,
       "subscription_id": "sub_1"
+    },
+    "usage_quotas_report": {
+      "cached": false,
+      "fetched_at": 1700000000000,
+      "providers": [
+        {
+          "agent": "claude",
+          "credits": {
+            "enabled": true,
+            "limit_usd": 50.0,
+            "remaining_usd": 37.5,
+            "used_pct": 25.0,
+            "used_usd": 12.5
+          },
+          "display_name": "Claude Code",
+          "fetched_at": 1700000000000,
+          "id": "claude",
+          "local": {
+            "billing": "sub_equiv",
+            "daily_cost_usd": 1.45,
+            "daily_tokens": 120000,
+            "weekly_cost_usd": 11.2,
+            "weekly_tokens": 940000
+          },
+          "plan": "Max 5x",
+          "source": "live",
+          "stale": false,
+          "windows": [
+            {
+              "id": "five_hour",
+              "label": "5-hour",
+              "resets_at": 1700018000000,
+              "used_pct": 37.5,
+              "window_minutes": 300
+            },
+            {
+              "id": "seven_day",
+              "label": "Weekly",
+              "resets_at": 1700600000000,
+              "used_pct": 62.0,
+              "window_minutes": 10080
+            }
+          ]
+        }
+      ]
     },
     "workspace": {
       "connectors": [
