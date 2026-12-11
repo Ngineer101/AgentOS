@@ -56,8 +56,11 @@ pub enum EventType {
     AgentFile,
     /// `{prompt_seq, prompt_id, reason}`: a message that was waiting for the
     /// agent will not be sent. `reason` is `stopped` (the turn was stopped),
-    /// `removed` (its sender took it back) or `ended` (the session ended or
-    /// failed). Protocol 15; older clients skip it.
+    /// `removed` (its sender took it back), `ended` (the session ended or
+    /// failed) or `rewound` (an edit rewound the conversation to before the
+    /// turn that answered it). When a rewind hides a drop of a message that
+    /// is still shown, the drop is said again after it, with its reason.
+    /// Protocol 15; older clients skip it.
     #[serde(rename = "prompt.dropped")]
     PromptDropped,
     /// `{cursor_id, cutoff_seq, can_fork, has_checkpoint?, prompt_seq?}`: a

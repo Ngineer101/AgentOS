@@ -461,7 +461,10 @@ async fn handle_request(
                     .iter()
                     .any(|item| item["role"] == "user");
                 if prior_user {
-                    let cid = format!("cur_{}", agent.next_cursor.fetch_add(1, Ordering::SeqCst));
+                    // Unique across restarts of this process too, as a real
+                    // agent's are: a counter would name a second cursor like one
+                    // already in the history, and a rewind would cut at the wrong one.
+                    let cid = format!("cur_{}_{}", agent.next_cursor.fetch_add(1, Ordering::SeqCst), &uuid::Uuid::new_v4().simple().to_string()[..8]);
                     agent.append_history(&sid, "cursor", &cid);
                     agent
                         .update(

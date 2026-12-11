@@ -217,6 +217,28 @@ impl Store {
     }
 
     /// The prompts still waiting for the agent, oldest first.
+    /// Whether the prompt recorded at `seq` still waits for the agent.
+    pub fn prompt_is_queued(&self, session_id: &str, seq: i64) -> Result<bool> {
+        let db = self.db();
+        let n: i64 = db.query_row(
+            "SELECT COUNT(*) FROM prompt_ids WHERE session_id = ?1 AND seq = ?2 AND status = 'queued'",
+            params![session_id, seq],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Whether the session's log holds an event of this kind.
+    pub fn has_event(&self, session_id: &str, kind: EventType) -> Result<bool> {
+        let db = self.db();
+        let n: i64 = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE session_id = ?1 AND type = ?2)",
+            params![session_id, kind.as_str()],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn queued_prompts(&self, session_id: &str) -> Result<Vec<Event>> {
         let db = self.db();
         let mut st = db.prepare(

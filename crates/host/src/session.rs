@@ -148,6 +148,42 @@ struct EditPlan {
 
 /// Determine whether `prompt_seq` in `session` can be edited in-place and how
 /// to rewind both its ACP conversation and its worktree files.
+/// The tracked messages still shown after the log's rewinds whose fate is
+/// not: neither the turn they began nor a `prompt.dropped` is visible. Each
+/// with its prompt id and why it was not sent: the reason of the drop the
+/// rewind hid (so one its sender took back stays taken back), or `rewound`
+/// when what it hid was the message's turn. Those still waiting are among them.
+fn fateless_prompts(events: &[Event]) -> Vec<(i64, String, String)> {
+    let active = agenthost_proto::active_events(events);
+    let mut drop_reason: HashMap<i64, String> = HashMap::new();
+    for e in events.iter().filter(|e| e.kind == EventType::PromptDropped) {
+        if let (Some(p), Some(r)) = (e.payload["prompt_seq"].as_i64(), e.payload["reason"].as_str()) {
+            drop_reason.insert(p, r.to_string());
+        }
+    }
+    let mut fated: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    for e in &active {
+        let has_fate = match e.kind {
+            EventType::PromptDropped => true,
+            EventType::SessionState => e.payload["state"] == "running",
+            _ => false,
+        };
+        if has_fate {
+            if let Some(p) = e.payload["prompt_seq"].as_i64() {
+                fated.insert(p);
+            }
+        }
+    }
+    active
+        .iter()
+        .filter(|e| e.kind == EventType::Prompt && e.payload["tracked"] == true && !fated.contains(&e.seq))
+        .map(|e| {
+            let reason = drop_reason.get(&e.seq).cloned().unwrap_or_else(|| "rewound".to_string());
+            (e.seq, e.payload["prompt_id"].as_str().unwrap_or_default().to_string(), reason)
+        })
+        .collect()
+}
+
 fn resolve_edit_plan(
     store: &crate::store::Store,
     session: &Session,
@@ -1984,6 +2020,57 @@ impl Actor {
         }
     }
 
+    /// Say of every message a rewind left without a fate that it was not
+    /// sent. A message's place in the conversation is where its turn began,
+    /// not where it was recorded: one that was held back and answered after a
+    /// later message loses its turn when that later message is edited, while
+    /// its own `prompt` event (older than the cutoff) stays. Without a
+    /// `prompt.dropped` the apps can see, it would show as waiting for ever.
+    /// Also mends logs written before drops were recorded after the marker.
+    fn close_hidden_fates(&self) {
+        let sid = &self.session.session_id;
+        let events = match self.ctx.store.events_after(sid, 0, usize::MAX) {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::error!(session = %sid, "read events to close hidden fates: {e:#}");
+                return;
+            }
+        };
+        let waiting: std::collections::HashSet<i64> = match self.ctx.store.queued_prompts(sid) {
+            Ok(q) => q.iter().map(|e| e.seq).collect(),
+            Err(e) => {
+                tracing::error!(session = %sid, "read waiting prompts: {e:#}");
+                return;
+            }
+        };
+        for (seq, prompt_id, reason) in fateless_prompts(&events) {
+            if waiting.contains(&seq) {
+                continue;
+            }
+            self.append(
+                EventType::PromptDropped,
+                json!({"prompt_seq": seq, "prompt_id": prompt_id, "reason": reason}),
+            );
+        }
+    }
+
+    /// Stop the turn so a waiting edit can rewind. Unlike the user's Stop,
+    /// nothing is dropped yet: the edit does that once it has rewound, and if
+    /// it fails what waited is held back, not sent after a turn that was cut.
+    async fn cancel_for_edit(&mut self) {
+        self.cancel_requested = true;
+        if let Some(a) = &self.agent {
+            let acp_id = self.session.acp_session_id.clone().unwrap_or_default();
+            let _ = a
+                .conn
+                .notify("session/cancel", json!({"sessionId": acp_id}))
+                .await;
+        }
+        if self.cancel_deadline.is_none() {
+            self.cancel_deadline = Some(Instant::now() + CANCEL_GRACE);
+        }
+    }
+
     /// The waiting prompts will not be sent.
     fn drop_queue(&mut self, reason: &str) {
         let seqs: Vec<i64> = self.queue.drain(..).map(|q| q.seq).collect();
@@ -1997,6 +2084,10 @@ impl Actor {
         let resume = matches!(mode, StartMode::Resume);
         if resume {
             self.load_queue();
+            // A log an older host left with a message whose fate a rewind hid.
+            if self.ctx.store.has_event(&self.session.session_id, EventType::SessionRewound).unwrap_or(false) {
+                self.close_hidden_fates();
+            }
         }
         let exit = if resume && !self.wait_to_be_needed().await {
             Exit::Shutdown
@@ -2805,6 +2896,9 @@ impl Actor {
                     };
                     if self.queue.iter().any(|x| x.seq == seq) {
                         // Already read back from the store as the actor started.
+                    } else if !self.ctx.store.prompt_is_queued(&self.session.session_id, seq).unwrap_or(true) {
+                        // Dropped before it got here (an edit rewound the
+                        // conversation meanwhile): the log says it was not sent.
                     } else if self.paused && self.turn.is_none() && !self.run_next {
                         // What the user says to a turn that did not finish is
                         // answered first; what was waiting keeps waiting.
@@ -2839,7 +2933,7 @@ impl Actor {
                             .send(Err(RpcError::invalid_state("another edit is already in progress")));
                     } else if self.turn.is_some() {
                         self.pending_edit = Some(edit);
-                        self.request_cancel(None).await;
+                        self.cancel_for_edit().await;
                     } else {
                         self.execute_edit(edit).await;
                     }
@@ -2958,7 +3052,7 @@ impl Actor {
                     self.turn = None;
                     self.flush_all();
                     let reason = self.host_cancel_reason.take();
-                    let stopped_by_user = reason.is_none();
+                    let stopped_by_user = reason.is_none() && self.pending_edit.is_none();
                     self.append(EventType::TurnEnd, json!({
                         "stop_reason": "cancelled",
                         "host_reason": reason.unwrap_or_else(|| "the agent did not stop in time; it was restarted".into()),
@@ -3340,8 +3434,10 @@ impl Actor {
         };
 
         self.flush_all();
-        self.drop_queue("stopped");
-        self.set_paused(false);
+        // What waits is dropped below, after the `session.rewound` marker: a
+        // drop recorded before it would be hidden by the rewind, and a message
+        // older than the edited turn would look as if it still waited. And an
+        // edit that fails from here on changes nothing: what waited still does.
         self.end_sides("the conversation was rewound");
 
         let prev_config: Vec<(String, String)> = self
@@ -3477,6 +3573,15 @@ impl Actor {
                 "restored_files": restored_files,
             }),
         );
+        // Editing stops what was going on, as Stop does: nothing that waited
+        // is sent. That includes a message recorded while the agent was being
+        // rewound, which this actor has not been handed yet (it is skipped
+        // when it arrives). Said after the marker, so the apps can see it.
+        self.queue.clear();
+        self.run_next = false;
+        self.ctx.drop_queued(&sid, "stopped");
+        self.paused = false;
+        self.close_hidden_fates();
 
         let mut payload = json!({
             "text": edit.text,
@@ -3755,7 +3860,9 @@ impl Actor {
             payload["stop_reason"] = json!("cancelled");
         }
         // The user's own Stop: what they say next is meant to be answered.
-        let stopped_by_user = self.cancel_requested && self.host_cancel_reason.is_none();
+        // (A turn stopped for an edit is not that: what waits is held until
+        // the edit has rewound and dropped it, or for the user if it fails.)
+        let stopped_by_user = self.cancel_requested && self.host_cancel_reason.is_none() && self.pending_edit.is_none();
         if let Some(reason) = self.host_cancel_reason.take() {
             payload["host_reason"] = json!(reason);
         }

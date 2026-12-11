@@ -379,3 +379,158 @@ async fn an_idle_session_starts_its_agent_again_only_when_needed() {
     assert!(idle(&get(&host, &sid)));
     assert_eq!(resumings(&events(&host, &sid)), 1);
 }
+
+/// A session whose queue is held back after a restart, with one message
+/// waiting in it: the host, the session and that message's seq.
+async fn held(root: &std::path::Path) -> (Arc<Host>, String, i64) {
+    let host = open(root);
+    let sid = session(&host).await;
+    send(&host, &sid, "p0", "sleep 30");
+    until(&host, &sid, "the turn", |s, _| running(s)).await;
+    let a = send(&host, &sid, "pa", "held");
+    host.ctx.set_stopping();
+    host.sessions.shutdown_and_wait(Duration::from_secs(10)).await;
+    drop(host);
+    let host = open(root);
+    assert_eq!(host.sessions.resume_all().unwrap(), 1);
+    until(&host, &sid, "the hold", |s, _| idle(s) && s.queue_paused).await;
+    (host, sid, a)
+}
+
+async fn edit(host: &Host, sid: &str, seq: i64, id: &str, text: &str) -> i64 {
+    let r = host
+        .sessions
+        .edit_prompt(SessionEditPromptParams { session_id: sid.into(), prompt_seq: seq, prompt_id: id.into(), text: text.into(), attachments: vec![], restore_files: false }, "test")
+        .await
+        .unwrap();
+    assert!(r.accepted);
+    r.seq
+}
+
+/// The messages an app shows as waiting: those it can see whose turn it
+/// cannot see beginning and that it cannot see dropped (what the desktop's
+/// `PromptFates::waiting` and the phone's transcript work out).
+fn shown_waiting(ev: &[Event]) -> Vec<i64> {
+    let vis = active_events(ev);
+    let fated: Vec<i64> = vis
+        .iter()
+        .filter(|e| e.kind == EventType::PromptDropped || (e.kind == EventType::SessionState && e.payload["state"] == "running"))
+        .filter_map(|e| e.payload["prompt_seq"].as_i64())
+        .collect();
+    vis.iter().filter(|e| e.kind == EventType::Prompt && e.payload["tracked"] == true && !fated.contains(&e.seq)).map(|e| e.seq).collect()
+}
+
+/// `(prompt_seq, reason)` of each drop an app can see.
+fn shown_dropped(ev: &[Event]) -> Vec<(i64, String)> {
+    let vis: Vec<Event> = active_events(ev).into_iter().cloned().collect();
+    dropped(&vis)
+}
+
+fn shown_replies(ev: &[Event]) -> Vec<String> {
+    let vis: Vec<Event> = active_events(ev).into_iter().cloned().collect();
+    replies(&vis)
+}
+
+/// Editing a message drops what was held back from before it, and the apps
+/// can see that: the drop is not hidden by the rewind.
+#[tokio::test]
+async fn an_edit_says_a_held_message_was_not_sent_where_the_apps_can_see_it() {
+    let dir = tempdir();
+    let (host, sid, a) = held(dir.path()).await;
+    let now = send(&host, &sid, "pn", "now");
+    until(&host, &sid, "the new message's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: now".to_string())).await;
+    assert_eq!(waiting(&host, &sid), vec![a]);
+
+    edit(&host, &sid, now, "pe", "instead").await;
+    let ev = until(&host, &sid, "the replacement's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: instead".to_string())).await;
+    assert_eq!(shown_dropped(&ev), vec![(a, "stopped".to_string())]);
+    assert!(shown_waiting(&ev).is_empty(), "nothing shows as waiting: {ev:#?}");
+    assert!(waiting(&host, &sid).is_empty() && !get(&host, &sid).queue_paused);
+    assert_eq!(shown_replies(&ev), ["echo: instead"]);
+    assert_eq!(dropped(&ev).len(), 1, "said once");
+}
+
+/// A held message answered after a later one loses its turn when that later
+/// one is edited. It is then said not to have been sent, not left waiting.
+#[tokio::test]
+async fn an_edit_that_hides_a_held_message_s_turn_says_it_was_not_sent() {
+    let dir = tempdir();
+    let (host, sid, a) = held(dir.path()).await;
+    let now = send(&host, &sid, "pn", "now");
+    until(&host, &sid, "the new message's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: now".to_string())).await;
+    host.sessions.resume_queue(&sid).unwrap();
+    until(&host, &sid, "the held message's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: held".to_string())).await;
+
+    edit(&host, &sid, now, "pe", "instead").await;
+    let ev = until(&host, &sid, "the replacement's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: instead".to_string())).await;
+    assert_eq!(shown_dropped(&ev), vec![(a, "rewound".to_string())]);
+    assert!(shown_waiting(&ev).is_empty(), "nothing shows as waiting: {ev:#?}");
+    assert_eq!(shown_replies(&ev), ["echo: instead"]);
+    assert!(waiting(&host, &sid).is_empty() && !get(&host, &sid).queue_paused);
+}
+
+/// The same while the edited message's turn is still going: the turn is
+/// stopped for the edit, and what was held is dropped after the rewind.
+#[tokio::test]
+async fn an_edit_of_a_running_turn_drops_what_was_held_where_the_apps_can_see_it() {
+    let dir = tempdir();
+    let (host, sid, a) = held(dir.path()).await;
+    let long = send(&host, &sid, "pl", "sleep 30");
+    until(&host, &sid, "the long turn", |s, ev| running(s) && started(ev).last() == Some(&long)).await;
+
+    edit(&host, &sid, long, "pe", "instead").await;
+    let ev = until(&host, &sid, "the replacement's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: instead".to_string())).await;
+    assert_eq!(shown_dropped(&ev), vec![(a, "stopped".to_string())]);
+    assert!(shown_waiting(&ev).is_empty(), "nothing shows as waiting: {ev:#?}");
+    assert_eq!(dropped(&ev).len(), 1, "said once");
+    assert_eq!(shown_replies(&ev), ["echo: instead"]);
+    assert!(waiting(&host, &sid).is_empty() && !get(&host, &sid).queue_paused);
+}
+
+/// A log an older host wrote, where the rewind hides the drop of a held
+/// message, is mended when the session comes back.
+#[tokio::test]
+async fn a_log_whose_rewind_hid_a_drop_is_mended_on_resume() {
+    let dir = tempdir();
+    let (host, sid, a) = held(dir.path()).await;
+    let now = send(&host, &sid, "pn", "now");
+    let ev = until(&host, &sid, "the new message's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: now".to_string())).await;
+    let began = ev.iter().find(|e| e.kind == EventType::SessionState && e.payload["prompt_seq"] == now).unwrap().seq;
+    host.ctx.set_stopping();
+    host.sessions.shutdown_and_wait(Duration::from_secs(10)).await;
+    // As the older host left it: the drop first, then the marker that hides it.
+    host.ctx.drop_queued(&sid, "stopped");
+    host.ctx.append(&sid, EventType::SessionRewound, serde_json::json!({"cutoff_seq": began - 1, "replaced_prompt_seq": now, "restored_files": false})).unwrap();
+    assert_eq!(shown_waiting(&events(&host, &sid)), vec![a], "the fault: it shows as waiting");
+    drop(host);
+
+    let host = open(dir.path());
+    assert_eq!(host.sessions.resume_all().unwrap(), 1);
+    let ev = until(&host, &sid, "the mended log", |_, ev| shown_waiting(ev).is_empty()).await;
+    assert_eq!(shown_dropped(&ev), vec![(a, "stopped".to_string())], "said again, with the reason the rewind hid");
+    // Once: coming back again adds nothing.
+    let n = ev.len();
+    host.ctx.set_stopping();
+    host.sessions.shutdown_and_wait(Duration::from_secs(10)).await;
+    drop(host);
+    let host = open(dir.path());
+    host.sessions.resume_all().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(events(&host, &sid).iter().filter(|e| e.kind == EventType::PromptDropped).count(), 2, "{n}");
+}
+
+/// A held message its sender took back stays taken back when an edit hides
+/// that: it is not shown again as a message that was not sent.
+#[tokio::test]
+async fn an_edit_does_not_bring_back_a_message_that_was_taken_back() {
+    let dir = tempdir();
+    let (host, sid, a) = held(dir.path()).await;
+    let now = send(&host, &sid, "pn", "now");
+    until(&host, &sid, "the new message's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: now".to_string())).await;
+    host.sessions.remove_prompt(SessionPromptRemoveParams { session_id: sid.clone(), prompt_seq: a }).await.unwrap();
+
+    edit(&host, &sid, now, "pe", "instead").await;
+    let ev = until(&host, &sid, "the replacement's turn", |s, ev| idle(s) && replies(ev).contains(&"echo: instead".to_string())).await;
+    assert_eq!(shown_dropped(&ev), vec![(a, "removed".to_string())]);
+    assert!(shown_waiting(&ev).is_empty(), "nothing shows as waiting: {ev:#?}");
+}
