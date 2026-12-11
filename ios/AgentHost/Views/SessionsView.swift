@@ -97,25 +97,7 @@ struct SessionsView: View {
                         )
                         .listRowSeparator(.hidden)
                         .contextMenu {
-                            if model.hostSupportsUsageQuotas {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            path.append(.usageLimits)
-                        } label: {
-                            ZStack(alignment: .topTrailing) {
-                                ToolbarIcon(systemName: "gauge.with.dots.needle.33percent")
-                                if let peak = model.highestQuotaPressure, peak >= 80 {
-                                    Circle()
-                                        .fill(peak >= 88 ? Palette.red : Palette.orange)
-                                        .frame(width: 8, height: 8)
-                                        .offset(x: 2, y: -2)
-                                }
-                            }
-                        }
-                        .accessibilityLabel("Usage Limits")
-                    }
-                }
-                if model.hostSupportsNotes {
+                            if model.hostSupportsNotes {
                                 Button {
                                     newNoteIn = NewNoteTarget(workspaceId: group.workspaceId)
                                 } label: {
