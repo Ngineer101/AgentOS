@@ -176,17 +176,6 @@ struct SessionsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 HostTitleItem()
-                if model.screenStatus?.policy.enabled == true {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            showScreen = true
-                        } label: {
-                            ToolbarIcon(systemName: "display")
-                        }
-                        .accessibilityLabel("Host Screen")
-                        .disabled(!model.link.isOnline)
-                    }
-                }
                 if model.hostSupportsUsageQuotas {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -215,13 +204,29 @@ struct SessionsView: View {
                         .accessibilityLabel("Notes")
                     }
                 }
+                // The bar has room for three buttons beside the host name;
+                // a fourth makes iOS fold the last ones into its own "…"
+                // button, which cannot show icon-only buttons and does
+                // nothing when tapped. So the rest live in this menu.
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        path.append(.settings)
+                    Menu {
+                        if model.screenStatus?.policy.enabled == true {
+                            Button {
+                                showScreen = true
+                            } label: {
+                                Label("Host Screen", systemImage: "display")
+                            }
+                            .disabled(!model.link.isOnline)
+                        }
+                        Button {
+                            path.append(.settings)
+                        } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
                     } label: {
-                        ToolbarIcon(systemName: "gearshape")
+                        ToolbarIcon(systemName: "ellipsis")
                     }
-                    .accessibilityLabel("Settings")
+                    .accessibilityLabel("More")
                 }
             }
             .modifier(SessionsBottomBar(search: $search, canCompose: model.link.isOnline) { showNew = true })
