@@ -107,7 +107,10 @@ pub use usage::*;
 /// 33: streaming text paced by the client (`delta_ack` in `hello`, the
 /// `session.delta_ack` notification): one batch of `session.delta` in flight
 /// per session, the rest merged, so a slow link never queues stale text.
-pub const PROTOCOL_VERSION: u32 = 33;
+/// 34: `usage.quotas` answers at once when asked with `progressive` and
+/// sends each login's limits as `usage.quota_changed` when they arrive;
+/// `ProviderQuota::refreshing` and `ProviderQuota::needs_sign_in`.
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

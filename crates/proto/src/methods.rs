@@ -352,6 +352,11 @@ pub const N_BROWSER_FRAME: &str = "browser.frame";
 /// [`crate::BrowserChanged`]. Sent to admin connections.
 pub const N_BROWSER_CHANGED: &str = "browser.changed";
 
+/// One login's limits arrived after a progressive `usage.quotas` call
+/// (protocol 34). Params are a [`crate::ProviderQuota`]. Sent to every
+/// connection that may read.
+pub const N_USAGE_QUOTA_CHANGED: &str = "usage.quota_changed";
+
 /// One permission a device holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]

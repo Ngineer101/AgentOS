@@ -108,9 +108,10 @@
       "note_changed": "note.changed",
       "screen_changed": "screen.changed",
       "session_changed": "session.changed",
-      "session_delta": "session.delta"
+      "session_delta": "session.delta",
+      "usage_quota_changed": "usage.quota_changed"
     },
-    "protocol_version": 33,
+    "protocol_version": 34,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -405,7 +406,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 33,
+      "protocol_version": 34,
       "relay": {
         "configured": true,
         "connected": true,

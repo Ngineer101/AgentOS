@@ -552,6 +552,8 @@ fn build_contract() -> Value {
             },
             fetched_at: 1_700_000_000_000,
             error: None,
+            refreshing: false,
+            needs_sign_in: false,
         }],
         fetched_at: 1_700_000_000_000,
         cached: false,
@@ -635,6 +637,7 @@ fn build_contract() -> Value {
         "memory_changed": m::N_MEMORY_CHANGED,
         "note_changed": m::N_NOTE_CHANGED,
         "screen_changed": m::N_SCREEN_CHANGED,
+        "usage_quota_changed": m::N_USAGE_QUOTA_CHANGED,
     });
 
     let event_types = json!({

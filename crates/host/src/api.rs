@@ -217,6 +217,9 @@ pub async fn serve_connection(
                     Ok(BusMsg::AgentLoginChanged(l)) if conn.greeted => {
                         conn.notify(m::N_AGENT_LOGIN_CHANGED, serde_json::to_value(l).unwrap()).await;
                     }
+                    Ok(BusMsg::QuotaChanged(q)) if conn.principal.capabilities.contains(&Capability::Read) && conn.greeted => {
+                        conn.notify(m::N_USAGE_QUOTA_CHANGED, serde_json::to_value(q).unwrap()).await;
+                    }
                     Ok(BusMsg::NoteChanged(n)) if conn.greeted => {
                         conn.notify(m::N_NOTE_CHANGED, serde_json::to_value(n).unwrap()).await;
                     }

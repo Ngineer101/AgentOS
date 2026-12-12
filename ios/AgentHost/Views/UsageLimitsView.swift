@@ -1,712 +1,351 @@
 import SwiftUI
 
-/// Mobile-only Usage Limits screen: live 5-hour/daily and weekly quota windows
-/// across each logged-in provider on the host (Claude, Codex, Antigravity /
-/// Gemini, plus local 24h & 7d activity for every agent).
+/// Usage Limits: a plain grouped list. One section per login that reports
+/// limits (Claude, Codex, Antigravity), one row per limit, and one section at
+/// the end with the tokens the host recorded for every agent. Each login
+/// fills in when its own answer arrives (`usage.quota_changed`).
 struct UsageLimitsView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Display percentages as remaining capacity ("63% left") vs consumed ("37% used").
-    @AppStorage("usageLimitsShowRemaining") private var showRemaining = false
+    @State private var signInTarget: AgentLoginTarget?
     @State private var refreshHaptic = 0
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
-            ScrollView {
-                LazyVStack(spacing: 14) {
-                    if let error = model.usageQuotasError, model.usageQuotas == nil {
-                        errorCard(error)
-                    } else if model.usageQuotas == nil && model.usageQuotasLoading {
-                        skeletonCards
-                    } else if let report = model.usageQuotas {
-                        if report.providers.isEmpty {
-                            emptyState
-                        } else {
-                            overviewBanner(report, now: timeline.date)
-                            if let error = model.usageQuotasError {
-                                inlineWarningBanner(error)
-                            }
-                            ForEach(report.providers) { provider in
-                                ProviderQuotaCard(
-                                    provider: provider,
-                                    showRemaining: showRemaining,
-                                    now: timeline.date
-                                )
-                            }
-                            footerMeta(report, now: timeline.date)
-                        }
-                    } else {
-                        emptyState
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 28)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
+            content(now: timeline.date)
         }
         .navigationTitle("Usage Limits")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    withAnimation(reduceMotion ? .none : .snappy(duration: 0.25)) {
-                        showRemaining.toggle()
-                    }
-                } label: {
-                    Text(showRemaining ? "Left" : "Used")
-                        .font(.subheadline.weight(.medium))
-                        .monospacedDigit()
-                }
-                .accessibilityLabel(showRemaining ? "Showing remaining quota" : "Showing used quota")
-                .accessibilityHint("Switches between percentage used and percentage remaining")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task {
-                        await model.refreshUsageQuotas(force: true)
-                        refreshHaptic += 1
-                    }
-                } label: {
-                    if model.usageQuotasLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        ToolbarIcon(systemName: "arrow.clockwise")
-                    }
-                }
-                .disabled(model.usageQuotasLoading || !model.link.isOnline)
-                .accessibilityLabel("Refresh limits")
-            }
-        }
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await model.refreshUsageQuotas(force: true)
             refreshHaptic += 1
         }
-        .sensoryFeedback(.selection, trigger: showRemaining)
         .sensoryFeedback(.impact(weight: .light), trigger: refreshHaptic)
         .task {
             if model.usageQuotas == nil {
                 await model.refreshUsageQuotas(force: false)
             }
         }
-    }
-
-    // MARK: - Top Overview Strip
-
-    private func overviewBanner(_ report: UsageQuotasReportModel, now: Date) -> some View {
-        let peak = report.providers.compactMap(\.peakUsedPct).max()
-        let totalDailyTokens = report.providers.reduce(UInt64(0)) { $0 &+ $1.local.dailyTokens }
-        let totalWeeklyTokens = report.providers.reduce(UInt64(0)) { $0 &+ $1.local.weeklyTokens }
-        let status = overviewStatus(peak: peak)
-
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(status.color.opacity(0.16))
-                    .frame(width: 38, height: 38)
-                Image(systemName: status.icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(status.color)
-            }
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(status.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Text(overviewSubtitle(report: report, totalDaily: totalDailyTokens, totalWeekly: totalWeeklyTokens, now: now))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Palette.cell)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)
-        )
-        .accessibilityElement(children: .combine)
-    }
-
-    private func overviewStatus(peak: Double?) -> (icon: String, color: Color, title: String) {
-        guard let peak else {
-            return ("chart.bar.fill", .blue, "Host Activity Overview")
-        }
-        if peak >= 90 {
-            return ("exclamationmark.triangle.fill", Palette.red, "Approaching a provider limit")
-        }
-        if peak >= 75 {
-            return ("gauge.with.dots.needle.67percent", Palette.orange, "Elevated quota usage")
-        }
-        return ("checkmark.circle.fill", Palette.green, "All limits healthy")
-    }
-
-    private func overviewSubtitle(
-        report: UsageQuotasReportModel,
-        totalDaily: UInt64,
-        totalWeekly: UInt64,
-        now: Date
-    ) -> String {
-        var parts: [String] = []
-        let liveCount = report.providers.filter { !$0.windows.isEmpty }.count
-        if liveCount > 0 {
-            parts.append(liveCount == 1 ? "1 live quota" : "\(liveCount) live quotas")
-        }
-        if totalDaily > 0 || totalWeekly > 0 {
-            parts.append("Host: \(formatCompactTokens(totalDaily)) 24h · \(formatCompactTokens(totalWeekly)) 7d")
-        } else if report.fetchedAt > 0 {
-            parts.append("Updated \(shortAge(report.fetchedAt, now: now))")
-        }
-        return parts.isEmpty ? "Pull down to refresh" : parts.joined(separator: " · ")
-    }
-
-    // MARK: - States & Chrome
-
-    private var emptyState: some View {
-        ContentUnavailableView {
-            Label("No Active Providers", systemImage: "gauge.with.dots.needle.0percent")
-        } description: {
-            Text("Sign in to Claude, Codex, or Antigravity on \(model.hostName) to track daily and weekly limits here.")
-        }
-        .padding(.top, 60)
-    }
-
-    private func errorCard(_ message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.title2)
-                .foregroundStyle(Palette.orange)
-            Text("Couldn't Load Limits")
-                .font(.headline)
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button("Try Again") {
-                Task { await model.refreshUsageQuotas(force: true) }
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .padding(.top, 4)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Palette.cell)
-        )
-        .padding(.top, 20)
-    }
-
-    private func inlineWarningBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(Palette.orange)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Palette.orange.opacity(0.12))
-        )
-    }
-
-    private var skeletonCards: some View {
-        VStack(spacing: 14) {
-            ForEach(0..<3, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                            .frame(width: 32, height: 32)
-                        VStack(alignment: .leading, spacing: 5) {
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color.white.opacity(0.10))
-                                .frame(width: 110, height: 13)
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color.white.opacity(0.06))
-                                .frame(width: 72, height: 10)
-                        }
-                        Spacer()
-                    }
-                    ForEach(0..<2, id: \.self) { _ in
-                        VStack(alignment: .leading, spacing: 6) {
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color.white.opacity(0.08))
-                                .frame(width: 80, height: 11)
-                            Capsule()
-                                .fill(Color.white.opacity(0.07))
-                                .frame(height: 8)
-                        }
-                    }
-                }
-                .padding(16)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Palette.cell)
-                )
-            }
-        }
-        .redacted(reason: .placeholder)
-    }
-
-    private func footerMeta(_ report: UsageQuotasReportModel, now: Date) -> some View {
-        VStack(spacing: 4) {
-            if report.fetchedAt > 0 {
-                let age = shortAge(report.fetchedAt, now: now)
-                let note = report.cached ? "Updated \(age) (cached) · Pull to refresh" : "Updated \(age)"
-                Text(note)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            Text("Quotas are queried directly from \(model.hostName). Provider credentials never leave your computer.")
-                .font(.caption2)
-                .foregroundStyle(.quaternary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-        }
-        .padding(.top, 6)
-    }
-}
-
-// MARK: - Provider Quota Card
-
-private struct ProviderQuotaCard: View {
-    let provider: ProviderQuotaModel
-    let showRemaining: Bool
-    let now: Date
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-
-            if !provider.windows.isEmpty {
-                windowsBody
-            } else if provider.source == .localUsage {
-                localUsageTiles
-            }
-
-            if let credits = provider.credits, credits.enabled {
-                creditsRow(credits)
-            }
-
-            if let error = provider.error, !error.isEmpty {
-                errorNote(error)
-            }
-
-            if !provider.windows.isEmpty && (provider.local.dailyTokens > 0 || provider.local.weeklyTokens > 0) {
-                localActivityFootnote
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Palette.cell)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: 0.5)
-        )
-    }
-
-    private var borderColor: Color {
-        if let peak = provider.peakUsedPct, peak >= 90 {
-            return Palette.red.opacity(0.35)
-        }
-        return Color.white.opacity(0.06)
-    }
-
-    private var header: some View {
-        HStack(spacing: 11) {
-            AgentBadge(agent: provider.agent, size: 32)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(cardTitle)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if let profile = provider.profileName, !profile.isEmpty {
-                        Text(profile)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.white.opacity(0.08), in: Capsule())
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    if let plan = provider.plan, !plan.isEmpty {
-                        Text(plan)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    if provider.plan != nil {
-                        Text("·")
-                            .font(.caption)
-                            .foregroundStyle(.quaternary)
-                    }
-                    sourceBadge
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            if let peak = provider.peakUsedPct {
-                let displayPct = showRemaining ? max(0, 100 - peak) : peak
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text("\(Int(displayPct.rounded()))%")
-                        .font(.title3.weight(.bold).monospacedDigit())
-                        .foregroundStyle(meterColor(usedPct: peak))
-                        .contentTransition(.numericText())
-                    Text(showRemaining ? "min left" : "peak")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-        }
-    }
-
-    private var cardTitle: String {
-        switch provider.agent {
-        case "antigravity", "gemini": return "Antigravity"
-        default: return provider.displayName
+        .sheet(item: $signInTarget, onDismiss: {
+            Task { await model.refreshUsageQuotas(force: true) }
+        }) { target in
+            AgentSignInView(target: target)
+                .environmentObject(model)
         }
     }
 
     @ViewBuilder
-    private var sourceBadge: some View {
-        switch provider.source {
-        case .live where !provider.stale:
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(Palette.green)
-                    .frame(width: 6, height: 6)
-                Text("Live")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        case .live:
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(Palette.orange)
-                    .frame(width: 6, height: 6)
-                Text("Cached · \(shortAge(provider.fetchedAt, now: now))")
-                    .font(.caption)
-                    .foregroundStyle(Palette.orange)
-            }
-        case .localLog:
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(provider.stale ? Palette.orange : Color.blue)
-                    .frame(width: 6, height: 6)
-                Text("Session log · \(shortAge(provider.fetchedAt, now: now))")
-                    .font(.caption)
-                    .foregroundStyle(provider.stale ? Palette.orange : .secondary)
-            }
-        case .localUsage:
-            Text("Host activity")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case .unavailable:
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(Palette.orange)
-                    .frame(width: 6, height: 6)
-                Text("Unavailable")
-                    .font(.caption)
-                    .foregroundStyle(Palette.orange)
-            }
-        }
-    }
-
-    // MARK: - Quota Window Bars
-
-    /// Groups windows preserving order: ungrouped primary windows first, then named model groups.
-    private var groupedWindows: [(group: String?, windows: [QuotaWindowModel])] {
-        var result: [(group: String?, windows: [QuotaWindowModel])] = []
-        for w in provider.windows {
-            if let idx = result.firstIndex(where: { $0.group == w.group }) {
-                result[idx].windows.append(w)
+    private func content(now: Date) -> some View {
+        if let report = model.usageQuotas {
+            if report.providers.isEmpty {
+                ContentUnavailableView {
+                    Label("No Limits to Show", systemImage: "gauge.with.dots.needle.0percent")
+                } description: {
+                    Text("Sign in to Claude, Codex or Antigravity on \(model.hostName) to see your limits here.")
+                }
             } else {
-                result.append((w.group, [w]))
+                list(report, now: now)
             }
-        }
-        return result
-    }
-
-    private var windowsBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(groupedWindows.enumerated()), id: \.offset) { idx, section in
-                if idx > 0 {
-                    Divider()
-                        .overlay(Color.white.opacity(0.07))
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    if let groupName = section.group, !groupName.isEmpty {
-                        Text(groupName.uppercased())
-                            .font(.caption2.weight(.semibold))
-                            .tracking(0.6)
-                            .foregroundStyle(.tertiary)
-                    }
-                    ForEach(section.windows) { w in
-                        QuotaWindowRow(
-                            window: w,
-                            showRemaining: showRemaining,
-                            now: now
-                        )
-                    }
+        } else if let error = model.usageQuotasError {
+            ContentUnavailableView {
+                Label("Couldn’t Load Limits", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(error)
+            } actions: {
+                Button("Try Again") {
+                    Task { await model.refreshUsageQuotas(force: true) }
                 }
             }
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    // MARK: - Credits / Extra Usage
-
-    private func creditsRow(_ credits: QuotaCreditsModel) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Divider()
-                .overlay(Color.white.opacity(0.07))
-            HStack(alignment: .firstTextBaseline) {
-                Label("Extra usage", systemImage: "sparkles")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Text(formatCreditsText(credits))
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.primary)
-            }
-            if let pct = credits.usedPct {
-                QuotaProgressBar(
-                    fraction: min(max(pct / 100.0, 0), 1),
-                    color: meterColor(usedPct: pct),
-                    height: 5
+    private func list(_ report: UsageQuotasReportModel, now: Date) -> some View {
+        // Cursor and OpenCode report no limits: they only appear under Tokens.
+        let limited = report.providers.filter { $0.source != .localUsage }
+        return List {
+            ForEach(limited) { provider in
+                ProviderLimitsSection(
+                    provider: provider,
+                    hostName: model.hostName,
+                    now: now,
+                    // No spinner for an answer a lost connection cannot bring.
+                    refreshing: provider.refreshing && model.link.isOnline,
+                    signIn: signInAction(for: provider)
                 )
             }
+            tokensSection(report, now: now)
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    /// Opens the sign-in sheet, when this login was refused and can be signed
+    /// in from the phone.
+    private func signInAction(for provider: ProviderQuotaModel) -> (() -> Void)? {
+        guard provider.needsSignIn,
+              model.canSignIn(agent: provider.agent, profileId: provider.profileId) else { return nil }
+        let label = model.hostInfo?.agents.first { $0.agent == provider.agent && $0.id == provider.id }?.label
+            ?? provider.displayName
+        let target = AgentLoginTarget(agent: provider.agent, profileId: provider.id, label: label)
+        return { signInTarget = target }
+    }
+
+    // MARK: Tokens
+
+    private func tokensSection(_ report: UsageQuotasReportModel, now: Date) -> some View {
+        Section {
+            ForEach(report.providers) { provider in
+                TokensRow(provider: provider)
+            }
+        } header: {
+            HStack {
+                Text("Tokens on \(model.hostName)")
+                Spacer(minLength: 8)
+                Text("24 h · 7 days")
+            }
+        } footer: {
+            Text(tokensFooter(report, now: now))
         }
     }
 
-    private func formatCreditsText(_ c: QuotaCreditsModel) -> String {
-        if let used = c.usedUsd, let limit = c.limitUsd {
-            return "\(formatUsd(used)) / \(formatUsd(limit))"
+    private func tokensFooter(_ report: UsageQuotasReportModel, now: Date) -> String {
+        var parts: [String] = []
+        let unlimited = report.providers.filter { $0.source == .localUsage }.map(quotaProviderName)
+        if !unlimited.isEmpty {
+            parts.append("\(ListFormatter.localizedString(byJoining: unlimited)) \(unlimited.count == 1 ? "doesn’t" : "don’t") report limits.")
         }
-        if let rem = c.remainingUsd {
-            return "\(formatUsd(rem)) remaining"
+        if let error = model.usageQuotasError {
+            parts.append("Couldn’t refresh: \(error)")
+        }
+        if report.fetchedAt > 0 {
+            parts.append("Updated \(quotaAge(report.fetchedAt, now: now)), read on \(model.hostName). Your logins never leave it.")
+        }
+        return parts.joined(separator: " ")
+    }
+}
+
+// MARK: - One login
+
+private struct ProviderLimitsSection: View {
+    let provider: ProviderQuotaModel
+    let hostName: String
+    let now: Date
+    let refreshing: Bool
+    let signIn: (() -> Void)?
+
+    var body: some View {
+        Section {
+            ForEach(provider.windows) { window in
+                LimitRow(window: window, now: now)
+            }
+            if let credits = provider.credits, credits.enabled {
+                LabeledContent("Extra usage", value: creditsText(credits))
+                    .monospacedDigit()
+            }
+            if let signIn {
+                Button("Sign In to \(quotaProviderName(provider))", action: signIn)
+            } else if provider.windows.isEmpty {
+                if refreshing {
+                    // The shape of a limit while the first answer is on its way.
+                    LimitRow(
+                        window: QuotaWindowModel(id: "placeholder", label: "5-hour", windowMinutes: 300, usedPct: 40, resetsAt: nil),
+                        now: now
+                    )
+                    .redacted(reason: .placeholder)
+                    .accessibilityHidden(true)
+                } else {
+                    Text("No limits to show")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            HStack {
+                Text(title)
+                Spacer(minLength: 8)
+                if refreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Refreshing")
+                } else if let plan = provider.plan, !plan.isEmpty {
+                    Text(plan)
+                }
+            }
+        } footer: {
+            if let footer {
+                Text(footer)
+            }
+        }
+    }
+
+    private var title: String {
+        let name = quotaProviderName(provider)
+        if let profile = provider.profileName, !profile.isEmpty {
+            return "\(name) · \(profile)"
+        }
+        return name
+    }
+
+    /// One plain sentence when something is not as it should be.
+    private var footer: String? {
+        let name = quotaProviderName(provider)
+        if provider.needsSignIn {
+            return "The \(name) login on \(hostName) has expired."
+        }
+        let age = quotaAge(provider.fetchedAt, now: now)
+        if let error = provider.error, !error.isEmpty {
+            let sentence = error.hasSuffix(".") ? String(error.dropLast()) : error
+            if provider.windows.isEmpty {
+                return "\(sentence)."
+            }
+            return provider.source == .localLog
+                ? "\(sentence). Showing what \(name) last recorded, \(age)."
+                : "Couldn’t refresh: \(sentence). Showing the limits from \(age)."
+        }
+        if provider.source == .localLog {
+            return "From \(name)’s own session log, \(age)."
+        }
+        if provider.stale, !provider.windows.isEmpty {
+            return "Showing the limits from \(age)."
+        }
+        return nil
+    }
+
+    private func creditsText(_ c: QuotaCreditsModel) -> String {
+        if let used = c.usedUsd, let limit = c.limitUsd {
+            return "\(formatUsd(used)) of \(formatUsd(limit))"
+        }
+        if let remaining = c.remainingUsd {
+            return "\(formatUsd(remaining)) left"
         }
         if let pct = c.usedPct {
-            return "\(Int(pct.rounded()))% used"
+            return "\(Int(pct.rounded()))%"
         }
-        return "Enabled"
-    }
-
-    // MARK: - Local Activity Tiles (for Cursor / OpenCode / API-key Codex)
-
-    private var localUsageTiles: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                statTile(
-                    title: "Last 24 hours",
-                    tokens: provider.local.dailyTokens,
-                    costUsd: provider.local.dailyCostUsd,
-                    billing: provider.local.billing
-                )
-                statTile(
-                    title: "Last 7 days",
-                    tokens: provider.local.weeklyTokens,
-                    costUsd: provider.local.weeklyCostUsd,
-                    billing: provider.local.billing
-                )
-            }
-            Text("This provider doesn't expose rolling quota limits. Showing activity recorded by your host.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-    }
-
-    private func statTile(title: String, tokens: UInt64, costUsd: Double, billing: QuotaBillingKind) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-            Text(tokens > 0 ? formatCompactTokens(tokens) : "No usage")
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(tokens > 0 ? .primary : .tertiary)
-            if costUsd >= 0.005 {
-                let suffix = billing == .subEquiv ? " eq." : ""
-                Text("\(formatUsd(costUsd))\(suffix)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.04))
-        )
-        .accessibilityElement(children: .combine)
-    }
-
-    private var localActivityFootnote: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Divider()
-                .overlay(Color.white.opacity(0.07))
-            HStack(spacing: 6) {
-                Image(systemName: "desktopcomputer")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                Text("Host: \(formatCompactTokens(provider.local.dailyTokens)) 24h · \(formatCompactTokens(provider.local.weeklyTokens)) 7d")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                Spacer(minLength: 4)
-                if provider.local.weeklyCostUsd >= 0.01 {
-                    let prefix = provider.local.billing == .subEquiv ? "~" : ""
-                    Text("\(prefix)\(formatUsd(provider.local.weeklyCostUsd)) / 7d")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                }
-            }
-        }
-    }
-
-    private func errorNote(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 7) {
-            Image(systemName: "info.circle.fill")
-                .font(.caption)
-                .foregroundStyle(Palette.orange)
-                .padding(.top, 1)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Palette.orange.opacity(0.10))
-        )
+        return "On"
     }
 }
 
-// MARK: - Single Quota Window Row
+// MARK: - One limit
 
-private struct QuotaWindowRow: View {
+private struct LimitRow: View {
     let window: QuotaWindowModel
-    let showRemaining: Bool
     let now: Date
 
-    private var displayedPct: Double {
-        showRemaining ? window.remainingPct : window.clampedUsedPct
+    var body: some View {
+        let used = window.clampedUsedPct
+        let color = limitColor(usedPct: used)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                Spacer(minLength: 8)
+                Text("\(Int(used.rounded()))%")
+                    .monospacedDigit()
+                    .foregroundStyle(color ?? Color.primary)
+                    .contentTransition(.numericText())
+            }
+            ProgressView(value: used, total: 100)
+                .tint(color)
+            Text(caption)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(Int(used.rounded())) percent used, \(caption)")
     }
 
-    private var fillFraction: Double {
-        (showRemaining ? window.remainingPct : window.clampedUsedPct) / 100.0
+    /// The model group when the limit is for one ("Opus", "Gemini"), else the
+    /// window itself ("5 hours", "Week").
+    private var title: String {
+        if let group = window.group, !group.isEmpty { return group }
+        return windowName(window)
     }
+
+    private var caption: String {
+        let reset = resetText(for: window, now: now)
+        guard let group = window.group, !group.isEmpty else { return reset }
+        return "\(windowName(window)) · \(reset.prefix(1).lowercased())\(reset.dropFirst())"
+    }
+}
+
+// MARK: - Tokens of one agent
+
+private struct TokensRow: View {
+    let provider: ProviderQuotaModel
 
     var body: some View {
-        let color = meterColor(usedPct: window.clampedUsedPct)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(window.label)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-
-                Spacer(minLength: 6)
-
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text("\(Int(displayedPct.rounded()))%")
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(window.clampedUsedPct >= 75 ? color : .primary)
-                        .contentTransition(.numericText())
-                    Text(showRemaining ? "left" : "used")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+        let local = provider.local
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                // What it cost, where the agent is paid for by use.
+                if local.billing != .subEquiv, local.weeklyCostUsd >= 0.005 {
+                    Text("\(formatUsd(local.dailyCostUsd)) · \(formatUsd(local.weeklyCostUsd))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
-
-            QuotaProgressBar(fraction: fillFraction, color: color, height: 7)
-
-            HStack {
-                Text(resetText(for: window, now: now))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-            }
+            Spacer(minLength: 8)
+            Text("\(formatCompactTokens(local.dailyTokens)) · \(formatCompactTokens(local.weeklyTokens))")
+                .foregroundStyle(.secondary)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilitySummary)
+        .monospacedDigit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), \(formatCompactTokens(local.dailyTokens)) tokens in 24 hours, \(formatCompactTokens(local.weeklyTokens)) in 7 days")
     }
 
-    private var accessibilitySummary: String {
-        let pct = Int(displayedPct.rounded())
-        let mode = showRemaining ? "remaining" : "used"
-        let prefix = window.group.map { "\($0), " } ?? ""
-        return "\(prefix)\(window.label), \(pct) percent \(mode), \(resetText(for: window, now: now))"
-    }
-}
-
-// MARK: - Crisp Animated Progress Bar
-
-private struct QuotaProgressBar: View {
-    let fraction: Double
-    let color: Color
-    var height: CGFloat = 7
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        GeometryReader { geo in
-            let clamped = min(max(fraction, 0), 1)
-            let fillWidth = clamped > 0 ? max(height, geo.size.width * clamped) : 0
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.08))
-                if fillWidth > 0 {
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [color.opacity(0.92), color],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: min(fillWidth, geo.size.width))
-                        .animation(
-                            reduceMotion ? .none : .spring(response: 0.38, dampingFraction: 0.95),
-                            value: clamped
-                        )
-                }
-            }
+    private var name: String {
+        let name = quotaProviderName(provider)
+        if let profile = provider.profileName, !profile.isEmpty {
+            return "\(name) · \(profile)"
         }
-        .frame(height: height)
+        return name
     }
 }
 
-// MARK: - Formatting & Color Helpers
+// MARK: - Words and colours
 
-private func meterColor(usedPct: Double) -> Color {
-    if usedPct >= 88 { return Palette.red }
-    if usedPct >= 68 { return Palette.orange }
-    return Palette.green
+/// "Claude", not "Claude Code": the section is about the account.
+private func quotaProviderName(_ provider: ProviderQuotaModel) -> String {
+    switch provider.agent {
+    case "claude": return "Claude"
+    case "codex": return "Codex"
+    case "antigravity", "gemini": return "Antigravity"
+    case "opencode": return "OpenCode"
+    case "cursor": return "Cursor"
+    default: return provider.displayName
+    }
 }
 
+/// The tint, until a limit is close: orange from 75%, red from 90%.
+private func limitColor(usedPct: Double) -> Color? {
+    if usedPct >= 90 { return Palette.red }
+    if usedPct >= 75 { return Palette.orange }
+    return nil
+}
+
+private func windowName(_ window: QuotaWindowModel) -> String {
+    switch window.windowMinutes {
+    case 300: return "5 hours"
+    case 1_440: return "Day"
+    case 10_080: return "Week"
+    default: return window.label
+    }
+}
+
+/// "2 minutes ago", "just now".
+private func quotaAge(_ ms: Int64, now: Date) -> String {
+    let date = dateFromMillis(ms)
+    if now.timeIntervalSince(date) < 60 { return "just now" }
+    let f = RelativeDateTimeFormatter()
+    f.unitsStyle = .full
+    return f.localizedString(for: date, relativeTo: now)
+}
+
+/// "Resets in 2 h 14 min" within a day, else "Resets Thursday at 09:00".
 func resetText(for window: QuotaWindowModel, now: Date) -> String {
     guard let ms = window.resetsAt else {
-        return window.clampedUsedPct < 0.5 ? "Window starts on next request" : "Reset time unavailable"
+        return window.clampedUsedPct < 0.5 ? "Starts with your next message" : "Reset time unknown"
     }
     let target = dateFromMillis(ms)
     let remaining = target.timeIntervalSince(now)
@@ -714,22 +353,17 @@ func resetText(for window: QuotaWindowModel, now: Date) -> String {
         return "Resets soon"
     }
     let totalMinutes = Int(remaining / 60)
-    let days = totalMinutes / (24 * 60)
-    let hours = (totalMinutes % (24 * 60)) / 60
+    if totalMinutes >= 24 * 60 {
+        let day = target.formatted(.dateTime.weekday(.wide))
+        let time = target.formatted(.dateTime.hour().minute())
+        return "Resets \(day) at \(time)"
+    }
+    let hours = totalMinutes / 60
     let mins = totalMinutes % 60
-
-    if days >= 1 {
-        let relative = hours > 0 ? "\(days)d \(hours)h" : "\(days)d"
-        let formatted = target.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-        return "Resets in \(relative) · \(formatted)"
-    }
     if hours >= 1 {
-        let relative = mins > 0 ? "\(hours)h \(mins)m" : "\(hours)h"
-        let formatted = target.formatted(.dateTime.hour().minute())
-        return "Resets in \(relative) · \(formatted)"
+        return "Resets in \(hours) h \(mins) min"
     }
-    let m = max(1, mins)
-    return "Resets in \(m)m"
+    return "Resets in \(max(1, mins)) min"
 }
 
 func formatCompactTokens(_ tokens: UInt64) -> String {

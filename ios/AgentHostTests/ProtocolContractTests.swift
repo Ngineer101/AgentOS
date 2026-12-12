@@ -202,6 +202,8 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(m.screenStartResult.ticket, "tkt_123")
         XCTAssertEqual(m.usageQuotasReport.providers.first?.id, "claude")
         XCTAssertEqual(m.usageQuotasReport.providers.first?.source, .live)
+        XCTAssertEqual(m.usageQuotasReport.providers.first?.refreshing, false)
+        XCTAssertEqual(m.usageQuotasReport.providers.first?.needsSignIn, false)
         XCTAssertEqual(m.usageQuotasReport.providers.first?.windows.count, 2)
         XCTAssertEqual(m.usageQuotasReport.providers.first?.credits?.usedUsd, 12.5)
         XCTAssertEqual(m.usageQuotasReport.providers.first?.local.dailyTokens, 120_000)
@@ -302,6 +304,7 @@ final class ProtocolContractTests: XCTestCase {
             "memory_changed": RPC.nMemoryChanged,
             "note_changed": RPC.nNoteChanged,
             "screen_changed": RPC.nScreenChanged,
+            "usage_quota_changed": RPC.nUsageQuotaChanged,
         ]
         XCTAssertEqual(expectedNotifications, c.notifications)
 

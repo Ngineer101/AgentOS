@@ -1,4 +1,5 @@
-//! Provider quota and rolling usage limits (`usage.quotas`, protocol 32).
+//! Provider quota and rolling usage limits (`usage.quotas`, protocol 32;
+//! answered at once and filled in by `usage.quota_changed` from protocol 34).
 //!
 //! Fetches normalized short-term (e.g. 5-hour / daily) and weekly quota windows
 //! across each logged-in agent account on the host, while keeping all provider
@@ -22,18 +23,22 @@ use crate::util::now_ms;
 use agenthost_proto::jsonrpc::RpcError;
 use agenthost_proto::*;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const WEEK_MS: i64 = 7 * DAY_MS;
 /// Serve cached quota snapshots for up to 3 minutes on normal opens.
 const CACHE_TTL_MS: i64 = 3 * 60 * 1000;
+/// `agy usage` takes seconds to answer, so Antigravity's numbers are kept longer.
+const SLOW_CACHE_TTL_MS: i64 = 10 * 60 * 1000;
+/// Host-recorded token totals are added up at most this often.
+const LOCAL_ACTIVITY_TTL_MS: i64 = 30 * 1000;
 /// Even when the user pulls to refresh (`force: true`), enforce a 30s cooldown
 /// so rapid pulls never trigger upstream 429 rate limits.
 const FORCE_COOLDOWN_MS: i64 = 30 * 1000;
@@ -48,25 +53,58 @@ const MAX_ROLLOUT_FILES: usize = 5;
 /// Consider a local log snapshot stale after 1 hour.
 const LOCAL_LOG_STALE_MS: i64 = 60 * 60 * 1000;
 
+/// The provider refused the stored login (HTTP 401/403): `needs_sign_in`.
+const CLAUDE_EXPIRED: &str = "Claude session expired — sign in again to refresh limits";
+const CODEX_EXPIRED: &str = "Codex session expired — sign in again to refresh limits";
+
 const DEFAULT_CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const DEFAULT_CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 
-/// Per-host in-memory cache for `usage.quotas`.
+/// Per-host in-memory cache for `usage.quotas`: one entry per login, so a
+/// slow provider never holds back the others.
 #[derive(Default)]
 pub struct QuotaCache {
-    state: Mutex<Option<CachedQuotas>>,
+    state: Mutex<CacheState>,
+    /// One HTTP client for every refresh, so connections are reused.
+    client: OnceLock<reqwest::Client>,
 }
 
-struct CachedQuotas {
-    fetched_at: i64,
-    providers: Vec<ProviderQuota>,
+#[derive(Default)]
+struct CacheState {
+    entries: HashMap<String, CachedQuota>,
+    /// Logins a background refresh is reading right now.
+    in_flight: HashSet<String>,
+    /// Host-recorded activity and when it was added up.
+    local: Option<(i64, HashMap<String, LocalQuotaActivity>)>,
+}
+
+struct CachedQuota {
+    /// When the provider was last asked (a failed try counts).
+    checked_at: i64,
+    quota: ProviderQuota,
 }
 
 impl QuotaCache {
     pub fn clear(&self) {
         if let Ok(mut g) = self.state.lock() {
-            *g = None;
+            g.entries.clear();
+            g.local = None;
         }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, CacheState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn client(&self) -> Result<reqwest::Client, RpcError> {
+        if let Some(c) = self.client.get() {
+            return Ok(c.clone());
+        }
+        let c = reqwest::Client::builder()
+            .timeout(HTTP_TIMEOUT)
+            .build()
+            .map_err(|e| RpcError::internal(format!("http client: {e}")))?;
+        Ok(self.client.get_or_init(|| c).clone())
     }
 }
 
@@ -79,70 +117,194 @@ struct LoginTarget {
     spec: crate::agents::AgentSpec,
 }
 
-/// Fetch (or serve cached) quota windows across all logged-in providers.
-pub async fn get(ctx: &Ctx, params: &UsageQuotasParams) -> Result<UsageQuotasReport, RpcError> {
-    let now = now_ms();
-    let local_activity = compute_local_activity(ctx, now);
-
-    // Check cache before hitting any upstream endpoint or spawning any CLI.
-    let previous_by_id: HashMap<String, ProviderQuota> = {
-        let guard = ctx.quota_cache.state.lock().unwrap();
-        if let Some(ref cached) = *guard {
-            let age = now.saturating_sub(cached.fetched_at);
-            let use_cache = if params.force {
-                age < FORCE_COOLDOWN_MS
-            } else {
-                age < CACHE_TTL_MS
-            };
-            if use_cache {
-                let mut providers = cached.providers.clone();
-                for p in &mut providers {
-                    p.local = local_activity.get(&p.id).cloned().unwrap_or_default();
-                }
-                return Ok(UsageQuotasReport {
-                    providers,
-                    fetched_at: cached.fetched_at,
-                    cached: true,
-                });
-            }
-            cached
-                .providers
-                .iter()
-                .map(|p| (p.id.clone(), p.clone()))
-                .collect()
-        } else {
-            HashMap::new()
-        }
-    };
-
-    let targets = collect_logged_in_targets(ctx);
-    let client = reqwest::Client::builder()
-        .timeout(HTTP_TIMEOUT)
-        .build()
-        .map_err(|e| RpcError::internal(format!("http client: {e}")))?;
-
-    let futs = targets.into_iter().map(|target| {
-        let client = client.clone();
-        let cfg = ctx.cfg.clone();
-        let prev = previous_by_id.get(&target.id).cloned();
-        let local = local_activity.get(&target.id).cloned().unwrap_or_default();
-        async move { fetch_provider(&client, &cfg, target, prev, local, now).await }
-    });
-    let providers: Vec<ProviderQuota> = futures::future::join_all(futs).await;
-
-    {
-        let mut guard = ctx.quota_cache.state.lock().unwrap();
-        *guard = Some(CachedQuotas {
-            fetched_at: now,
-            providers: providers.clone(),
-        });
+/// How long a login's numbers are served without asking the provider again.
+fn ttl_ms(kind: AgentKind, force: bool) -> i64 {
+    if force {
+        FORCE_COOLDOWN_MS
+    } else if kind == AgentKind::Antigravity {
+        SLOW_CACHE_TTL_MS
+    } else {
+        CACHE_TTL_MS
     }
+}
+
+/// Providers with no quota API: their numbers are the host's own records.
+fn is_local_only(kind: AgentKind) -> bool {
+    matches!(kind, AgentKind::Cursor | AgentKind::Opencode | AgentKind::Fake)
+}
+
+/// What one login contributes to this call.
+#[allow(clippy::large_enum_variant)]
+enum Slot {
+    Ready(ProviderQuota),
+    /// Has to be read; the last numbers, if any, are shown meanwhile.
+    Fetch(LoginTarget, Option<ProviderQuota>),
+}
+
+/// Fetch (or serve cached) quota windows across all logged-in providers.
+///
+/// A plain call waits for every provider. A `progressive` one (protocol 34)
+/// answers at once with what is known, reads the rest in the background and
+/// publishes each login as `usage.quota_changed` when its answer arrives.
+pub async fn get(ctx: &Arc<Ctx>, params: &UsageQuotasParams) -> Result<UsageQuotasReport, RpcError> {
+    let now = now_ms();
+    let local_activity = local_activity(ctx, now);
+    let targets = collect_logged_in_targets(ctx);
+    let client = ctx.quota_cache.client()?;
+
+    let mut oldest = now;
+    let mut slots: Vec<Slot> = Vec::with_capacity(targets.len());
+    {
+        let st = ctx.quota_cache.lock();
+        for target in targets {
+            let local = local_activity.get(&target.id).cloned().unwrap_or_default();
+            if is_local_only(target.kind) {
+                slots.push(Slot::Ready(local_only_quota(target, local, now)));
+                continue;
+            }
+            match st.entries.get(&target.id) {
+                Some(e) if now.saturating_sub(e.checked_at) < ttl_ms(target.kind, params.force) => {
+                    oldest = oldest.min(e.checked_at);
+                    let mut q = e.quota.clone();
+                    q.local = local;
+                    slots.push(Slot::Ready(q));
+                }
+                e => slots.push(Slot::Fetch(target, e.map(|e| e.quota.clone()))),
+            }
+        }
+    }
+
+    let asked = slots.iter().any(|s| matches!(s, Slot::Fetch(..)));
+    let providers: Vec<ProviderQuota> = if params.progressive {
+        slots
+            .into_iter()
+            .map(|slot| match slot {
+                Slot::Ready(q) => q,
+                Slot::Fetch(target, prev) => {
+                    let local = local_activity.get(&target.id).cloned().unwrap_or_default();
+                    let mut shown = match &prev {
+                        Some(old) => {
+                            let mut q = old.clone();
+                            q.local = local.clone();
+                            q
+                        }
+                        None => placeholder(&target, local.clone()),
+                    };
+                    shown.refreshing = true;
+                    spawn_refresh(ctx, client.clone(), target, prev, local, now);
+                    shown
+                }
+            })
+            .collect()
+    } else {
+        let futs = slots.into_iter().map(|slot| {
+            let client = client.clone();
+            let local_activity = &local_activity;
+            async move {
+                match slot {
+                    Slot::Ready(q) => q,
+                    Slot::Fetch(target, prev) => {
+                        let id = target.id.clone();
+                        let local = local_activity.get(&id).cloned().unwrap_or_default();
+                        let q = fetch_provider(&client, &ctx.cfg, target, prev, local, now).await;
+                        ctx.quota_cache.lock().entries.insert(
+                            id,
+                            CachedQuota {
+                                checked_at: now,
+                                quota: q.clone(),
+                            },
+                        );
+                        q
+                    }
+                }
+            }
+        });
+        futures::future::join_all(futs).await
+    };
 
     Ok(UsageQuotasReport {
         providers,
-        fetched_at: now,
-        cached: false,
+        fetched_at: if asked { now } else { oldest },
+        cached: !asked,
     })
+}
+
+/// Read one login in the background, keep the answer and tell every client.
+/// A login that is already being read is left to the refresh that has it.
+fn spawn_refresh(
+    ctx: &Arc<Ctx>,
+    client: reqwest::Client,
+    target: LoginTarget,
+    prev: Option<ProviderQuota>,
+    local: LocalQuotaActivity,
+    now: i64,
+) {
+    if !ctx.quota_cache.lock().in_flight.insert(target.id.clone()) {
+        return;
+    }
+    /// Frees the login even if the refresh is dropped half way.
+    struct InFlight(Arc<Ctx>, String);
+    impl Drop for InFlight {
+        fn drop(&mut self) {
+            self.0.quota_cache.lock().in_flight.remove(&self.1);
+        }
+    }
+    let guard = InFlight(ctx.clone(), target.id.clone());
+    tokio::spawn(async move {
+        let ctx = guard.0.clone();
+        let q = fetch_provider(&client, &ctx.cfg, target, prev, local, now).await;
+        ctx.quota_cache.lock().entries.insert(
+            guard.1.clone(),
+            CachedQuota {
+                checked_at: now,
+                quota: q.clone(),
+            },
+        );
+        drop(guard);
+        ctx.bus.publish(crate::bus::BusMsg::QuotaChanged(q));
+    });
+}
+
+/// A login nothing is known about yet.
+fn placeholder(target: &LoginTarget, local: LocalQuotaActivity) -> ProviderQuota {
+    ProviderQuota {
+        id: target.id.clone(),
+        agent: target.kind,
+        display_name: target.display_name.clone(),
+        profile_id: target.profile.as_ref().map(|p| p.profile_id.clone()),
+        profile_name: target.profile.as_ref().map(|p| p.name.clone()),
+        plan: None,
+        source: QuotaSource::Unavailable,
+        stale: false,
+        windows: vec![],
+        credits: None,
+        local,
+        fetched_at: 0,
+        error: None,
+        refreshing: false,
+        needs_sign_in: false,
+    }
+}
+
+/// Cursor and OpenCode: what the host recorded, nothing to ask anyone.
+fn local_only_quota(target: LoginTarget, local: LocalQuotaActivity, now: i64) -> ProviderQuota {
+    let mut q = placeholder(&target, local);
+    q.plan = (target.kind == AgentKind::Opencode).then(|| "API".to_string());
+    q.source = QuotaSource::LocalUsage;
+    q.fetched_at = now;
+    q
+}
+
+/// Host-recorded activity per login, added up at most every 30 seconds.
+fn local_activity(ctx: &Ctx, now: i64) -> HashMap<String, LocalQuotaActivity> {
+    if let Some((at, map)) = &ctx.quota_cache.lock().local {
+        if now.saturating_sub(*at) < LOCAL_ACTIVITY_TTL_MS {
+            return map.clone();
+        }
+    }
+    let map = compute_local_activity(ctx, now);
+    ctx.quota_cache.lock().local = Some((now, map.clone()));
+    map
 }
 
 fn collect_logged_in_targets(ctx: &Ctx) -> Vec<LoginTarget> {
@@ -249,51 +411,9 @@ async fn fetch_provider(
                 Err(err) => fallback_on_error(target, prev, local, now, err),
             }
         }
-        AgentKind::Cursor => ProviderQuota {
-            id: target.id,
-            agent: target.kind,
-            display_name: target.display_name,
-            profile_id,
-            profile_name,
-            plan: None,
-            source: QuotaSource::LocalUsage,
-            stale: false,
-            windows: vec![],
-            credits: None,
-            local,
-            fetched_at: now,
-            error: None,
-        },
-        AgentKind::Opencode => ProviderQuota {
-            id: target.id,
-            agent: target.kind,
-            display_name: target.display_name,
-            profile_id,
-            profile_name,
-            plan: Some("API".into()),
-            source: QuotaSource::LocalUsage,
-            stale: false,
-            windows: vec![],
-            credits: None,
-            local,
-            fetched_at: now,
-            error: None,
-        },
-        AgentKind::Fake => ProviderQuota {
-            id: target.id,
-            agent: target.kind,
-            display_name: target.display_name,
-            profile_id,
-            profile_name,
-            plan: None,
-            source: QuotaSource::LocalUsage,
-            stale: false,
-            windows: vec![],
-            credits: None,
-            local,
-            fetched_at: now,
-            error: None,
-        },
+        AgentKind::Cursor | AgentKind::Opencode | AgentKind::Fake => {
+            local_only_quota(target, local, now)
+        }
     }
 }
 
@@ -306,11 +426,13 @@ fn fallback_on_error(
     now: i64,
     err: String,
 ) -> ProviderQuota {
+    let needs_sign_in = err == CLAUDE_EXPIRED || err == CODEX_EXPIRED;
     if let Some(mut old) = prev {
         if !old.windows.is_empty() {
             old.stale = true;
             old.local = local;
             old.error = Some(err);
+            old.needs_sign_in = needs_sign_in;
             return old;
         }
     }
@@ -328,6 +450,8 @@ fn fallback_on_error(
         local,
         fetched_at: now,
         error: Some(err),
+        refreshing: false,
+        needs_sign_in,
     }
 }
 
@@ -456,7 +580,7 @@ async fn fetch_claude_quota(
         return Err("Rate limited by Anthropic — try again in a few minutes".into());
     }
     if status.as_u16() == 401 || status.as_u16() == 403 {
-        return Err("Claude session expired — sign in again to refresh limits".into());
+        return Err(CLAUDE_EXPIRED.into());
     }
     if !status.is_success() {
         return Err(format!("Anthropic usage API returned HTTP {}", status.as_u16()));
@@ -550,6 +674,8 @@ pub(crate) fn parse_claude_usage_response(
         local: LocalQuotaActivity::default(),
         fetched_at: now,
         error: None,
+        refreshing: false,
+        needs_sign_in: false,
     })
 }
 
@@ -682,6 +808,8 @@ async fn fetch_codex_quota(
             local: LocalQuotaActivity::default(),
             fetched_at: now,
             error: None,
+            refreshing: false,
+            needs_sign_in: false,
         });
     }
     let Some(token) = auth.access_token else {
@@ -712,7 +840,7 @@ async fn fetch_codex_quota(
         return Err("Rate limited by OpenAI — try again shortly".into());
     }
     if status.as_u16() == 401 || status.as_u16() == 403 {
-        return Err("Codex session expired — sign in again to refresh limits".into());
+        return Err(CODEX_EXPIRED.into());
     }
     if !status.is_success() {
         return Err(format!("Codex usage API returned HTTP {}", status.as_u16()));
@@ -822,6 +950,8 @@ pub(crate) fn parse_codex_usage_response(
         local: LocalQuotaActivity::default(),
         fetched_at: now,
         error: None,
+        refreshing: false,
+        needs_sign_in: false,
     })
 }
 
@@ -1113,6 +1243,8 @@ pub(crate) fn parse_antigravity_usage_json(v: &Value, now: i64) -> Result<Provid
         local: LocalQuotaActivity::default(),
         fetched_at: now,
         error: None,
+        refreshing: false,
+        needs_sign_in: false,
     })
 }
 
@@ -1214,10 +1346,7 @@ fn compute_local_activity(ctx: &Ctx, now: i64) -> HashMap<String, LocalQuotaActi
         Ok(s) => s,
         Err(_) => return HashMap::new(),
     };
-    let events = ctx
-        .store
-        .usage_events(Some(week_since))
-        .unwrap_or_default();
+    let events = ctx.store.turn_end_events(week_since).unwrap_or_default();
     let gw_reqs = ctx
         .store
         .gateway_requests_since(Some(week_since))

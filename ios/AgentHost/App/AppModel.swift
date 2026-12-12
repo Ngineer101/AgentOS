@@ -181,6 +181,10 @@ final class AppModel: ObservableObject {
     @Published var usageQuotas: UsageQuotasReportModel?
     @Published var usageQuotasLoading = false
     @Published var usageQuotasError: String?
+    /// Logins whose limits arrived (`usage.quota_changed`) while a
+    /// `usage.quotas` call was still waiting for its reply, by id: the reply
+    /// must not put its older "refreshing" row back over them.
+    var usageQuotaArrivals: [String: ProviderQuotaModel] = [:]
     /// Streaming side answers (`session.delta` with a `side_id`), by side id;
     /// replaced by the coalesced `side.message` event.
     @Published private(set) var sideStreaming: [String: String] = [:]
@@ -1603,6 +1607,8 @@ final class AppModel: ObservableObject {
             applyMemoryChanged(data)
         case RPC.nAgentLoginChanged:
             applyAgentLoginChanged(data)
+        case RPC.nUsageQuotaChanged:
+            applyUsageQuotaChanged(data)
         case RPC.nAutomationChanged:
             applyAutomationChanged(data)
         case RPC.nDeviceRevoked:

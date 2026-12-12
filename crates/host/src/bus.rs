@@ -4,7 +4,7 @@
 //! A subscriber that falls behind re-reads from SQLite, so a slow client never
 //! loses events.
 
-use agenthost_proto::{AgentLogin, AutomationChanged, BrowserChanged, Event, MemoryChanged, NoteChanged, PairingPending, ScreenStatus, Session, SessionDelta, TerminalChanged, VoiceStatus};
+use agenthost_proto::{AgentLogin, AutomationChanged, BrowserChanged, Event, MemoryChanged, NoteChanged, PairingPending, ProviderQuota, ScreenStatus, Session, SessionDelta, TerminalChanged, VoiceStatus};
 use serde_json::Value;
 use tokio::sync::broadcast;
 
@@ -38,6 +38,8 @@ pub enum BusMsg {
     BrowserChanged(BrowserChanged),
     /// A sign-in of an agent moved on.
     AgentLoginChanged(AgentLogin),
+    /// One login's limits arrived after a progressive `usage.quotas` call.
+    QuotaChanged(ProviderQuota),
 }
 
 #[derive(Clone)]

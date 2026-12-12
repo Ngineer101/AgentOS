@@ -591,6 +591,12 @@ pub struct UsageQuotasParams {
     /// trigger upstream rate limits).
     #[serde(default)]
     pub force: bool,
+    /// Answer at once with what the host already has (protocol 34). Logins
+    /// whose numbers are being read come back with `refreshing: true`, and
+    /// each one follows as a `usage.quota_changed` notification when its own
+    /// answer arrives. Without it the call waits for every provider.
+    #[serde(default)]
+    pub progressive: bool,
 }
 
 /// How a provider's quota snapshot was obtained.
@@ -686,6 +692,18 @@ pub struct ProviderQuota {
     /// Short user-facing note if live lookup failed or isn't supported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The host is reading this login's numbers now; a `usage.quota_changed`
+    /// notification follows (protocol 34, progressive calls only).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refreshing: bool,
+    /// The provider refused the stored login: signing in again is the fix
+    /// (protocol 34).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub needs_sign_in: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Complete payload returned by `usage.quotas` (protocol 32).

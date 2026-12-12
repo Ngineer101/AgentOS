@@ -550,6 +550,25 @@ impl Store {
         Ok(rows)
     }
 
+    /// The `turn.end` events since `since`, a session's own only: what the
+    /// quota screen adds up, without loading every tool call of the week.
+    pub fn turn_end_events(&self, since: i64) -> Result<Vec<Event>> {
+        let db = self.db();
+        let mut st = db.prepare(
+            "SELECT e.session_id, e.seq, e.type, e.payload, e.ts
+             FROM events e
+             JOIN sessions s ON s.session_id = e.session_id
+             WHERE e.ts >= ?1
+               AND e.seq > COALESCE(s.forked_base_seq, 0)
+               AND e.type = 'turn.end'
+             ORDER BY e.ts, e.seq",
+        )?;
+        let rows = st
+            .query_map(params![since], row_event)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// All non-inherited events for one session (`usage.session`).
     pub fn session_usage_events(&self, session_id: &str) -> Result<Vec<Event>> {
         let db = self.db();

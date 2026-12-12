@@ -237,10 +237,15 @@ final class CoreTests: XCTestCase {
         )
         XCTAssertTrue(shortWin.isShortTerm)
         XCTAssertEqual(shortWin.remainingPct, 62.5)
-        XCTAssertTrue(resetText(for: shortWin, now: now).hasPrefix("Resets in 2h 15m"))
+        XCTAssertTrue(resetText(for: shortWin, now: now).hasPrefix("Resets in 2 h 15 min"))
 
         let idleWin = QuotaWindowModel(id: "5h", label: "5-hour", windowMinutes: 300, usedPct: 0, resetsAt: nil)
-        XCTAssertEqual(resetText(for: idleWin, now: now), "Window starts on next request")
+        XCTAssertEqual(resetText(for: idleWin, now: now), "Starts with your next message")
+
+        let weekWin = QuotaWindowModel(id: "seven_day", label: "Weekly", windowMinutes: 10_080, usedPct: 10,
+                                       resetsAt: Int64(now.timeIntervalSince1970 * 1000) + 3 * 86_400_000)
+        XCTAssertTrue(resetText(for: weekWin, now: now).hasPrefix("Resets "))
+        XCTAssertTrue(resetText(for: weekWin, now: now).contains(" at "))
 
         XCTAssertEqual(formatCompactTokens(850), "850")
         XCTAssertEqual(formatCompactTokens(14_200), "14.2K")

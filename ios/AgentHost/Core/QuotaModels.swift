@@ -7,6 +7,12 @@ extension RPC {
     static let usageQuotas = "usage.quotas"
     /// Hosts on this protocol version or newer report provider quota limits.
     static let usageQuotasProtocolVersion: UInt32 = 32
+    /// One login's limits arrived after a progressive `usage.quotas` call.
+    /// Params are a `ProviderQuotaModel`.
+    static let nUsageQuotaChanged = "usage.quota_changed"
+    /// Hosts on this protocol version or newer answer `usage.quotas` at once
+    /// when asked with `progressive` and send each login as it arrives.
+    static let usageQuotasProgressiveProtocolVersion: UInt32 = 34
 }
 
 enum QuotaSourceKind: String, Codable, Hashable {
@@ -134,6 +140,11 @@ struct ProviderQuotaModel: Codable, Identifiable, Hashable {
     var local: LocalQuotaActivityModel = LocalQuotaActivityModel()
     var fetchedAt: Int64
     var error: String? = nil
+    /// The host is reading this login's numbers now; `usage.quota_changed`
+    /// follows (protocol 34).
+    var refreshing: Bool = false
+    /// The provider refused the stored login: signing in again is the fix.
+    var needsSignIn: Bool = false
 
     /// Highest utilization across all windows for this provider, if any.
     var peakUsedPct: Double? {
@@ -153,7 +164,9 @@ struct ProviderQuotaModel: Codable, Identifiable, Hashable {
         credits: QuotaCreditsModel? = nil,
         local: LocalQuotaActivityModel = LocalQuotaActivityModel(),
         fetchedAt: Int64,
-        error: String? = nil
+        error: String? = nil,
+        refreshing: Bool = false,
+        needsSignIn: Bool = false
     ) {
         self.id = id
         self.agent = agent
@@ -168,6 +181,8 @@ struct ProviderQuotaModel: Codable, Identifiable, Hashable {
         self.local = local
         self.fetchedAt = fetchedAt
         self.error = error
+        self.refreshing = refreshing
+        self.needsSignIn = needsSignIn
     }
 
     init(from decoder: Decoder) throws {
@@ -185,10 +200,13 @@ struct ProviderQuotaModel: Codable, Identifiable, Hashable {
         local = try c.decodeIfPresent(LocalQuotaActivityModel.self, forKey: .local) ?? LocalQuotaActivityModel()
         fetchedAt = try c.decode(Int64.self, forKey: .fetchedAt)
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        refreshing = try c.decodeIfPresent(Bool.self, forKey: .refreshing) ?? false
+        needsSignIn = try c.decodeIfPresent(Bool.self, forKey: .needsSignIn) ?? false
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, agent, plan, source, stale, windows, credits, local, error
+        case id, agent, plan, source, stale, windows, credits, local, error, refreshing
+        case needsSignIn = "needs_sign_in"
         case displayName = "display_name"
         case profileId = "profile_id"
         case profileName = "profile_name"

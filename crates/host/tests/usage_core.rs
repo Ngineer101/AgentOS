@@ -642,11 +642,89 @@ EOF
     assert!((agy.windows[1].used_pct - 45.0).abs() < 0.01);
 
     // Second call (even with force: true within 30s cooldown) serves cache.
-    let cached = usage::quotas::get(&host.ctx, &UsageQuotasParams { force: true })
-        .await
-        .unwrap();
+    let cached = usage::quotas::get(
+        &host.ctx,
+        &UsageQuotasParams {
+            force: true,
+            progressive: false,
+        },
+    )
+    .await
+    .unwrap();
     assert!(cached.cached);
     assert_eq!(cached.providers.len(), report.providers.len());
+
+    // Progressive (protocol 34): with nothing known, the call answers at once
+    // with every provider marked as refreshing, and each one's numbers follow
+    // on the bus.
+    host.ctx.quota_cache.clear();
+    let mut bus = host.ctx.bus.subscribe();
+    let progressive = UsageQuotasParams {
+        force: false,
+        progressive: true,
+    };
+    let first = usage::quotas::get(&host.ctx, &progressive).await.unwrap();
+    assert!(!first.cached);
+    assert_eq!(first.providers.len(), report.providers.len());
+    for p in &first.providers {
+        let asks = matches!(
+            p.agent,
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity
+        );
+        assert_eq!(p.refreshing, asks, "{}", p.id);
+        if asks {
+            assert!(p.windows.is_empty(), "{}", p.id);
+        }
+    }
+    // Asking again meanwhile starts nothing new: still three answers in all.
+    let again = usage::quotas::get(&host.ctx, &progressive).await.unwrap();
+    assert!(again.providers.iter().any(|p| p.refreshing));
+    let mut arrived: Vec<ProviderQuota> = vec![];
+    while arrived.len() < 3 {
+        let msg = tokio::time::timeout(std::time::Duration::from_secs(20), bus.recv())
+            .await
+            .expect("a usage.quota_changed for every provider")
+            .unwrap();
+        if let agenthost_host::bus::BusMsg::QuotaChanged(q) = msg {
+            assert!(!q.refreshing);
+            arrived.push(q);
+        }
+    }
+    let agy = arrived
+        .iter()
+        .find(|p| p.agent == AgentKind::Antigravity)
+        .unwrap();
+    assert_eq!(agy.windows.len(), 2);
+    let claude = arrived
+        .iter()
+        .find(|p| p.agent == AgentKind::Claude)
+        .unwrap();
+    assert_eq!(claude.windows[0].used_pct, 34.0);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), async {
+            loop {
+                if let Ok(agenthost_host::bus::BusMsg::QuotaChanged(_)) = bus.recv().await {
+                    break;
+                }
+            }
+        })
+        .await
+        .is_err(),
+        "the second call must not read the providers again"
+    );
+    // Now everything is known: served from the cache, nothing refreshing.
+    let done = usage::quotas::get(&host.ctx, &progressive).await.unwrap();
+    assert!(done.cached);
+    assert!(done.providers.iter().all(|p| !p.refreshing));
+    assert_eq!(
+        done.providers
+            .iter()
+            .find(|p| p.agent == AgentKind::Codex)
+            .unwrap()
+            .windows
+            .len(),
+        2
+    );
 
     std::env::remove_var("AGENTHOST_CLAUDE_USAGE_URL");
     std::env::remove_var("AGENTHOST_CODEX_USAGE_URL");
