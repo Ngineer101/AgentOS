@@ -270,8 +270,14 @@ impl Gateway {
             .as_str()
             .ok_or_else(|| anyhow!("no token endpoint"))?;
         let resp = self.http.post(ep).form(&form).send().await?;
-        if !resp.status().is_success() {
+        let status = resp.status().as_u16();
+        // Only a refusal means the sign-in is gone; a server having a bad
+        // moment (5xx, rate limit) is worth trying again later.
+        if matches!(status, 400 | 401 | 403) {
             bail!(NeedsSignIn);
+        }
+        if !resp.status().is_success() {
+            bail!("could not renew the sign-in: HTTP {status}");
         }
         let mut new: Value = resp.json().await?;
         if new["refresh_token"].is_null() {
@@ -292,12 +298,20 @@ impl Gateway {
         Ok(serde_json::from_slice(&raw)?)
     }
 
-    pub(super) async fn force_refresh(&self, c: &ConnectorRow) -> Result<()> {
+    /// Renew the sign-in after the server refused `used` (the header a call
+    /// sent). Does nothing when another call already renewed it meanwhile.
+    pub(super) async fn force_refresh(&self, c: &ConnectorRow, used: Option<&str>) -> Result<()> {
+        let lock = self.token_lock(&c.connector_id);
+        let _one = lock.lock().await;
         let raw = self
             .secrets
             .get(&secret_name(&c.connector_id, "oauth"))?
             .ok_or(NeedsSignIn)?;
         let tok: Value = serde_json::from_slice(&raw)?;
+        let current = format!("Bearer {}", tok["access_token"].as_str().unwrap_or_default());
+        if used.is_some_and(|u| u != current) {
+            return Ok(());
+        }
         if !tok["refresh_token"].is_string() {
             bail!(NeedsSignIn);
         }

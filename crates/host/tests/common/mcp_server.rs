@@ -4,7 +4,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -12,6 +12,21 @@ pub struct TestMcpState {
     pub calls: Mutex<Vec<(String, Value)>>,
     pub auth_headers: Mutex<Vec<String>>,
     pub inits: AtomicUsize,
+    /// Tools listed after the two built in: a test's "new version".
+    pub extra_tools: Mutex<Vec<Value>>,
+    /// Bumped to forget every session, as a redeployed server does.
+    pub deploys: AtomicUsize,
+    /// Answer every request with a 500.
+    pub down: AtomicBool,
+}
+
+impl TestMcpState {
+    fn session(&self) -> String {
+        match self.deploys.load(Ordering::SeqCst) {
+            0 => "test-session".into(),
+            n => format!("test-session-{n}"),
+        }
+    }
 }
 
 pub struct TestMcp {
@@ -70,6 +85,18 @@ async fn handle(
                 .unwrap();
         }
     }
+    if st.down.load(Ordering::SeqCst) {
+        return Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+    }
+    let session = st.session();
+    let sent_session = req
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let body = req.into_body().collect().await.unwrap().to_bytes();
     let msg: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
     let id = msg.get("id").cloned();
@@ -80,15 +107,25 @@ async fn handle(
             .body(Full::new(Bytes::new()))
             .unwrap();
     };
+    if method != "initialize" && sent_session.is_some_and(|s| s != session) {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+    }
     let result = match method {
         "initialize" => {
             st.inits.fetch_add(1, Ordering::SeqCst);
             json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"test","version":"1"}})
         }
-        "tools/list" => json!({"tools": [
-            {"name":"echo","description":"Echo text back","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}},"annotations":{"readOnlyHint":true}},
-            {"name":"create_note","description":"Create a note","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}}
-        ]}),
+        "tools/list" => {
+            let mut tools = vec![
+                json!({"name":"echo","description":"Echo text back","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}},"annotations":{"readOnlyHint":true}}),
+                json!({"name":"create_note","description":"Create a note","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}}),
+            ];
+            tools.extend(st.extra_tools.lock().unwrap().iter().cloned());
+            json!({"tools": tools})
+        }
         "tools/call" => {
             let name = msg["params"]["name"].as_str().unwrap_or("").to_string();
             let args = msg["params"]["arguments"].clone();
@@ -103,7 +140,7 @@ async fn handle(
                 json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":text}]}});
             return Response::builder()
                 .header("content-type", "text/event-stream")
-                .header("mcp-session-id", "test-session")
+                .header("mcp-session-id", session.as_str())
                 .body(Full::new(Bytes::from(format!(
                     "event: message\ndata: {resp}\n\n"
                 ))))
@@ -121,7 +158,7 @@ async fn handle(
     };
     Response::builder()
         .header("content-type", "application/json")
-        .header("mcp-session-id", "test-session")
+        .header("mcp-session-id", session.as_str())
         .body(Full::new(Bytes::from(
             json!({"jsonrpc":"2.0","id":id,"result":result}).to_string(),
         )))

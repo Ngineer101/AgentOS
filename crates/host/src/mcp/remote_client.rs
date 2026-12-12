@@ -36,13 +36,25 @@ impl Gateway {
                 Ok(Some(format!("Bearer {}", String::from_utf8_lossy(&t))))
             }
             ConnectorAuth::Oauth => {
-                let Some(raw) = self.secrets.get(&secret_name(&c.connector_id, "oauth"))? else {
+                let name = secret_name(&c.connector_id, "oauth");
+                let Some(raw) = self.secrets.get(&name)? else {
                     bail!(NeedsSignIn)
                 };
                 let mut tok: Value = serde_json::from_slice(&raw)?;
-                let expires = tok["expires_at"].as_i64().unwrap_or(i64::MAX);
-                if expires - 60_000 < now_ms() && tok["refresh_token"].is_string() {
-                    tok = self.oauth_refresh(c, &tok).await?;
+                let expiring = |tok: &Value| {
+                    tok["expires_at"].as_i64().unwrap_or(i64::MAX) - 60_000 < now_ms()
+                        && tok["refresh_token"].is_string()
+                };
+                if expiring(&tok) {
+                    let lock = self.token_lock(&c.connector_id);
+                    let _one = lock.lock().await;
+                    // Another call may have refreshed it while this one waited.
+                    if let Some(raw) = self.secrets.get(&name)? {
+                        tok = serde_json::from_slice(&raw)?;
+                    }
+                    if expiring(&tok) {
+                        tok = self.oauth_refresh(c, &tok).await?;
+                    }
                 }
                 Ok(Some(format!(
                     "Bearer {}",
@@ -50,6 +62,15 @@ impl Gateway {
                 )))
             }
         }
+    }
+
+    pub(super) fn token_lock(&self, connector_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.token_locks
+            .lock()
+            .unwrap()
+            .entry(connector_id.to_string())
+            .or_default()
+            .clone()
     }
 
     pub(super) async fn post(
@@ -141,7 +162,7 @@ impl Gateway {
                         drop(rs);
                         if attempt == 0
                             && c.auth == ConnectorAuth::Oauth
-                            && self.force_refresh(c).await.is_ok()
+                            && self.force_refresh(c, auth.as_deref()).await.is_ok()
                         {
                             continue;
                         }
@@ -179,6 +200,9 @@ impl Gateway {
                 if rs.session_id == session_id {
                     *rs = RemoteSession::default();
                 }
+                drop(rs);
+                // Usually a new deployment, which may bring different tools.
+                self.tools_may_have_changed(&c.connector_id);
                 continue;
             }
             if status == reqwest::StatusCode::UNAUTHORIZED {
@@ -189,7 +213,7 @@ impl Gateway {
                 drop(rs);
                 if attempt == 0
                     && c.auth == ConnectorAuth::Oauth
-                    && self.force_refresh(c).await.is_ok()
+                    && self.force_refresh(c, auth.as_deref()).await.is_ok()
                 {
                     continue;
                 }
@@ -207,38 +231,40 @@ impl Gateway {
         bail!("connector request failed")
     }
 
-    /// Fetch and classify a connector's tools, updating its status.
-    pub(super) async fn refresh_tools(&self, c: &mut ConnectorRow) {
+    /// A connector's tools as its server lists them now, classified.
+    pub(super) async fn fetch_tools(&self, c: &ConnectorRow) -> Result<Vec<RawTool>> {
         let mut tools = vec![];
         let mut cursor: Option<String> = None;
-        let result: Result<()> = async {
-            for _ in 0..20 {
-                let params = match &cursor {
-                    Some(cur) => json!({"cursor": cur}),
-                    None => json!({}),
+        for _ in 0..20 {
+            let params = match &cursor {
+                Some(cur) => json!({"cursor": cur}),
+                None => json!({}),
+            };
+            let r = self.remote_call(c, "tools/list", params).await?;
+            for t in r["tools"].as_array().cloned().unwrap_or_default() {
+                let Some(name) = t["name"].as_str() else {
+                    continue;
                 };
-                let r = self.remote_call(c, "tools/list", params).await?;
-                for t in r["tools"].as_array().cloned().unwrap_or_default() {
-                    let Some(name) = t["name"].as_str() else {
-                        continue;
-                    };
-                    tools.push(RawTool {
-                        name: name.to_string(),
-                        description: t["description"].as_str().map(str::to_string),
-                        kind: classify(&t),
-                        definition: t.clone(),
-                    });
-                }
-                cursor = r["nextCursor"].as_str().map(str::to_string);
-                if cursor.is_none() {
-                    break;
-                }
+                tools.push(RawTool {
+                    name: name.to_string(),
+                    description: t["description"].as_str().map(str::to_string),
+                    kind: classify(&t),
+                    definition: t.clone(),
+                });
             }
-            Ok(())
+            cursor = r["nextCursor"].as_str().map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
         }
-        .await;
+        Ok(tools)
+    }
+
+    /// Fetch and classify a connector's tools, updating its status.
+    pub(super) async fn refresh_tools(&self, c: &mut ConnectorRow) {
+        let result = self.fetch_tools(c).await;
         match result {
-            Ok(()) => {
+            Ok(tools) => {
                 c.tools = tools;
                 c.status = "ok".into();
                 c.status_detail = None;

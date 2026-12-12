@@ -169,6 +169,7 @@ impl ConnectorAdmin for Arc<Gateway> {
             m::CONNECTOR_UPDATE => {
                 let u: ConnectorUpdateParams = serde_json::from_value(p).map_err(bad)?;
                 let mut c = self.get(&u.connector_id)?;
+                let mut turned_on = false;
                 if let Some(n) = u.name {
                     let n = n.trim();
                     if n.is_empty() {
@@ -205,6 +206,7 @@ impl ConnectorAdmin for Arc<Gateway> {
                     c.name = n.to_string();
                 }
                 if let Some(e) = u.enabled {
+                    turned_on = e && !c.enabled;
                     c.enabled = e;
                 }
                 if let Some(wp) = u.write_policy {
@@ -240,6 +242,10 @@ impl ConnectorAdmin for Arc<Gateway> {
                     .store
                     .connector_save(&c)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
+                // Switched off, it was left out of background refreshes.
+                if turned_on {
+                    let _ = self.refresh_tx.send(c.connector_id.clone());
+                }
                 self.view(&c)
             }
             m::CONNECTOR_REMOVE => {

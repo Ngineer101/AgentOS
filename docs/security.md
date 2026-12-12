@@ -81,7 +81,13 @@ system ships) is turned off for Codex but not hidden from it.
 ## Leaving the sandbox, with your approval
 
 - **MCP connectors** are reached only through the host's gateway, which holds
-  the credentials and asks before write tools by default.
+  the credentials and asks before write tools by default. The host fetches
+  each connector's tool list again by itself (when it starts, twice a day,
+  and when a server restarts), so a server's new tools arrive without
+  signing in again. A new tool gets the connector's policy for its kind
+  (write tools ask), a policy you set for one tool stays with that tool's
+  name, and every change is written to the audit log
+  (`connector.tools_changed`, with the tools added, removed and changed).
 - **Installing a tool** on your computer goes only through the gateway's
   built-in `agenthost__install_tool`: you see the exact command and the
   agent's reason, and it runs as you, outside the sandbox, only after you

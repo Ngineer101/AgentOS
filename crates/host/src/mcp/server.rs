@@ -28,6 +28,7 @@ impl Gateway {
     ) -> Result<Arc<Gateway>> {
         let socket = ctx.cfg.runtime_dir.join("gw.sock");
         let (mut listener, mut bound) = bind_gateway_socket(&socket)?;
+        let (refresh_tx, refresh_rx) = tokio::sync::mpsc::unbounded_channel();
         let gw = Arc::new(Gateway {
             ctx,
             secrets,
@@ -46,8 +47,12 @@ impl Gateway {
             renamed: Mutex::new(HashMap::new()),
             browsers,
             browser_ok: Mutex::new(Default::default()),
+            refresh_asked: Mutex::new(HashMap::new()),
+            refresh_tx,
+            token_locks: Mutex::new(HashMap::new()),
             automations: Default::default(),
         });
+        gw.spawn_tool_refresh(refresh_rx);
         // Icons for connectors added before the host fetched them.
         let g = gw.clone();
         tokio::spawn(async move {

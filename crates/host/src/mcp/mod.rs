@@ -43,8 +43,14 @@ mod file_tools;
 mod memory_tools;
 mod oauth;
 mod overflow_tools;
+mod refresh;
 mod remote_client;
 mod server;
+/// The integration tests' remote MCP server, for tests in this module too.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tests/common/mcp_server.rs"]
+mod test_mcp_server;
 
 pub use approvals::{RUN_EVERYTHING_CONFIRMED_KEY, STILL_ASK_KEY};
 pub use file_tools::SEND_FILE_TOOL;
@@ -110,6 +116,14 @@ pub struct Gateway {
     browsers: Arc<crate::browser::Browsers>,
     /// Sessions the user let use the browser.
     browser_ok: Mutex<std::collections::HashSet<String>>,
+    /// When a dropped session last asked for each connector's tools to be
+    /// fetched again (ms).
+    refresh_asked: Mutex<HashMap<String, i64>>,
+    /// Connectors whose tools should be fetched again soon (see [`refresh`]).
+    refresh_tx: tokio::sync::mpsc::UnboundedSender<String>,
+    /// One OAuth token refresh per connector at a time: refresh tokens are
+    /// often single-use, so two at once can leave the connector signed out.
+    token_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Set once the host has both: for `agenthost__create_automation`.
     automations: std::sync::OnceLock<Arc<crate::automations::Automations>>,
 }
@@ -323,6 +337,9 @@ mod tests {
             renamed: Mutex::new(HashMap::new()),
             browsers: host.browsers.clone(),
             browser_ok: Mutex::new(Default::default()),
+            refresh_asked: Mutex::new(HashMap::new()),
+            refresh_tx: tokio::sync::mpsc::unbounded_channel().0,
+            token_locks: Mutex::new(HashMap::new()),
             automations: Default::default(),
         });
 
@@ -380,6 +397,9 @@ mod tests {
             renamed: Mutex::new(HashMap::new()),
             browsers: host.browsers.clone(),
             browser_ok: Mutex::new(Default::default()),
+            refresh_asked: Mutex::new(HashMap::new()),
+            refresh_tx: tokio::sync::mpsc::unbounded_channel().0,
+            token_locks: Mutex::new(HashMap::new()),
             automations: Default::default(),
         });
         gw.set_automations(host.automations.clone());

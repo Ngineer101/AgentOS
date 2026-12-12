@@ -58,7 +58,14 @@ pub struct HostConfig {
     /// sessions (normally only applied to agents with a hard eager cap, such as
     /// Antigravity).
     pub mcp_tool_budget_override: Option<usize>,
+    /// How often connectors' tool lists are fetched again in the background
+    /// (also once shortly after the host starts). None: never.
+    pub connector_refresh_every: Option<std::time::Duration>,
 }
+
+/// Twice a day: servers change their tools rarely, and one that redeploys is
+/// usually noticed sooner (it drops the host's session).
+pub const CONNECTOR_REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(12 * 60 * 60);
 
 /// The catalog `connector.search` uses.
 pub const INTEGRATIONS_URL: &str = "https://integrations.sh";
@@ -98,6 +105,7 @@ impl HostConfig {
             screen_max_view: None,
             apns_url: None,
             mcp_tool_budget_override: None,
+            connector_refresh_every: Some(CONNECTOR_REFRESH_EVERY),
         })
     }
 
@@ -127,6 +135,7 @@ impl HostConfig {
             screen_max_view: None,
             apns_url: None,
             mcp_tool_budget_override: None,
+            connector_refresh_every: None,
         }
     }
 
