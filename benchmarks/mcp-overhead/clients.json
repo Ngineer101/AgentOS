@@ -22,8 +22,14 @@
     {
       "name": "Codex",
       "verdict": "on-demand",
-      "note": "MCP tools are deferred behind tool search whenever tool search is enabled.",
-      "source": "https://github.com/openai/codex/blob/main/codex-rs/core/src/mcp_tool_exposure.rs"
+      "note": "Since June 2026 every MCP tool sits behind tool search when the model supports it. Other models get them up front.",
+      "source": "https://github.com/openai/codex/pull/29486"
+    },
+    {
+      "name": "Antigravity",
+      "verdict": "on-demand",
+      "note": "MCP tools are lazy-loaded by default: the prompt lists tool names and the agent reads a tool's schema file when it needs it.",
+      "source": "https://antigravity.google/docs/mcp"
     },
     {
       "name": "OpenCode",

@@ -48,11 +48,26 @@ def size(text: str) -> dict:
 
 # --- transports -------------------------------------------------------------
 
+def sse_messages(body: str):
+    """The JSON messages in an event stream. An event's data may span several
+    "data:" lines; keep-alives, comments and anything that isn't JSON are skipped."""
+    for event in re.split(r"\r?\n\r?\n", body):
+        data = "\n".join(line[5:].removeprefix(" ") for line in event.splitlines() if line.startswith("data:"))
+        if not data.strip():
+            continue
+        try:
+            message = json.loads(data)
+        except ValueError:
+            continue
+        if isinstance(message, dict):
+            yield message
+
+
 class Http:
     """Streamable HTTP: one POST per message, answer is JSON or an SSE stream."""
 
     def __init__(self, url: str, headers: dict):
-        self.url, self.headers, self.session = url, headers, None
+        self.url, self.headers, self.session, self.version = url, headers, None, PROTOCOL
 
     def send(self, message: dict):
         headers = {
@@ -63,7 +78,9 @@ class Http:
         }
         if self.session:
             headers["mcp-session-id"] = self.session
-            headers["mcp-protocol-version"] = PROTOCOL
+        if message.get("method") != "initialize":
+            # Every request after initialize names the version, session or not.
+            headers["mcp-protocol-version"] = self.version
         req = urllib.request.Request(self.url, compact(message).encode(), headers)
         try:
             with urllib.request.urlopen(req, timeout=60) as res:
@@ -76,13 +93,17 @@ class Http:
         if "id" not in message:
             return None
         if "text/event-stream" in kind:
-            for line in body.splitlines():
-                if line.startswith("data:"):
-                    data = json.loads(line[5:])
-                    if data.get("id") == message["id"]:
-                        return data
+            for data in sse_messages(body):
+                if data.get("id") == message["id"]:
+                    return self.note_version(message, data)
             raise RuntimeError("no answer in the event stream")
-        return json.loads(body)
+        return self.note_version(message, json.loads(body))
+
+    def note_version(self, message: dict, answer: dict) -> dict:
+        """Later requests name the version the server chose in its initialize answer."""
+        if message.get("method") == "initialize":
+            self.version = (answer.get("result") or {}).get("protocolVersion") or PROTOCOL
+        return answer
 
     def close(self):
         pass
@@ -112,7 +133,14 @@ class Stdio:
         raise RuntimeError("the server exited before answering")
 
     def close(self):
+        self.proc.stdin.close()
         self.proc.terminate()
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        self.proc.stdout.close()
 
 
 def fetch_live(transport) -> dict:
@@ -340,7 +368,7 @@ def main() -> int:
     results["servers"] = {sid: r for sid, r in results["servers"].items() if sid in listed}
     results["tokenizer"] = "o200k_base"
     results["measured"] = "compact JSON of name + description + inputSchema, per tool"
-    results["servers"] = dict(sorted(results["servers"].items(), key=lambda kv: -kv[1]["bytes"]))
+    results["servers"] = dict(sorted(results["servers"].items(), key=lambda kv: (-kv[1]["tokens"], -kv[1]["bytes"])))
     results_path.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n")
     return 1 if failed else 0
 

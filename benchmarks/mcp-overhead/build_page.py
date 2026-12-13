@@ -20,7 +20,7 @@ REPO = "https://github.com/Ngineer101/AgentOS"
 WINDOW = 200_000  # a common context window, in tokens
 
 results = json.loads((HERE / "results.json").read_text())
-servers = sorted(results["servers"].items(), key=lambda kv: -kv[1]["bytes"])
+servers = sorted(results["servers"].items(), key=lambda kv: (-kv[1]["tokens"], -kv[1]["bytes"]))
 by_id = dict(servers)
 
 
@@ -176,7 +176,8 @@ page = f'''<!doctype html>
 {facts}
   </div>
 {clients_block}
-  <h2>If your client loads up front</h2>
+  <h2>When tools still load up front</h2>
+  <p class="bm-note">An older version, a model without tool search, a tool you pinned as always loaded, or a client not on this list.</p>
   <div class="bm-do">
     <div><h3>Connect less</h3><p>A server you aren't using still takes its share.</p></div>
     <div><h3>Turn off unused tools</h3><p>AgentOS shows each connector's size and has a switch per tool.</p></div>
@@ -203,6 +204,7 @@ page = f'''<!doctype html>
     <nav aria-label="Footer">
       <a href="/docs/">Docs</a>
       <a href="/docs/security/">Security</a>
+      <a href="/benchmarks/mcp-overhead/">Benchmark</a>
       <a href="{REPO}">GitHub</a>
       <a href="{REPO}/issues">Issues</a>
     </nav>

@@ -59,19 +59,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"sign in first")
             return
+        if message.get("method") != "initialize":
+            assert self.headers.get("mcp-protocol-version") == "2025-06-18", "the protocol version was not sent"
         if "id" not in message:
             self.send_response(202)
             self.end_headers()
             return
         if message["method"] == "initialize":
             body = {"protocolVersion": "2025-06-18", "serverInfo": {"name": "fake"}}
-            kind, session = "application/json", "abc"
+            kind, session = "application/json", None if self.path == "/nosession" else "abc"
         else:
-            assert self.headers.get("mcp-session-id") == "abc", "the session id was not sent back"
+            if self.path != "/nosession":
+                assert self.headers.get("mcp-session-id") == "abc", "the session id was not sent back"
             page = {"tools": TOOLS[2:]} if message["params"].get("cursor") else {"tools": TOOLS[:2], "nextCursor": "p2"}
             body, kind, session = page, "text/event-stream", None
         answer = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": body})
-        data = (f"event: message\ndata: {answer}\n\n" if kind == "text/event-stream" else answer).encode()
+        if kind == "text/event-stream":
+            # A comment, an empty keep-alive, a line that isn't JSON, then the answer over several data lines.
+            spread = "\n".join("data: " + line for line in json.dumps(json.loads(answer), indent=1).splitlines())
+            answer = f": ping\n\ndata:\n\ndata: [DONE\n\nevent: message\n{spread}\n\n"
+        data = answer.encode()
         self.send_response(200)
         self.send_header("content-type", kind)
         if session:
@@ -98,6 +105,8 @@ def main():
     # An open hosted server, with a two-page list.
     got = bench.fetch({"id": "open", "name": "Open", "url": base + "/open"})
     assert [t["name"] for t in got["tools"]] == names and got["source"] == "http"
+    # A server that hands out no session id still gets the protocol version.
+    assert [t["name"] for t in bench.fetch({"id": "plain", "name": "Plain", "url": base + "/nosession"})["tools"]] == names
 
     # A local command.
     got = bench.fetch({"id": "local", "name": "Local", "command": [sys.executable, "-c", STDIO, json.dumps(TOOLS)]})

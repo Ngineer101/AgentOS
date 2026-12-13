@@ -25,6 +25,9 @@ python3 benchmarks/mcp-overhead/build_page.py --check  # the page matches result
 uv run benchmarks/mcp-overhead/test_bench.py           # bench.py itself works
 ```
 
+CI runs the same three on every change to the benchmark or its page, and
+`scripts/ci.sh benchmark` runs them locally.
+
 `uv` installs the one dependency, `tiktoken`, which downloads its token table
 the first time it runs.
 

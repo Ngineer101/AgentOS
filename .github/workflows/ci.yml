@@ -28,6 +28,7 @@ jobs:
       host: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.host == 'true' }}
       relay: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.relay == 'true' }}
       desktop: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.desktop == 'true' }}
+      benchmark: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.benchmark == 'true' }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@v3
@@ -49,6 +50,10 @@ jobs:
             desktop:
               - *rust
               - 'desktop/**'
+            benchmark:
+              - 'benchmarks/**'
+              - 'website/public/benchmarks/**'
+              - '.github/workflows/ci.yml'
 
   rust-linux:
     needs: changes
@@ -99,3 +104,28 @@ jobs:
       - name: Test the desktop app (Rune)
         working-directory: desktop
         run: cargo nextest run --config-file ../.config/nextest.toml --profile ci
+
+  # The benchmark page must match results.json, and results.json the saved tool lists.
+  benchmark:
+    needs: changes
+    if: needs.changes.outputs.benchmark == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      # tiktoken downloads its token table once; keep it between runs.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/tiktoken
+          key: tiktoken-o200k_base
+      - name: The page matches results.json
+        run: python3 benchmarks/mcp-overhead/build_page.py --check
+      - name: results.json matches the saved tool lists
+        run: uv run benchmarks/mcp-overhead/bench.py --verify
+        env:
+          TIKTOKEN_CACHE_DIR: ~/.cache/tiktoken
+      - name: bench.py works against stand-in servers
+        run: uv run benchmarks/mcp-overhead/test_bench.py
+        env:
+          TIKTOKEN_CACHE_DIR: ~/.cache/tiktoken

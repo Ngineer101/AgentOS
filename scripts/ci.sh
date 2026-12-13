@@ -2,8 +2,8 @@
 # Run the CI checks on this machine: the same tests .github/workflows/ci.yml runs.
 #
 #   scripts/ci.sh                  only the parts your branch changes (vs origin/main, uncommitted work included)
-#   scripts/ci.sh --all            host, relay and desktop
-#   scripts/ci.sh host desktop     just these parts (host, relay, desktop)
+#   scripts/ci.sh --all            host, relay, desktop and benchmark
+#   scripts/ci.sh host desktop     just these parts (host, relay, desktop, benchmark)
 #   scripts/ci.sh --install-hook   run this before every `git push` (skip once with --no-verify)
 #
 # The host tests use cargo-nextest when it's installed (cargo install cargo-nextest), else cargo test.
@@ -18,7 +18,7 @@ parts=() all=0
 while (( $# )); do
   case "$1" in
     --all) all=1 ;;
-    host|relay|desktop) parts+=("$1") ;;
+    host|relay|desktop|benchmark) parts+=("$1") ;;
     --install-hook)
       hooks="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
       if [[ -n "$(git config core.hooksPath || true)" ]]; then
@@ -47,20 +47,21 @@ done
 # Which parts to run. These patterns follow the filters in ci.yml.
 rust_files='^(crates/|Cargo\.(toml|lock)$|\.config/nextest\.toml$|scripts/ci\.sh$)'
 if (( all )); then
-  parts=(host relay desktop)
+  parts=(host relay desktop benchmark)
 elif (( ${#parts[@]} == 0 )); then
   if base="$(git merge-base HEAD origin/main 2>/dev/null)"; then
     changed="$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)"
     grep -qE "$rust_files" <<<"$changed" && parts+=(host)
     grep -qE '^(relay/|scripts/ci\.sh$)' <<<"$changed" && parts+=(relay)
     grep -qE "$rust_files|^desktop/" <<<"$changed" && parts+=(desktop)
+    grep -qE '^(benchmarks/|website/public/benchmarks/|scripts/ci\.sh$)' <<<"$changed" && parts+=(benchmark)
     if (( ${#parts[@]} == 0 )); then
-      echo "==> nothing to test: no host, relay or desktop changes since origin/main (--all runs everything)"
+      echo "==> nothing to test: no host, relay, desktop or benchmark changes since origin/main (--all runs everything)"
       exit 0
     fi
   else
     echo "==> no origin/main to compare with; running everything"
-    parts=(host relay desktop)
+    parts=(host relay desktop benchmark)
   fi
 fi
 
@@ -126,6 +127,12 @@ run_desktop() (
     cargo test --no-fail-fast
   fi
 )
+
+run_benchmark() {
+  python3 benchmarks/mcp-overhead/build_page.py --check || return 1
+  uv run benchmarks/mcp-overhead/bench.py --verify || return 1
+  uv run benchmarks/mcp-overhead/test_bench.py
+}
 
 started=$SECONDS
 for p in "${parts[@]}"; do
