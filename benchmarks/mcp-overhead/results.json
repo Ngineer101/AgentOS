@@ -1,0 +1,2923 @@
+{
+  "servers": {
+    "amplitude": {
+      "name": "Amplitude",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.amplitude.com/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 43,
+      "bytes": 345591,
+      "tokens": 79718,
+      "description_bytes": 137461,
+      "schema_bytes": 202863,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 217,
+      "tools": [
+        {
+          "name": "query_amplitude_data",
+          "bytes": 34152,
+          "tokens": 8251,
+          "description_bytes": 11662,
+          "schema_bytes": 22052
+        },
+        {
+          "name": "get_amp_taxonomy",
+          "bytes": 32919,
+          "tokens": 7581,
+          "description_bytes": 15977,
+          "schema_bytes": 16649
+        },
+        {
+          "name": "manage_amp_properties",
+          "bytes": 30621,
+          "tokens": 6852,
+          "description_bytes": 16422,
+          "schema_bytes": 14000
+        },
+        {
+          "name": "manage_amp_events",
+          "bytes": 23713,
+          "tokens": 5359,
+          "description_bytes": 11844,
+          "schema_bytes": 11706
+        },
+        {
+          "name": "use_amp_dashboards",
+          "bytes": 17649,
+          "tokens": 3923,
+          "description_bytes": 3400,
+          "schema_bytes": 14171
+        },
+        {
+          "name": "use_amplitude_cohorts",
+          "bytes": 17253,
+          "tokens": 4098,
+          "description_bytes": 3370,
+          "schema_bytes": 13781
+        },
+        {
+          "name": "use_amplitude_metrics",
+          "bytes": 15138,
+          "tokens": 3446,
+          "description_bytes": 1446,
+          "schema_bytes": 13612
+        },
+        {
+          "name": "use_amp_experiments",
+          "bytes": 12868,
+          "tokens": 2892,
+          "description_bytes": 3605,
+          "schema_bytes": 9172
+        },
+        {
+          "name": "use_amp_flags",
+          "bytes": 12190,
+          "tokens": 2823,
+          "description_bytes": 2163,
+          "schema_bytes": 9919
+        },
+        {
+          "name": "get_amplitude_agent_analytics_info",
+          "bytes": 11473,
+          "tokens": 2622,
+          "description_bytes": 1427,
+          "schema_bytes": 9890
+        },
+        {
+          "name": "use_amplitude_data_connections",
+          "bytes": 11137,
+          "tokens": 2593,
+          "description_bytes": 4885,
+          "schema_bytes": 6074
+        },
+        {
+          "name": "get_amp_session_replay_info",
+          "bytes": 9760,
+          "tokens": 2337,
+          "description_bytes": 3321,
+          "schema_bytes": 6237
+        },
+        {
+          "name": "search_amp_data_taxonomy",
+          "bytes": 8727,
+          "tokens": 2036,
+          "description_bytes": 5137,
+          "schema_bytes": 3349
+        },
+        {
+          "name": "use_amp_notebooks",
+          "bytes": 7148,
+          "tokens": 1654,
+          "description_bytes": 1325,
+          "schema_bytes": 5749
+        },
+        {
+          "name": "run_amp",
+          "bytes": 6138,
+          "tokens": 1547,
+          "description_bytes": 4828,
+          "schema_bytes": 1089
+        },
+        {
+          "name": "use_amplitude_chart_monitors",
+          "bytes": 5964,
+          "tokens": 1410,
+          "description_bytes": 2370,
+          "schema_bytes": 3503
+        },
+        {
+          "name": "manage_amp_entities",
+          "bytes": 5646,
+          "tokens": 1312,
+          "description_bytes": 2007,
+          "schema_bytes": 3554
+        },
+        {
+          "name": "get_amplitude_charts",
+          "bytes": 5517,
+          "tokens": 1351,
+          "description_bytes": 3149,
+          "schema_bytes": 2280
+        },
+        {
+          "name": "create_group_types",
+          "bytes": 5489,
+          "tokens": 1234,
+          "description_bytes": 3545,
+          "schema_bytes": 1749
+        },
+        {
+          "name": "save_chart_edits",
+          "bytes": 5462,
+          "tokens": 1213,
+          "description_bytes": 2641,
+          "schema_bytes": 2718
+        },
+        {
+          "name": "get_amp_user_data",
+          "bytes": 5268,
+          "tokens": 1216,
+          "description_bytes": 2673,
+          "schema_bytes": 2504
+        },
+        {
+          "name": "use_amplitude_ai_feedback",
+          "bytes": 5235,
+          "tokens": 1218,
+          "description_bytes": 1675,
+          "schema_bytes": 3405
+        },
+        {
+          "name": "get_data_warehouse_destinations",
+          "bytes": 4963,
+          "tokens": 1113,
+          "description_bytes": 3970,
+          "schema_bytes": 891
+        },
+        {
+          "name": "search_amp_entities",
+          "bytes": 4955,
+          "tokens": 1069,
+          "description_bytes": 1520,
+          "schema_bytes": 3354
+        },
+        {
+          "name": "get_agent_results",
+          "bytes": 4898,
+          "tokens": 1099,
+          "description_bytes": 2531,
+          "schema_bytes": 2233
+        },
+        {
+          "name": "use_amp_ai_visibility",
+          "bytes": 4616,
+          "tokens": 1059,
+          "description_bytes": 425,
+          "schema_bytes": 4122
+        },
+        {
+          "name": "manage_amp_branches",
+          "bytes": 4399,
+          "tokens": 983,
+          "description_bytes": 2759,
+          "schema_bytes": 1543
+        },
+        {
+          "name": "render_amp_session_replay",
+          "bytes": 4242,
+          "tokens": 1058,
+          "description_bytes": 3134,
+          "schema_bytes": 926
+        },
+        {
+          "name": "share_amp_entities",
+          "bytes": 4144,
+          "tokens": 995,
+          "description_bytes": 1279,
+          "schema_bytes": 2785
+        },
+        {
+          "name": "get_amplitude_context",
+          "bytes": 4100,
+          "tokens": 911,
+          "description_bytes": 2894,
+          "schema_bytes": 1086
+        },
+        {
+          "name": "get_transformations",
+          "bytes": 3098,
+          "tokens": 612,
+          "description_bytes": 1865,
+          "schema_bytes": 1152
+        },
+        {
+          "name": "render_amplitude_chart",
+          "bytes": 2377,
+          "tokens": 607,
+          "description_bytes": 1613,
+          "schema_bytes": 676
+        },
+        {
+          "name": "get_from_url",
+          "bytes": 1763,
+          "tokens": 403,
+          "description_bytes": 1383,
+          "schema_bytes": 310
+        },
+        {
+          "name": "use_amp_comments",
+          "bytes": 1541,
+          "tokens": 369,
+          "description_bytes": 798,
+          "schema_bytes": 671
+        },
+        {
+          "name": "get_session_replay_stream",
+          "bytes": 1482,
+          "tokens": 335,
+          "description_bytes": 554,
+          "schema_bytes": 851
+        },
+        {
+          "name": "track_ui_render_response",
+          "bytes": 1448,
+          "tokens": 307,
+          "description_bytes": 113,
+          "schema_bytes": 1266
+        },
+        {
+          "name": "check_feedback_requests",
+          "bytes": 1373,
+          "tokens": 309,
+          "description_bytes": 790,
+          "schema_bytes": 501
+        },
+        {
+          "name": "get_session_replay_timeline",
+          "bytes": 1272,
+          "tokens": 305,
+          "description_bytes": 223,
+          "schema_bytes": 979
+        },
+        {
+          "name": "get_session_replay_duration",
+          "bytes": 1233,
+          "tokens": 272,
+          "description_bytes": 597,
+          "schema_bytes": 557
+        },
+        {
+          "name": "get_tracking_plan_sources",
+          "bytes": 1130,
+          "tokens": 241,
+          "description_bytes": 639,
+          "schema_bytes": 412
+        },
+        {
+          "name": "use_amp_skill",
+          "bytes": 1041,
+          "tokens": 233,
+          "description_bytes": 481,
+          "schema_bytes": 498
+        },
+        {
+          "name": "get_group_types",
+          "bytes": 1040,
+          "tokens": 235,
+          "description_bytes": 609,
+          "schema_bytes": 353
+        },
+        {
+          "name": "rename_chart",
+          "bytes": 1009,
+          "tokens": 235,
+          "description_bytes": 412,
+          "schema_bytes": 534
+        }
+      ]
+    },
+    "notion": {
+      "name": "Notion",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.notion.com/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 73,
+      "bytes": 232941,
+      "tokens": 54190,
+      "description_bytes": 48545,
+      "schema_bytes": 178839,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 466,
+      "tools": [
+        {
+          "name": "notion-query-data-sources",
+          "bytes": 29033,
+          "tokens": 6688,
+          "description_bytes": 1976,
+          "schema_bytes": 26967
+        },
+        {
+          "name": "notion-query-meeting-notes",
+          "bytes": 14607,
+          "tokens": 3754,
+          "description_bytes": 1345,
+          "schema_bytes": 13167
+        },
+        {
+          "name": "notion-update-page",
+          "bytes": 13277,
+          "tokens": 2915,
+          "description_bytes": 1963,
+          "schema_bytes": 11217
+        },
+        {
+          "name": "notion-create-pages",
+          "bytes": 13131,
+          "tokens": 2954,
+          "description_bytes": 1955,
+          "schema_bytes": 11080
+        },
+        {
+          "name": "notion-create-comment",
+          "bytes": 10632,
+          "tokens": 2533,
+          "description_bytes": 1870,
+          "schema_bytes": 8681
+        },
+        {
+          "name": "notion-update-data-source",
+          "bytes": 9946,
+          "tokens": 2290,
+          "description_bytes": 1601,
+          "schema_bytes": 8246
+        },
+        {
+          "name": "notion-update-sidebar-tabs",
+          "bytes": 9228,
+          "tokens": 2279,
+          "description_bytes": 1050,
+          "schema_bytes": 8109
+        },
+        {
+          "name": "notion-calendar-update-events",
+          "bytes": 6964,
+          "tokens": 1710,
+          "description_bytes": 158,
+          "schema_bytes": 6734
+        },
+        {
+          "name": "notion-search",
+          "bytes": 6680,
+          "tokens": 1637,
+          "description_bytes": 1775,
+          "schema_bytes": 4799
+        },
+        {
+          "name": "notion-create-view",
+          "bytes": 5706,
+          "tokens": 1376,
+          "description_bytes": 1001,
+          "schema_bytes": 4636
+        },
+        {
+          "name": "notion-calendar-create-events",
+          "bytes": 5544,
+          "tokens": 1409,
+          "description_bytes": 159,
+          "schema_bytes": 5313
+        },
+        {
+          "name": "notion-query-sessions",
+          "bytes": 5469,
+          "tokens": 1213,
+          "description_bytes": 293,
+          "schema_bytes": 5110
+        },
+        {
+          "name": "notion-create-database",
+          "bytes": 5419,
+          "tokens": 1389,
+          "description_bytes": 1990,
+          "schema_bytes": 3333
+        },
+        {
+          "name": "notion-fetch",
+          "bytes": 4246,
+          "tokens": 923,
+          "description_bytes": 1969,
+          "schema_bytes": 2198
+        },
+        {
+          "name": "notion-create-attachment",
+          "bytes": 3935,
+          "tokens": 914,
+          "description_bytes": 1598,
+          "schema_bytes": 2248
+        },
+        {
+          "name": "notion-create-meeting-note",
+          "bytes": 3531,
+          "tokens": 769,
+          "description_bytes": 1070,
+          "schema_bytes": 2390
+        },
+        {
+          "name": "notion-update-view",
+          "bytes": 3401,
+          "tokens": 799,
+          "description_bytes": 2007,
+          "schema_bytes": 1234
+        },
+        {
+          "name": "notion-get-comments",
+          "bytes": 3081,
+          "tokens": 723,
+          "description_bytes": 1965,
+          "schema_bytes": 1003
+        },
+        {
+          "name": "notion-move-pages",
+          "bytes": 3006,
+          "tokens": 705,
+          "description_bytes": 146,
+          "schema_bytes": 2800
+        },
+        {
+          "name": "notion-restore-version",
+          "bytes": 2781,
+          "tokens": 623,
+          "description_bytes": 880,
+          "schema_bytes": 1836
+        },
+        {
+          "name": "notion-get-version-changes",
+          "bytes": 2733,
+          "tokens": 656,
+          "description_bytes": 813,
+          "schema_bytes": 1851
+        },
+        {
+          "name": "notion-upload-skill",
+          "bytes": 2728,
+          "tokens": 649,
+          "description_bytes": 1229,
+          "schema_bytes": 1437
+        },
+        {
+          "name": "notion-calendar-list-calendar-resources",
+          "bytes": 2459,
+          "tokens": 540,
+          "description_bytes": 247,
+          "schema_bytes": 2130
+        },
+        {
+          "name": "notion-update-page-favorites",
+          "bytes": 2411,
+          "tokens": 534,
+          "description_bytes": 724,
+          "schema_bytes": 1616
+        },
+        {
+          "name": "notion-update-skill-settings",
+          "bytes": 2199,
+          "tokens": 444,
+          "description_bytes": 240,
+          "schema_bytes": 1888
+        },
+        {
+          "name": "notion-get-tool-access",
+          "bytes": 2198,
+          "tokens": 453,
+          "description_bytes": 1380,
+          "schema_bytes": 743
+        },
+        {
+          "name": "notion-create-file-upload",
+          "bytes": 1884,
+          "tokens": 426,
+          "description_bytes": 880,
+          "schema_bytes": 915
+        },
+        {
+          "name": "notion-update-folder",
+          "bytes": 1800,
+          "tokens": 425,
+          "description_bytes": 556,
+          "schema_bytes": 1144
+        },
+        {
+          "name": "notion-create-suggested-edit",
+          "bytes": 1759,
+          "tokens": 376,
+          "description_bytes": 342,
+          "schema_bytes": 1344
+        },
+        {
+          "name": "notion-view-version",
+          "bytes": 1733,
+          "tokens": 412,
+          "description_bytes": 603,
+          "schema_bytes": 1068
+        },
+        {
+          "name": "notion-delete-databases",
+          "bytes": 1708,
+          "tokens": 385,
+          "description_bytes": 614,
+          "schema_bytes": 1028
+        },
+        {
+          "name": "notion-get-users",
+          "bytes": 1706,
+          "tokens": 438,
+          "description_bytes": 590,
+          "schema_bytes": 1023
+        },
+        {
+          "name": "notion-link-meeting-note-to-calendar-event",
+          "bytes": 1687,
+          "tokens": 369,
+          "description_bytes": 418,
+          "schema_bytes": 1184
+        },
+        {
+          "name": "notion-search-agents",
+          "bytes": 1600,
+          "tokens": 333,
+          "description_bytes": 452,
+          "schema_bytes": 1083
+        },
+        {
+          "name": "notion-delete-pages",
+          "bytes": 1572,
+          "tokens": 356,
+          "description_bytes": 556,
+          "schema_bytes": 954
+        },
+        {
+          "name": "notion-list-page-backlinks",
+          "bytes": 1552,
+          "tokens": 373,
+          "description_bytes": 215,
+          "schema_bytes": 1268
+        },
+        {
+          "name": "notion-list-pages",
+          "bytes": 1541,
+          "tokens": 338,
+          "description_bytes": 729,
+          "schema_bytes": 741
+        },
+        {
+          "name": "notion-download-attachment",
+          "bytes": 1492,
+          "tokens": 352,
+          "description_bytes": 843,
+          "schema_bytes": 568
+        },
+        {
+          "name": "notion-get-setup-guide",
+          "bytes": 1492,
+          "tokens": 337,
+          "description_bytes": 501,
+          "schema_bytes": 920
+        },
+        {
+          "name": "notion-create-folder",
+          "bytes": 1460,
+          "tokens": 324,
+          "description_bytes": 438,
+          "schema_bytes": 957
+        },
+        {
+          "name": "notion-list-session-events",
+          "bytes": 1452,
+          "tokens": 324,
+          "description_bytes": 177,
+          "schema_bytes": 1204
+        },
+        {
+          "name": "notion-get-file-download-urls",
+          "bytes": 1429,
+          "tokens": 358,
+          "description_bytes": 674,
+          "schema_bytes": 673
+        },
+        {
+          "name": "notion-get-groups",
+          "bytes": 1418,
+          "tokens": 356,
+          "description_bytes": 667,
+          "schema_bytes": 671
+        },
+        {
+          "name": "notion-calendar-cancel-events",
+          "bytes": 1411,
+          "tokens": 303,
+          "description_bytes": 193,
+          "schema_bytes": 1144
+        },
+        {
+          "name": "notion-get-async-task",
+          "bytes": 1290,
+          "tokens": 309,
+          "description_bytes": 580,
+          "schema_bytes": 616
+        },
+        {
+          "name": "notion-update-comment",
+          "bytes": 1286,
+          "tokens": 283,
+          "description_bytes": 281,
+          "schema_bytes": 941
+        },
+        {
+          "name": "notion-memory-search",
+          "bytes": 1228,
+          "tokens": 279,
+          "description_bytes": 439,
+          "schema_bytes": 722
+        },
+        {
+          "name": "notion-convert-to-meetings-database",
+          "bytes": 1228,
+          "tokens": 272,
+          "description_bytes": 292,
+          "schema_bytes": 858
+        },
+        {
+          "name": "notion-set-discussion-resolved",
+          "bytes": 1162,
+          "tokens": 248,
+          "description_bytes": 300,
+          "schema_bytes": 789
+        },
+        {
+          "name": "notion-read-session-event",
+          "bytes": 1154,
+          "tokens": 259,
+          "description_bytes": 184,
+          "schema_bytes": 900
+        },
+        {
+          "name": "notion-calendar-list-coworkers-events",
+          "bytes": 1140,
+          "tokens": 265,
+          "description_bytes": 163,
+          "schema_bytes": 897
+        },
+        {
+          "name": "notion-wait-session",
+          "bytes": 1123,
+          "tokens": 255,
+          "description_bytes": 181,
+          "schema_bytes": 878
+        },
+        {
+          "name": "notion-resolve-suggested-edit",
+          "bytes": 1117,
+          "tokens": 244,
+          "description_bytes": 310,
+          "schema_bytes": 733
+        },
+        {
+          "name": "notion-calendar-list-events",
+          "bytes": 1115,
+          "tokens": 251,
+          "description_bytes": 155,
+          "schema_bytes": 890
+        },
+        {
+          "name": "notion-send-message-to-session",
+          "bytes": 1113,
+          "tokens": 252,
+          "description_bytes": 180,
+          "schema_bytes": 858
+        },
+        {
+          "name": "notion-search-sessions",
+          "bytes": 1062,
+          "tokens": 237,
+          "description_bytes": 323,
+          "schema_bytes": 672
+        },
+        {
+          "name": "notion-restore-pages",
+          "bytes": 1058,
+          "tokens": 240,
+          "description_bytes": 340,
+          "schema_bytes": 655
+        },
+        {
+          "name": "notion-get-teams",
+          "bytes": 1053,
+          "tokens": 261,
+          "description_bytes": 409,
+          "schema_bytes": 567
+        },
+        {
+          "name": "notion-duplicate-page",
+          "bytes": 1050,
+          "tokens": 236,
+          "description_bytes": 431,
+          "schema_bytes": 555
+        },
+        {
+          "name": "notion-set-comment-reaction",
+          "bytes": 1042,
+          "tokens": 236,
+          "description_bytes": 165,
+          "schema_bytes": 807
+        },
+        {
+          "name": "notion-get-session-status",
+          "bytes": 1019,
+          "tokens": 229,
+          "description_bytes": 186,
+          "schema_bytes": 763
+        },
+        {
+          "name": "notion-spawn-session",
+          "bytes": 1018,
+          "tokens": 231,
+          "description_bytes": 222,
+          "schema_bytes": 731
+        },
+        {
+          "name": "notion-stop-session",
+          "bytes": 992,
+          "tokens": 224,
+          "description_bytes": 165,
+          "schema_bytes": 763
+        },
+        {
+          "name": "notion-delete-comment",
+          "bytes": 990,
+          "tokens": 224,
+          "description_bytes": 298,
+          "schema_bytes": 628
+        },
+        {
+          "name": "notion-get-suggested-edit",
+          "bytes": 955,
+          "tokens": 207,
+          "description_bytes": 275,
+          "schema_bytes": 610
+        },
+        {
+          "name": "notion-calendar-list-calendars",
+          "bytes": 951,
+          "tokens": 199,
+          "description_bytes": 130,
+          "schema_bytes": 748
+        },
+        {
+          "name": "notion-convert-page-to-skill",
+          "bytes": 914,
+          "tokens": 212,
+          "description_bytes": 262,
+          "schema_bytes": 581
+        },
+        {
+          "name": "notion-get-sidebar-tabs",
+          "bytes": 889,
+          "tokens": 189,
+          "description_bytes": 391,
+          "schema_bytes": 432
+        },
+        {
+          "name": "notion-calendar-list-contacts",
+          "bytes": 841,
+          "tokens": 180,
+          "description_bytes": 152,
+          "schema_bytes": 617
+        },
+        {
+          "name": "notion-download-skill",
+          "bytes": 836,
+          "tokens": 188,
+          "description_bytes": 247,
+          "schema_bytes": 525
+        },
+        {
+          "name": "notion-get-enabled-skills",
+          "bytes": 794,
+          "tokens": 181,
+          "description_bytes": 294,
+          "schema_bytes": 432
+        },
+        {
+          "name": "notion-complete-mcp-setup",
+          "bytes": 766,
+          "tokens": 174,
+          "description_bytes": 114,
+          "schema_bytes": 584
+        },
+        {
+          "name": "notion-get-self",
+          "bytes": 714,
+          "tokens": 161,
+          "description_bytes": 224,
+          "schema_bytes": 432
+        }
+      ]
+    },
+    "sentry": {
+      "name": "Sentry",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.sentry.dev/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 76,
+      "bytes": 128365,
+      "tokens": 30679,
+      "description_bytes": 18527,
+      "schema_bytes": 105228,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 321,
+      "tools": [
+        {
+          "name": "onboarding_status_update",
+          "bytes": 4754,
+          "tokens": 1042,
+          "description_bytes": 274,
+          "schema_bytes": 4413
+        },
+        {
+          "name": "update_alert_rule",
+          "bytes": 4520,
+          "tokens": 1033,
+          "description_bytes": 422,
+          "schema_bytes": 4036
+        },
+        {
+          "name": "update_metric_monitor",
+          "bytes": 4204,
+          "tokens": 977,
+          "description_bytes": 311,
+          "schema_bytes": 3828
+        },
+        {
+          "name": "create_metric_monitor",
+          "bytes": 4109,
+          "tokens": 949,
+          "description_bytes": 436,
+          "schema_bytes": 3607
+        },
+        {
+          "name": "create_alert_rule",
+          "bytes": 3842,
+          "tokens": 879,
+          "description_bytes": 494,
+          "schema_bytes": 3285
+        },
+        {
+          "name": "update_issue",
+          "bytes": 3155,
+          "tokens": 764,
+          "description_bytes": 116,
+          "schema_bytes": 2984
+        },
+        {
+          "name": "create_monitor",
+          "bytes": 3135,
+          "tokens": 757,
+          "description_bytes": 451,
+          "schema_bytes": 2624
+        },
+        {
+          "name": "search_docs",
+          "bytes": 2844,
+          "tokens": 727,
+          "description_bytes": 250,
+          "schema_bytes": 2540
+        },
+        {
+          "name": "get_monitor_details",
+          "bytes": 2814,
+          "tokens": 875,
+          "description_bytes": 293,
+          "schema_bytes": 2457
+        },
+        {
+          "name": "create_uptime_monitor",
+          "bytes": 2734,
+          "tokens": 653,
+          "description_bytes": 219,
+          "schema_bytes": 2450
+        },
+        {
+          "name": "render_sentry_chart",
+          "bytes": 2680,
+          "tokens": 672,
+          "description_bytes": 374,
+          "schema_bytes": 2244
+        },
+        {
+          "name": "get_alert_options",
+          "bytes": 2590,
+          "tokens": 595,
+          "description_bytes": 407,
+          "schema_bytes": 2122
+        },
+        {
+          "name": "update_uptime_monitor",
+          "bytes": 2584,
+          "tokens": 655,
+          "description_bytes": 244,
+          "schema_bytes": 2275
+        },
+        {
+          "name": "get_uptime_monitor_details",
+          "bytes": 2281,
+          "tokens": 740,
+          "description_bytes": 331,
+          "schema_bytes": 1879
+        },
+        {
+          "name": "find_dropped_events",
+          "bytes": 2278,
+          "tokens": 551,
+          "description_bytes": 391,
+          "schema_bytes": 1825
+        },
+        {
+          "name": "update_dsn",
+          "bytes": 2227,
+          "tokens": 503,
+          "description_bytes": 248,
+          "schema_bytes": 1926
+        },
+        {
+          "name": "search_issue_events",
+          "bytes": 2030,
+          "tokens": 487,
+          "description_bytes": 234,
+          "schema_bytes": 1734
+        },
+        {
+          "name": "get_replay_details",
+          "bytes": 1988,
+          "tokens": 477,
+          "description_bytes": 227,
+          "schema_bytes": 1700
+        },
+        {
+          "name": "search_traces",
+          "bytes": 1981,
+          "tokens": 470,
+          "description_bytes": 366,
+          "schema_bytes": 1559
+        },
+        {
+          "name": "search_logs",
+          "bytes": 1959,
+          "tokens": 460,
+          "description_bytes": 292,
+          "schema_bytes": 1613
+        },
+        {
+          "name": "search_profiles",
+          "bytes": 1903,
+          "tokens": 439,
+          "description_bytes": 286,
+          "schema_bytes": 1559
+        },
+        {
+          "name": "search_errors",
+          "bytes": 1879,
+          "tokens": 439,
+          "description_bytes": 264,
+          "schema_bytes": 1559
+        },
+        {
+          "name": "search_metrics",
+          "bytes": 1875,
+          "tokens": 440,
+          "description_bytes": 259,
+          "schema_bytes": 1559
+        },
+        {
+          "name": "search_agent_conversations",
+          "bytes": 1860,
+          "tokens": 435,
+          "description_bytes": 229,
+          "schema_bytes": 1562
+        },
+        {
+          "name": "search_issues",
+          "bytes": 1851,
+          "tokens": 436,
+          "description_bytes": 308,
+          "schema_bytes": 1487
+        },
+        {
+          "name": "get_profile",
+          "bytes": 1784,
+          "tokens": 422,
+          "description_bytes": 233,
+          "schema_bytes": 1497
+        },
+        {
+          "name": "get_sentry_resource",
+          "bytes": 1741,
+          "tokens": 415,
+          "description_bytes": 339,
+          "schema_bytes": 1340
+        },
+        {
+          "name": "search_replays",
+          "bytes": 1722,
+          "tokens": 421,
+          "description_bytes": 145,
+          "schema_bytes": 1520
+        },
+        {
+          "name": "get_profile_details",
+          "bytes": 1721,
+          "tokens": 381,
+          "description_bytes": 266,
+          "schema_bytes": 1393
+        },
+        {
+          "name": "link_issue",
+          "bytes": 1701,
+          "tokens": 402,
+          "description_bytes": 271,
+          "schema_bytes": 1377
+        },
+        {
+          "name": "find_related_issues",
+          "bytes": 1633,
+          "tokens": 380,
+          "description_bytes": 337,
+          "schema_bytes": 1234
+        },
+        {
+          "name": "find_alert_rules",
+          "bytes": 1629,
+          "tokens": 373,
+          "description_bytes": 293,
+          "schema_bytes": 1276
+        },
+        {
+          "name": "get_release_details",
+          "bytes": 1608,
+          "tokens": 360,
+          "description_bytes": 245,
+          "schema_bytes": 1301
+        },
+        {
+          "name": "find_monitors",
+          "bytes": 1562,
+          "tokens": 368,
+          "description_bytes": 314,
+          "schema_bytes": 1190
+        },
+        {
+          "name": "create_project",
+          "bytes": 1536,
+          "tokens": 358,
+          "description_bytes": 295,
+          "schema_bytes": 1184
+        },
+        {
+          "name": "submit_feedback_to_sentry_team",
+          "bytes": 1481,
+          "tokens": 349,
+          "description_bytes": 426,
+          "schema_bytes": 982
+        },
+        {
+          "name": "get_event_stacktrace",
+          "bytes": 1454,
+          "tokens": 361,
+          "description_bytes": 255,
+          "schema_bytes": 1136
+        },
+        {
+          "name": "get_issue_details",
+          "bytes": 1415,
+          "tokens": 354,
+          "description_bytes": 294,
+          "schema_bytes": 1061
+        },
+        {
+          "name": "render_issue_chart",
+          "bytes": 1415,
+          "tokens": 369,
+          "description_bytes": 182,
+          "schema_bytes": 1172
+        },
+        {
+          "name": "get_alert_rule",
+          "bytes": 1408,
+          "tokens": 334,
+          "description_bytes": 239,
+          "schema_bytes": 1111
+        },
+        {
+          "name": "find_uptime_monitors",
+          "bytes": 1393,
+          "tokens": 331,
+          "description_bytes": 275,
+          "schema_bytes": 1053
+        },
+        {
+          "name": "unlink_issue",
+          "bytes": 1390,
+          "tokens": 328,
+          "description_bytes": 157,
+          "schema_bytes": 1178
+        },
+        {
+          "name": "update_project",
+          "bytes": 1332,
+          "tokens": 317,
+          "description_bytes": 191,
+          "schema_bytes": 1084
+        },
+        {
+          "name": "find_metric_monitors",
+          "bytes": 1271,
+          "tokens": 295,
+          "description_bytes": 256,
+          "schema_bytes": 951
+        },
+        {
+          "name": "get_latest_base_snapshot",
+          "bytes": 1269,
+          "tokens": 297,
+          "description_bytes": 302,
+          "schema_bytes": 900
+        },
+        {
+          "name": "find_dashboards",
+          "bytes": 1257,
+          "tokens": 283,
+          "description_bytes": 134,
+          "schema_bytes": 1065
+        },
+        {
+          "name": "get_snapshot_image",
+          "bytes": 1252,
+          "tokens": 275,
+          "description_bytes": 229,
+          "schema_bytes": 962
+        },
+        {
+          "name": "get_metric_monitor_details",
+          "bytes": 1219,
+          "tokens": 284,
+          "description_bytes": 350,
+          "schema_bytes": 798
+        },
+        {
+          "name": "get_issue_user_reports",
+          "bytes": 1207,
+          "tokens": 288,
+          "description_bytes": 164,
+          "schema_bytes": 978
+        },
+        {
+          "name": "get_agent_conversation_details",
+          "bytes": 1185,
+          "tokens": 252,
+          "description_bytes": 226,
+          "schema_bytes": 886
+        },
+        {
+          "name": "get_event_attachment",
+          "bytes": 1159,
+          "tokens": 274,
+          "description_bytes": 128,
+          "schema_bytes": 968
+        },
+        {
+          "name": "delete_monitor_environment",
+          "bytes": 1150,
+          "tokens": 253,
+          "description_bytes": 244,
+          "schema_bytes": 836
+        },
+        {
+          "name": "get_issue_tag_values",
+          "bytes": 1150,
+          "tokens": 297,
+          "description_bytes": 178,
+          "schema_bytes": 909
+        },
+        {
+          "name": "get_snapshot",
+          "bytes": 1139,
+          "tokens": 251,
+          "description_bytes": 307,
+          "schema_bytes": 777
+        },
+        {
+          "name": "get_issue_breadcrumbs",
+          "bytes": 1136,
+          "tokens": 289,
+          "description_bytes": 122,
+          "schema_bytes": 950
+        },
+        {
+          "name": "analyze_issue_with_seer",
+          "bytes": 1133,
+          "tokens": 274,
+          "description_bytes": 326,
+          "schema_bytes": 741
+        },
+        {
+          "name": "delete_alert_rule",
+          "bytes": 1119,
+          "tokens": 253,
+          "description_bytes": 260,
+          "schema_bytes": 798
+        },
+        {
+          "name": "find_releases",
+          "bytes": 1113,
+          "tokens": 258,
+          "description_bytes": 248,
+          "schema_bytes": 809
+        },
+        {
+          "name": "delete_metric_monitor",
+          "bytes": 1045,
+          "tokens": 240,
+          "description_bytes": 246,
+          "schema_bytes": 734
+        },
+        {
+          "name": "get_trace_details",
+          "bytes": 1043,
+          "tokens": 256,
+          "description_bytes": 219,
+          "schema_bytes": 764
+        },
+        {
+          "name": "get_dashboard_details",
+          "bytes": 1029,
+          "tokens": 229,
+          "description_bytes": 248,
+          "schema_bytes": 717
+        },
+        {
+          "name": "get_issue_activity",
+          "bytes": 1028,
+          "tokens": 256,
+          "description_bytes": 116,
+          "schema_bytes": 851
+        },
+        {
+          "name": "add_issue_note",
+          "bytes": 998,
+          "tokens": 250,
+          "description_bytes": 157,
+          "schema_bytes": 784
+        },
+        {
+          "name": "delete_uptime_monitor",
+          "bytes": 969,
+          "tokens": 230,
+          "description_bytes": 179,
+          "schema_bytes": 725
+        },
+        {
+          "name": "find_projects",
+          "bytes": 949,
+          "tokens": 225,
+          "description_bytes": 85,
+          "schema_bytes": 808
+        },
+        {
+          "name": "get_span_details",
+          "bytes": 946,
+          "tokens": 235,
+          "description_bytes": 155,
+          "schema_bytes": 732
+        },
+        {
+          "name": "create_dsn",
+          "bytes": 933,
+          "tokens": 222,
+          "description_bytes": 204,
+          "schema_bytes": 676
+        },
+        {
+          "name": "find_teams",
+          "bytes": 931,
+          "tokens": 222,
+          "description_bytes": 100,
+          "schema_bytes": 778
+        },
+        {
+          "name": "remove_team_from_project",
+          "bytes": 859,
+          "tokens": 197,
+          "description_bytes": 125,
+          "schema_bytes": 667
+        },
+        {
+          "name": "add_team_to_project",
+          "bytes": 846,
+          "tokens": 196,
+          "description_bytes": 117,
+          "schema_bytes": 667
+        },
+        {
+          "name": "find_dsns",
+          "bytes": 842,
+          "tokens": 206,
+          "description_bytes": 130,
+          "schema_bytes": 660
+        },
+        {
+          "name": "create_team",
+          "bytes": 679,
+          "tokens": 162,
+          "description_bytes": 82,
+          "schema_bytes": 543
+        },
+        {
+          "name": "find_organizations",
+          "bytes": 649,
+          "tokens": 151,
+          "description_bytes": 171,
+          "schema_bytes": 417
+        },
+        {
+          "name": "get_doc",
+          "bytes": 331,
+          "tokens": 77,
+          "description_bytes": 63,
+          "schema_bytes": 218
+        },
+        {
+          "name": "get_sentry_mcp_info",
+          "bytes": 270,
+          "tokens": 65,
+          "description_bytes": 118,
+          "schema_bytes": 90
+        },
+        {
+          "name": "whoami",
+          "bytes": 257,
+          "tokens": 59,
+          "description_bytes": 55,
+          "schema_bytes": 153
+        }
+      ]
+    },
+    "linear": {
+      "name": "Linear",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.linear.app/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 78,
+      "bytes": 110204,
+      "tokens": 25728,
+      "description_bytes": 21214,
+      "schema_bytes": 84280,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 306,
+      "tools": [
+        {
+          "name": "save_issue",
+          "bytes": 9270,
+          "tokens": 2327,
+          "description_bytes": 303,
+          "schema_bytes": 8912
+        },
+        {
+          "name": "save_project",
+          "bytes": 7143,
+          "tokens": 1665,
+          "description_bytes": 523,
+          "schema_bytes": 6565
+        },
+        {
+          "name": "save_document",
+          "bytes": 5658,
+          "tokens": 1353,
+          "description_bytes": 478,
+          "schema_bytes": 5124
+        },
+        {
+          "name": "save_initiative",
+          "bytes": 4533,
+          "tokens": 1080,
+          "description_bytes": 258,
+          "schema_bytes": 4217
+        },
+        {
+          "name": "update_diff",
+          "bytes": 3919,
+          "tokens": 1099,
+          "description_bytes": 268,
+          "schema_bytes": 3597
+        },
+        {
+          "name": "save_release_note",
+          "bytes": 3717,
+          "tokens": 854,
+          "description_bytes": 293,
+          "schema_bytes": 3364
+        },
+        {
+          "name": "save_comment",
+          "bytes": 3699,
+          "tokens": 828,
+          "description_bytes": 1719,
+          "schema_bytes": 1925
+        },
+        {
+          "name": "list_issues",
+          "bytes": 3694,
+          "tokens": 906,
+          "description_bytes": 246,
+          "schema_bytes": 3388
+        },
+        {
+          "name": "create_attachment",
+          "bytes": 3576,
+          "tokens": 878,
+          "description_bytes": 2365,
+          "schema_bytes": 1105
+        },
+        {
+          "name": "prepare_attachment_upload",
+          "bytes": 2874,
+          "tokens": 657,
+          "description_bytes": 1935,
+          "schema_bytes": 833
+        },
+        {
+          "name": "list_comments",
+          "bytes": 2741,
+          "tokens": 607,
+          "description_bytes": 967,
+          "schema_bytes": 1718
+        },
+        {
+          "name": "list_projects",
+          "bytes": 2541,
+          "tokens": 589,
+          "description_bytes": 44,
+          "schema_bytes": 2441
+        },
+        {
+          "name": "list_initiatives",
+          "bytes": 2282,
+          "tokens": 530,
+          "description_bytes": 47,
+          "schema_bytes": 2176
+        },
+        {
+          "name": "prepare_file_upload",
+          "bytes": 2033,
+          "tokens": 500,
+          "description_bytes": 1443,
+          "schema_bytes": 489
+        },
+        {
+          "name": "list_documents",
+          "bytes": 2019,
+          "tokens": 468,
+          "description_bytes": 76,
+          "schema_bytes": 1886
+        },
+        {
+          "name": "create_attachment_from_upload",
+          "bytes": 1869,
+          "tokens": 383,
+          "description_bytes": 1202,
+          "schema_bytes": 587
+        },
+        {
+          "name": "get_status_updates",
+          "bytes": 1785,
+          "tokens": 418,
+          "description_bytes": 180,
+          "schema_bytes": 1544
+        },
+        {
+          "name": "save_diff_comment",
+          "bytes": 1712,
+          "tokens": 368,
+          "description_bytes": 321,
+          "schema_bytes": 1331
+        },
+        {
+          "name": "get_issue",
+          "bytes": 1710,
+          "tokens": 385,
+          "description_bytes": 266,
+          "schema_bytes": 1392
+        },
+        {
+          "name": "list_releases",
+          "bytes": 1628,
+          "tokens": 372,
+          "description_bytes": 94,
+          "schema_bytes": 1478
+        },
+        {
+          "name": "save_release",
+          "bytes": 1532,
+          "tokens": 335,
+          "description_bytes": 215,
+          "schema_bytes": 1262
+        },
+        {
+          "name": "list_project_labels",
+          "bytes": 1490,
+          "tokens": 328,
+          "description_bytes": 468,
+          "schema_bytes": 960
+        },
+        {
+          "name": "list_release_pipelines",
+          "bytes": 1440,
+          "tokens": 327,
+          "description_bytes": 40,
+          "schema_bytes": 1335
+        },
+        {
+          "name": "list_release_notes",
+          "bytes": 1394,
+          "tokens": 314,
+          "description_bytes": 88,
+          "schema_bytes": 1245
+        },
+        {
+          "name": "list_diffs",
+          "bytes": 1383,
+          "tokens": 308,
+          "description_bytes": 64,
+          "schema_bytes": 1266
+        },
+        {
+          "name": "save_status_update",
+          "bytes": 1379,
+          "tokens": 320,
+          "description_bytes": 217,
+          "schema_bytes": 1101
+        },
+        {
+          "name": "list_teams",
+          "bytes": 1255,
+          "tokens": 300,
+          "description_bytes": 89,
+          "schema_bytes": 1113
+        },
+        {
+          "name": "list_initiative_labels",
+          "bytes": 1227,
+          "tokens": 267,
+          "description_bytes": 259,
+          "schema_bytes": 903
+        },
+        {
+          "name": "save_project_label",
+          "bytes": 1202,
+          "tokens": 267,
+          "description_bytes": 153,
+          "schema_bytes": 988
+        },
+        {
+          "name": "save_issue_label",
+          "bytes": 1198,
+          "tokens": 267,
+          "description_bytes": 151,
+          "schema_bytes": 988
+        },
+        {
+          "name": "list_custom_views",
+          "bytes": 1176,
+          "tokens": 255,
+          "description_bytes": 248,
+          "schema_bytes": 868
+        },
+        {
+          "name": "list_issue_labels",
+          "bytes": 1151,
+          "tokens": 253,
+          "description_bytes": 131,
+          "schema_bytes": 960
+        },
+        {
+          "name": "get_project",
+          "bytes": 1106,
+          "tokens": 241,
+          "description_bytes": 48,
+          "schema_bytes": 1004
+        },
+        {
+          "name": "save_initiative_label",
+          "bytes": 1046,
+          "tokens": 231,
+          "description_bytes": 156,
+          "schema_bytes": 826
+        },
+        {
+          "name": "list_users",
+          "bytes": 962,
+          "tokens": 220,
+          "description_bytes": 122,
+          "schema_bytes": 787
+        },
+        {
+          "name": "get_attachment",
+          "bytes": 905,
+          "tokens": 184,
+          "description_bytes": 392,
+          "schema_bytes": 456
+        },
+        {
+          "name": "submit_diff_review",
+          "bytes": 894,
+          "tokens": 193,
+          "description_bytes": 66,
+          "schema_bytes": 767
+        },
+        {
+          "name": "get_diff_threads",
+          "bytes": 883,
+          "tokens": 203,
+          "description_bytes": 146,
+          "schema_bytes": 678
+        },
+        {
+          "name": "mark_notification",
+          "bytes": 855,
+          "tokens": 307,
+          "description_bytes": 77,
+          "schema_bytes": 718
+        },
+        {
+          "name": "get_triage_responsibility",
+          "bytes": 802,
+          "tokens": 193,
+          "description_bytes": 301,
+          "schema_bytes": 433
+        },
+        {
+          "name": "save_milestone",
+          "bytes": 783,
+          "tokens": 182,
+          "description_bytes": 166,
+          "schema_bytes": 560
+        },
+        {
+          "name": "create_issue_label",
+          "bytes": 715,
+          "tokens": 159,
+          "description_bytes": 98,
+          "schema_bytes": 556
+        },
+        {
+          "name": "list_agent_skills",
+          "bytes": 658,
+          "tokens": 146,
+          "description_bytes": 61,
+          "schema_bytes": 537
+        },
+        {
+          "name": "create_initiative_label",
+          "bytes": 650,
+          "tokens": 144,
+          "description_bytes": 108,
+          "schema_bytes": 476
+        },
+        {
+          "name": "get_template",
+          "bytes": 638,
+          "tokens": 143,
+          "description_bytes": 388,
+          "schema_bytes": 195
+        },
+        {
+          "name": "search_documentation",
+          "bytes": 607,
+          "tokens": 128,
+          "description_bytes": 146,
+          "schema_bytes": 398
+        },
+        {
+          "name": "get_notifications",
+          "bytes": 602,
+          "tokens": 129,
+          "description_bytes": 71,
+          "schema_bytes": 471
+        },
+        {
+          "name": "list_templates",
+          "bytes": 596,
+          "tokens": 126,
+          "description_bytes": 177,
+          "schema_bytes": 362
+        },
+        {
+          "name": "share_issue",
+          "bytes": 592,
+          "tokens": 142,
+          "description_bytes": 137,
+          "schema_bytes": 401
+        },
+        {
+          "name": "unshare_issue",
+          "bytes": 585,
+          "tokens": 141,
+          "description_bytes": 128,
+          "schema_bytes": 401
+        },
+        {
+          "name": "extract_images",
+          "bytes": 576,
+          "tokens": 118,
+          "description_bytes": 247,
+          "schema_bytes": 272
+        },
+        {
+          "name": "get_initiative",
+          "bytes": 545,
+          "tokens": 122,
+          "description_bytes": 67,
+          "schema_bytes": 421
+        },
+        {
+          "name": "merge_diff",
+          "bytes": 533,
+          "tokens": 130,
+          "description_bytes": 61,
+          "schema_bytes": 419
+        },
+        {
+          "name": "delete_status_update",
+          "bytes": 513,
+          "tokens": 114,
+          "description_bytes": 55,
+          "schema_bytes": 395
+        },
+        {
+          "name": "list_cycles",
+          "bytes": 506,
+          "tokens": 116,
+          "description_bytes": 82,
+          "schema_bytes": 370
+        },
+        {
+          "name": "retire_initiative_label",
+          "bytes": 494,
+          "tokens": 111,
+          "description_bytes": 229,
+          "schema_bytes": 199
+        },
+        {
+          "name": "delete_attachment",
+          "bytes": 489,
+          "tokens": 105,
+          "description_bytes": 180,
+          "schema_bytes": 249
+        },
+        {
+          "name": "retire_project_label",
+          "bytes": 479,
+          "tokens": 107,
+          "description_bytes": 217,
+          "schema_bytes": 199
+        },
+        {
+          "name": "retire_issue_label",
+          "bytes": 469,
+          "tokens": 107,
+          "description_bytes": 209,
+          "schema_bytes": 199
+        },
+        {
+          "name": "resolve_diff_thread",
+          "bytes": 465,
+          "tokens": 105,
+          "description_bytes": 61,
+          "schema_bytes": 342
+        },
+        {
+          "name": "restore_initiative_label",
+          "bytes": 459,
+          "tokens": 96,
+          "description_bytes": 193,
+          "schema_bytes": 199
+        },
+        {
+          "name": "delete_comment",
+          "bytes": 458,
+          "tokens": 97,
+          "description_bytes": 215,
+          "schema_bytes": 186
+        },
+        {
+          "name": "restore_project_label",
+          "bytes": 450,
+          "tokens": 94,
+          "description_bytes": 187,
+          "schema_bytes": 199
+        },
+        {
+          "name": "get_diff",
+          "bytes": 449,
+          "tokens": 111,
+          "description_bytes": 111,
+          "schema_bytes": 287
+        },
+        {
+          "name": "restore_issue_label",
+          "bytes": 444,
+          "tokens": 94,
+          "description_bytes": 183,
+          "schema_bytes": 199
+        },
+        {
+          "name": "get_issue_status",
+          "bytes": 443,
+          "tokens": 101,
+          "description_bytes": 75,
+          "schema_bytes": 309
+        },
+        {
+          "name": "delete_diff_comment",
+          "bytes": 430,
+          "tokens": 97,
+          "description_bytes": 54,
+          "schema_bytes": 314
+        },
+        {
+          "name": "get_milestone",
+          "bytes": 422,
+          "tokens": 102,
+          "description_bytes": 54,
+          "schema_bytes": 312
+        },
+        {
+          "name": "get_release_note",
+          "bytes": 421,
+          "tokens": 91,
+          "description_bytes": 65,
+          "schema_bytes": 297
+        },
+        {
+          "name": "get_team",
+          "bytes": 412,
+          "tokens": 94,
+          "description_bytes": 156,
+          "schema_bytes": 205
+        },
+        {
+          "name": "get_user",
+          "bytes": 402,
+          "tokens": 97,
+          "description_bytes": 138,
+          "schema_bytes": 213
+        },
+        {
+          "name": "whoami",
+          "bytes": 399,
+          "tokens": 83,
+          "description_bytes": 96,
+          "schema_bytes": 254
+        },
+        {
+          "name": "get_release",
+          "bytes": 398,
+          "tokens": 88,
+          "description_bytes": 44,
+          "schema_bytes": 300
+        },
+        {
+          "name": "list_milestones",
+          "bytes": 338,
+          "tokens": 82,
+          "description_bytes": 39,
+          "schema_bytes": 241
+        },
+        {
+          "name": "get_agent_skill",
+          "bytes": 326,
+          "tokens": 72,
+          "description_bytes": 78,
+          "schema_bytes": 190
+        },
+        {
+          "name": "list_issue_statuses",
+          "bytes": 303,
+          "tokens": 69,
+          "description_bytes": 46,
+          "schema_bytes": 195
+        },
+        {
+          "name": "get_document",
+          "bytes": 290,
+          "tokens": 67,
+          "description_bytes": 40,
+          "schema_bytes": 195
+        },
+        {
+          "name": "get_workspace",
+          "bytes": 182,
+          "tokens": 38,
+          "description_bytes": 93,
+          "schema_bytes": 33
+        }
+      ]
+    },
+    "nano": {
+      "name": "nano",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://nano.design/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 26,
+      "bytes": 35919,
+      "tokens": 9119,
+      "description_bytes": 12718,
+      "schema_bytes": 21712,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 71,
+      "tools": [
+        {
+          "name": "design_system",
+          "bytes": 4986,
+          "tokens": 1279,
+          "description_bytes": 1738,
+          "schema_bytes": 3178
+        },
+        {
+          "name": "teams",
+          "bytes": 3249,
+          "tokens": 811,
+          "description_bytes": 1973,
+          "schema_bytes": 1210
+        },
+        {
+          "name": "update_nodes",
+          "bytes": 2492,
+          "tokens": 617,
+          "description_bytes": 396,
+          "schema_bytes": 2041
+        },
+        {
+          "name": "components",
+          "bytes": 2015,
+          "tokens": 524,
+          "description_bytes": 812,
+          "schema_bytes": 1137
+        },
+        {
+          "name": "files",
+          "bytes": 1905,
+          "tokens": 489,
+          "description_bytes": 964,
+          "schema_bytes": 870
+        },
+        {
+          "name": "create_instance",
+          "bytes": 1546,
+          "tokens": 387,
+          "description_bytes": 287,
+          "schema_bytes": 1201
+        },
+        {
+          "name": "libraries",
+          "bytes": 1540,
+          "tokens": 345,
+          "description_bytes": 974,
+          "schema_bytes": 506
+        },
+        {
+          "name": "write_html",
+          "bytes": 1368,
+          "tokens": 333,
+          "description_bytes": 440,
+          "schema_bytes": 875
+        },
+        {
+          "name": "send_feedback",
+          "bytes": 1336,
+          "tokens": 332,
+          "description_bytes": 575,
+          "schema_bytes": 705
+        },
+        {
+          "name": "create_frame",
+          "bytes": 1293,
+          "tokens": 326,
+          "description_bytes": 153,
+          "schema_bytes": 1085
+        },
+        {
+          "name": "create_component",
+          "bytes": 1246,
+          "tokens": 319,
+          "description_bytes": 312,
+          "schema_bytes": 875
+        },
+        {
+          "name": "comments",
+          "bytes": 1193,
+          "tokens": 308,
+          "description_bytes": 603,
+          "schema_bytes": 528
+        },
+        {
+          "name": "editing",
+          "bytes": 1168,
+          "tokens": 289,
+          "description_bytes": 479,
+          "schema_bytes": 635
+        },
+        {
+          "name": "find_replace",
+          "bytes": 1163,
+          "tokens": 293,
+          "description_bytes": 295,
+          "schema_bytes": 813
+        },
+        {
+          "name": "export_file",
+          "bytes": 991,
+          "tokens": 265,
+          "description_bytes": 280,
+          "schema_bytes": 657
+        },
+        {
+          "name": "move_node",
+          "bytes": 982,
+          "tokens": 255,
+          "description_bytes": 193,
+          "schema_bytes": 737
+        },
+        {
+          "name": "delete_nodes",
+          "bytes": 957,
+          "tokens": 240,
+          "description_bytes": 163,
+          "schema_bytes": 739
+        },
+        {
+          "name": "versions",
+          "bytes": 943,
+          "tokens": 246,
+          "description_bytes": 348,
+          "schema_bytes": 544
+        },
+        {
+          "name": "get_design",
+          "bytes": 835,
+          "tokens": 215,
+          "description_bytes": 313,
+          "schema_bytes": 469
+        },
+        {
+          "name": "get_handoff",
+          "bytes": 833,
+          "tokens": 212,
+          "description_bytes": 431,
+          "schema_bytes": 348
+        },
+        {
+          "name": "upload_file",
+          "bytes": 812,
+          "tokens": 214,
+          "description_bytes": 300,
+          "schema_bytes": 458
+        },
+        {
+          "name": "duplicate_node",
+          "bytes": 751,
+          "tokens": 199,
+          "description_bytes": 111,
+          "schema_bytes": 583
+        },
+        {
+          "name": "create_page",
+          "bytes": 722,
+          "tokens": 197,
+          "description_bytes": 216,
+          "schema_bytes": 452
+        },
+        {
+          "name": "export_code",
+          "bytes": 601,
+          "tokens": 160,
+          "description_bytes": 134,
+          "schema_bytes": 413
+        },
+        {
+          "name": "screenshot",
+          "bytes": 509,
+          "tokens": 137,
+          "description_bytes": 108,
+          "schema_bytes": 348
+        },
+        {
+          "name": "detach_instance",
+          "bytes": 483,
+          "tokens": 127,
+          "description_bytes": 120,
+          "schema_bytes": 305
+        }
+      ]
+    },
+    "supabase": {
+      "name": "Supabase",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.supabase.com/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 37,
+      "bytes": 30657,
+      "tokens": 7395,
+      "description_bytes": 12365,
+      "schema_bytes": 16152,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 132,
+      "tools": [
+        {
+          "name": "create_notebook",
+          "bytes": 4405,
+          "tokens": 1276,
+          "description_bytes": 734,
+          "schema_bytes": 3613
+        },
+        {
+          "name": "query_logs",
+          "bytes": 2659,
+          "tokens": 829,
+          "description_bytes": 744,
+          "schema_bytes": 1862
+        },
+        {
+          "name": "run_notebook",
+          "bytes": 2402,
+          "tokens": 516,
+          "description_bytes": 1761,
+          "schema_bytes": 586
+        },
+        {
+          "name": "search_docs",
+          "bytes": 2278,
+          "tokens": 497,
+          "description_bytes": 2003,
+          "schema_bytes": 213
+        },
+        {
+          "name": "deploy_edge_function",
+          "bytes": 1770,
+          "tokens": 424,
+          "description_bytes": 506,
+          "schema_bytes": 1182
+        },
+        {
+          "name": "create_project",
+          "bytes": 1730,
+          "tokens": 416,
+          "description_bytes": 853,
+          "schema_bytes": 820
+        },
+        {
+          "name": "create_branch",
+          "bytes": 1280,
+          "tokens": 267,
+          "description_bytes": 710,
+          "schema_bytes": 514
+        },
+        {
+          "name": "apply_migration",
+          "bytes": 905,
+          "tokens": 205,
+          "description_bytes": 516,
+          "schema_bytes": 331
+        },
+        {
+          "name": "execute_sql",
+          "bytes": 866,
+          "tokens": 198,
+          "description_bytes": 567,
+          "schema_bytes": 245
+        },
+        {
+          "name": "get_issues",
+          "bytes": 865,
+          "tokens": 181,
+          "description_bytes": 313,
+          "schema_bytes": 499
+        },
+        {
+          "name": "list_tables",
+          "bytes": 805,
+          "tokens": 171,
+          "description_bytes": 168,
+          "schema_bytes": 583
+        },
+        {
+          "name": "submit_feedback",
+          "bytes": 750,
+          "tokens": 174,
+          "description_bytes": 364,
+          "schema_bytes": 328
+        },
+        {
+          "name": "get_advisors",
+          "bytes": 670,
+          "tokens": 141,
+          "description_bytes": 324,
+          "schema_bytes": 291
+        },
+        {
+          "name": "get_publishable_keys",
+          "bytes": 670,
+          "tokens": 139,
+          "description_bytes": 435,
+          "schema_bytes": 170
+        },
+        {
+          "name": "delete_feedback",
+          "bytes": 587,
+          "tokens": 191,
+          "description_bytes": 87,
+          "schema_bytes": 442
+        },
+        {
+          "name": "confirm_cost",
+          "bytes": 576,
+          "tokens": 133,
+          "description_bytes": 227,
+          "schema_bytes": 294
+        },
+        {
+          "name": "get_notebook",
+          "bytes": 566,
+          "tokens": 122,
+          "description_bytes": 244,
+          "schema_bytes": 267
+        },
+        {
+          "name": "get_cost",
+          "bytes": 547,
+          "tokens": 114,
+          "description_bytes": 198,
+          "schema_bytes": 298
+        },
+        {
+          "name": "delete_notebook",
+          "bytes": 503,
+          "tokens": 111,
+          "description_bytes": 180,
+          "schema_bytes": 265
+        },
+        {
+          "name": "generate_typescript_types",
+          "bytes": 486,
+          "tokens": 115,
+          "description_bytes": 41,
+          "schema_bytes": 377
+        },
+        {
+          "name": "get_project",
+          "bytes": 463,
+          "tokens": 112,
+          "description_bytes": 224,
+          "schema_bytes": 185
+        },
+        {
+          "name": "reset_branch",
+          "bytes": 433,
+          "tokens": 90,
+          "description_bytes": 93,
+          "schema_bytes": 285
+        },
+        {
+          "name": "list_branches",
+          "bytes": 405,
+          "tokens": 84,
+          "description_bytes": 179,
+          "schema_bytes": 170
+        },
+        {
+          "name": "rebase_branch",
+          "bytes": 379,
+          "tokens": 78,
+          "description_bytes": 155,
+          "schema_bytes": 168
+        },
+        {
+          "name": "get_edge_function",
+          "bytes": 347,
+          "tokens": 77,
+          "description_bytes": 67,
+          "schema_bytes": 220
+        },
+        {
+          "name": "list_notebooks",
+          "bytes": 347,
+          "tokens": 76,
+          "description_bytes": 120,
+          "schema_bytes": 170
+        },
+        {
+          "name": "get_organization",
+          "bytes": 310,
+          "tokens": 66,
+          "description_bytes": 61,
+          "schema_bytes": 190
+        },
+        {
+          "name": "merge_branch",
+          "bytes": 300,
+          "tokens": 64,
+          "description_bytes": 77,
+          "schema_bytes": 168
+        },
+        {
+          "name": "list_projects",
+          "bytes": 296,
+          "tokens": 66,
+          "description_bytes": 126,
+          "schema_bytes": 114
+        },
+        {
+          "name": "list_edge_functions",
+          "bytes": 279,
+          "tokens": 62,
+          "description_bytes": 47,
+          "schema_bytes": 170
+        },
+        {
+          "name": "list_extensions",
+          "bytes": 265,
+          "tokens": 58,
+          "description_bytes": 37,
+          "schema_bytes": 170
+        },
+        {
+          "name": "list_migrations",
+          "bytes": 265,
+          "tokens": 59,
+          "description_bytes": 37,
+          "schema_bytes": 170
+        },
+        {
+          "name": "get_project_url",
+          "bytes": 259,
+          "tokens": 60,
+          "description_bytes": 31,
+          "schema_bytes": 170
+        },
+        {
+          "name": "restore_project",
+          "bytes": 256,
+          "tokens": 58,
+          "description_bytes": 28,
+          "schema_bytes": 170
+        },
+        {
+          "name": "delete_branch",
+          "bytes": 253,
+          "tokens": 56,
+          "description_bytes": 29,
+          "schema_bytes": 168
+        },
+        {
+          "name": "pause_project",
+          "bytes": 252,
+          "tokens": 58,
+          "description_bytes": 26,
+          "schema_bytes": 170
+        },
+        {
+          "name": "list_organizations",
+          "bytes": 228,
+          "tokens": 51,
+          "description_bytes": 53,
+          "schema_bytes": 114
+        }
+      ]
+    },
+    "stripe": {
+      "name": "Stripe",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.stripe.com",
+      "auth": true,
+      "note": null,
+      "tool_count": 11,
+      "bytes": 28279,
+      "tokens": 6222,
+      "description_bytes": 14194,
+      "schema_bytes": 13175,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 53,
+      "tools": [
+        {
+          "name": "stripe_analytics",
+          "bytes": 10963,
+          "tokens": 2512,
+          "description_bytes": 6301,
+          "schema_bytes": 4527
+        },
+        {
+          "name": "stripe_implementation_planner",
+          "bytes": 3092,
+          "tokens": 669,
+          "description_bytes": 1739,
+          "schema_bytes": 1255
+        },
+        {
+          "name": "stripe_api_write",
+          "bytes": 2880,
+          "tokens": 636,
+          "description_bytes": 852,
+          "schema_bytes": 1958
+        },
+        {
+          "name": "atlas_company_formation",
+          "bytes": 2819,
+          "tokens": 587,
+          "description_bytes": 1690,
+          "schema_bytes": 1026
+        },
+        {
+          "name": "stripe_api_search",
+          "bytes": 1795,
+          "tokens": 371,
+          "description_bytes": 841,
+          "schema_bytes": 881
+        },
+        {
+          "name": "stripe_api_read",
+          "bytes": 1668,
+          "tokens": 383,
+          "description_bytes": 671,
+          "schema_bytes": 930
+        },
+        {
+          "name": "send_stripe_feedback",
+          "bytes": 1581,
+          "tokens": 355,
+          "description_bytes": 370,
+          "schema_bytes": 1139
+        },
+        {
+          "name": "stripe_api_details",
+          "bytes": 1371,
+          "tokens": 280,
+          "description_bytes": 669,
+          "schema_bytes": 633
+        },
+        {
+          "name": "search_stripe_documentation",
+          "bytes": 1107,
+          "tokens": 219,
+          "description_bytes": 272,
+          "schema_bytes": 760
+        },
+        {
+          "name": "manage_stripe_accounts",
+          "bytes": 570,
+          "tokens": 121,
+          "description_bytes": 467,
+          "schema_bytes": 33
+        },
+        {
+          "name": "list_available_accounts_or_orgs",
+          "bytes": 433,
+          "tokens": 89,
+          "description_bytes": 322,
+          "schema_bytes": 33
+        }
+      ]
+    },
+    "posthog": {
+      "name": "PostHog",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.posthog.com/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 1,
+      "bytes": 17818,
+      "tokens": 4292,
+      "description_bytes": 1694,
+      "schema_bytes": 16053,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 1,
+      "tools": [
+        {
+          "name": "exec",
+          "bytes": 17818,
+          "tokens": 4292,
+          "description_bytes": 1694,
+          "schema_bytes": 16053
+        }
+      ]
+    },
+    "cloudflare": {
+      "name": "Cloudflare",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.cloudflare.com/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 5,
+      "bytes": 10577,
+      "tokens": 2596,
+      "description_bytes": 7534,
+      "schema_bytes": 2617,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 11,
+      "tools": [
+        {
+          "name": "execute",
+          "bytes": 4469,
+          "tokens": 1090,
+          "description_bytes": 3700,
+          "schema_bytes": 626
+        },
+        {
+          "name": "search",
+          "bytes": 2721,
+          "tokens": 696,
+          "description_bytes": 2180,
+          "schema_bytes": 435
+        },
+        {
+          "name": "submit_feedback",
+          "bytes": 2240,
+          "tokens": 536,
+          "description_bytes": 935,
+          "schema_bytes": 1247
+        },
+        {
+          "name": "docs",
+          "bytes": 804,
+          "tokens": 201,
+          "description_bytes": 544,
+          "schema_bytes": 190
+        },
+        {
+          "name": "whoami",
+          "bytes": 343,
+          "tokens": 73,
+          "description_bytes": 175,
+          "schema_bytes": 119
+        }
+      ]
+    },
+    "aws-knowledge": {
+      "name": "AWS Knowledge",
+      "fetched": "2026-12-13",
+      "source": "http",
+      "url": "https://knowledge-mcp.global.api.aws",
+      "auth": false,
+      "note": null,
+      "tool_count": 5,
+      "bytes": 7659,
+      "tokens": 1881,
+      "description_bytes": 4249,
+      "schema_bytes": 3025,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 29,
+      "tools": [
+        {
+          "name": "aws___read_documentation",
+          "bytes": 2724,
+          "tokens": 701,
+          "description_bytes": 2118,
+          "schema_bytes": 518
+        },
+        {
+          "name": "aws___get_regional_availability",
+          "bytes": 2225,
+          "tokens": 538,
+          "description_bytes": 662,
+          "schema_bytes": 1479
+        },
+        {
+          "name": "aws___search_documentation",
+          "bytes": 1866,
+          "tokens": 443,
+          "description_bytes": 1203,
+          "schema_bytes": 576
+        },
+        {
+          "name": "aws___retrieve_skill",
+          "bytes": 701,
+          "tokens": 167,
+          "description_bytes": 231,
+          "schema_bytes": 405
+        },
+        {
+          "name": "aws___list_regions",
+          "bytes": 143,
+          "tokens": 32,
+          "description_bytes": 35,
+          "schema_bytes": 47
+        }
+      ]
+    },
+    "huggingface": {
+      "name": "Hugging Face",
+      "fetched": "2026-12-13",
+      "source": "http",
+      "url": "https://huggingface.co/mcp",
+      "auth": false,
+      "note": null,
+      "tool_count": 3,
+      "bytes": 6947,
+      "tokens": 1716,
+      "description_bytes": 4347,
+      "schema_bytes": 2339,
+      "instructions_bytes": 304,
+      "instructions_tokens": 68,
+      "names_tokens": 11,
+      "tools": [
+        {
+          "name": "hf_fs",
+          "bytes": 4677,
+          "tokens": 1210,
+          "description_bytes": 3674,
+          "schema_bytes": 853
+        },
+        {
+          "name": "hub_repo_details",
+          "bytes": 1937,
+          "tokens": 437,
+          "description_bytes": 482,
+          "schema_bytes": 1396
+        },
+        {
+          "name": "hf_whoami",
+          "bytes": 333,
+          "tokens": 69,
+          "description_bytes": 191,
+          "schema_bytes": 90
+        }
+      ]
+    },
+    "context7": {
+      "name": "Context7",
+      "fetched": "2026-12-13",
+      "source": "http",
+      "url": "https://mcp.context7.com/mcp",
+      "auth": false,
+      "note": null,
+      "tool_count": 2,
+      "bytes": 5542,
+      "tokens": 1209,
+      "description_bytes": 2919,
+      "schema_bytes": 2468,
+      "instructions_bytes": 1761,
+      "instructions_tokens": 375,
+      "names_tokens": 7,
+      "tools": [
+        {
+          "name": "query-docs",
+          "bytes": 2788,
+          "tokens": 626,
+          "description_bytes": 1055,
+          "schema_bytes": 1670
+        },
+        {
+          "name": "resolve-library-id",
+          "bytes": 2754,
+          "tokens": 583,
+          "description_bytes": 1864,
+          "schema_bytes": 798
+        }
+      ]
+    },
+    "microsoft-learn": {
+      "name": "Microsoft Learn",
+      "fetched": "2026-12-13",
+      "source": "http",
+      "url": "https://learn.microsoft.com/api/mcp",
+      "auth": false,
+      "note": null,
+      "tool_count": 3,
+      "bytes": 3820,
+      "tokens": 730,
+      "description_bytes": 2675,
+      "schema_bytes": 918,
+      "instructions_bytes": 1545,
+      "instructions_tokens": 290,
+      "names_tokens": 15,
+      "tools": [
+        {
+          "name": "microsoft_code_sample_search",
+          "bytes": 1548,
+          "tokens": 298,
+          "description_bytes": 894,
+          "schema_bytes": 574
+        },
+        {
+          "name": "microsoft_docs_fetch",
+          "bytes": 1284,
+          "tokens": 244,
+          "description_bytes": 1065,
+          "schema_bytes": 139
+        },
+        {
+          "name": "microsoft_docs_search",
+          "bytes": 988,
+          "tokens": 188,
+          "description_bytes": 716,
+          "schema_bytes": 205
+        }
+      ]
+    },
+    "digitalocean": {
+      "name": "DigitalOcean",
+      "fetched": "2026-12-13",
+      "source": "agenthost",
+      "url": "https://mcp.digitalocean.com/mcp",
+      "auth": true,
+      "note": null,
+      "tool_count": 3,
+      "bytes": 2961,
+      "tokens": 618,
+      "description_bytes": 1340,
+      "schema_bytes": 1446,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 8,
+      "tools": [
+        {
+          "name": "invoke_tool",
+          "bytes": 1595,
+          "tokens": 338,
+          "description_bytes": 622,
+          "schema_bytes": 913
+        },
+        {
+          "name": "find_tools",
+          "bytes": 755,
+          "tokens": 158,
+          "description_bytes": 388,
+          "schema_bytes": 312
+        },
+        {
+          "name": "retrieve_schema",
+          "bytes": 611,
+          "tokens": 122,
+          "description_bytes": 330,
+          "schema_bytes": 221
+        }
+      ]
+    },
+    "exa": {
+      "name": "Exa",
+      "fetched": "2026-12-13",
+      "source": "http",
+      "url": "https://mcp.exa.ai/mcp",
+      "auth": false,
+      "note": null,
+      "tool_count": 2,
+      "bytes": 2409,
+      "tokens": 534,
+      "description_bytes": 903,
+      "schema_bytes": 1378,
+      "instructions_bytes": 500,
+      "instructions_tokens": 109,
+      "names_tokens": 9,
+      "tools": [
+        {
+          "name": "web_search_exa",
+          "bytes": 1393,
+          "tokens": 304,
+          "description_bytes": 566,
+          "schema_bytes": 758
+        },
+        {
+          "name": "web_fetch_exa",
+          "bytes": 1016,
+          "tokens": 230,
+          "description_bytes": 337,
+          "schema_bytes": 620
+        }
+      ]
+    },
+    "deepwiki": {
+      "name": "DeepWiki",
+      "fetched": "2026-12-13",
+      "source": "http",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "auth": false,
+      "note": null,
+      "tool_count": 3,
+      "bytes": 1144,
+      "tokens": 254,
+      "description_bytes": 212,
+      "schema_bytes": 748,
+      "instructions_bytes": 3786,
+      "instructions_tokens": 819,
+      "names_tokens": 14,
+      "tools": [
+        {
+          "name": "ask_wiki_question",
+          "bytes": 525,
+          "tokens": 118,
+          "description_bytes": 108,
+          "schema_bytes": 356
+        },
+        {
+          "name": "read_wiki_structure",
+          "bytes": 317,
+          "tokens": 70,
+          "description_bytes": 59,
+          "schema_bytes": 196
+        },
+        {
+          "name": "read_wiki_contents",
+          "bytes": 302,
+          "tokens": 66,
+          "description_bytes": 45,
+          "schema_bytes": 196
+        }
+      ]
+    },
+    "cloudflare-docs": {
+      "name": "Cloudflare Docs",
+      "fetched": "2026-12-13",
+      "source": "http",
+      "url": "https://docs.mcp.cloudflare.com/mcp",
+      "auth": false,
+      "note": null,
+      "tool_count": 2,
+      "bytes": 1000,
+      "tokens": 251,
+      "description_bytes": 604,
+      "schema_bytes": 226,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "names_tokens": 13,
+      "tools": [
+        {
+          "name": "search_cloudflare_documentation",
+          "bytes": 771,
+          "tokens": 197,
+          "description_bytes": 538,
+          "schema_bytes": 136
+        },
+        {
+          "name": "migrate_pages_to_workers_guide",
+          "bytes": 229,
+          "tokens": 54,
+          "description_bytes": 66,
+          "schema_bytes": 90
+        }
+      ]
+    }
+  },
+  "tokenizer": "o200k_base",
+  "measured": "compact JSON of name + description + inputSchema, per tool"
+}

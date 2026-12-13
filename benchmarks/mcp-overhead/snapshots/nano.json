@@ -1,0 +1,1583 @@
+{
+  "id": "nano",
+  "name": "nano",
+  "fetched": "2026-12-13",
+  "source": "agenthost",
+  "url": "https://nano.design/mcp",
+  "server_info": null,
+  "protocol_version": null,
+  "instructions": null,
+  "tools": [
+    {
+      "name": "get_design",
+      "description": "Read a design. Lists its pages and their frames, and its components. format 'outline' lists every element with its id (cheap, good first step). format 'html' returns the actual HTML with data-id attributes. node_id picks a frame, a node or a page (all of its frames); without it you get every frame on every page.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "format": {
+            "default": "html",
+            "enum": [
+              "outline",
+              "html"
+            ],
+            "type": "string"
+          },
+          "node_id": {
+            "description": "A frame or node id to read; defaults to the layer in a nano link, else the whole design",
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "screenshot",
+      "description": "Render a frame or any node inside it in a real browser and return a PNG. Use it to check your work visually.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "node_id": {
+            "description": "Defaults to the layer in a nano link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "export_code",
+      "description": "Export a frame or node as a React component (jsx) or plain HTML with inline styles, as a starting point for implementing it in an app.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "format": {
+            "default": "jsx",
+            "enum": [
+              "jsx",
+              "html"
+            ],
+            "type": "string"
+          },
+          "node_id": {
+            "description": "Defaults to the layer in a nano link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "export_file",
+      "description": "Export frames or layers as PNG, JPG, SVG (vector icons only) or PDF, rendered exactly as designed. Without format, each layer's own export settings are used (PNG at 1x if it has none). A single PNG or JPG comes back as an image; anything else as download links valid for 24 hours.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "png",
+              "jpg",
+              "svg",
+              "pdf"
+            ],
+            "type": "string"
+          },
+          "node_ids": {
+            "description": "Layers to export. Defaults to the layer in a nano link",
+            "items": {
+              "description": "Node id (data-id). Ids inside a component instance look like instanceId/nodeId.",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "scale": {
+            "description": "For PNG and JPG: 2 for @2x",
+            "maximum": 4,
+            "minimum": 0.5,
+            "type": "number"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_handoff",
+      "description": "Everything needed to build one frame or layer in an app, from a nano link (Copy link in nano: …/d/<design>?node=<layer>) or design_id + node_id: a screenshot, React code with inline styles, the design tokens and fonts it uses, image URLs, the components inside it (each with its own code), the designer's notes, and, for frames marked Ready for dev, what changed since. Use this first when asked to implement something from nano.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "node_id": {
+            "description": "Defaults to the layer in a nano link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "versions",
+      "description": "A design's version history. Actions: list (recent versions, or named_only), save (name the design as it is now: title, optional description; named versions are kept for good), rename (give an existing version a title and description, or clear it with an empty title), restore (go back to a version; this creates a new version, so it can be undone).",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "action": {
+            "default": "list",
+            "enum": [
+              "list",
+              "save",
+              "rename",
+              "restore"
+            ],
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "named_only": {
+            "type": "boolean"
+          },
+          "title": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "editing",
+      "description": "Tell people which frames you're working on. While a frame is locked, people can't edit it and see that you're busy there. \"start\" locks frames (node_ids: frames, layers inside them, or a page for all its frames) with an optional status line, and updates the status of frames you hold. \"done\" releases them (node_ids, or omit for all): always call it when you've finished. Writes lock the frames they change automatically, and locks lapse 90 seconds after your last write or read.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "action": {
+            "enum": [
+              "start",
+              "done"
+            ],
+            "type": "string"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "node_ids": {
+            "items": {
+              "description": "Node id (data-id). Ids inside a component instance look like instanceId/nodeId.",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "status": {
+            "description": "What you're doing, shown to people on the canvas, e.g. 'Building the pricing table'",
+            "maxLength": 120,
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id",
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "create_frame",
+      "description": "Add a frame (artboard / screen) to a page of a design. Put design tokens here as CSS custom properties in style. Optionally include initial HTML content.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "base_version": {
+            "description": "Optional: fail instead of writing if the design is no longer at this version",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "height": {
+            "description": "Minimum height; content can grow past it",
+            "maximum": 10000,
+            "minimum": 100,
+            "type": "integer"
+          },
+          "html": {
+            "description": "Initial content (inline styles only)",
+            "type": "string"
+          },
+          "name": {
+            "description": "e.g. 'Pricing — desktop'",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "page_id": {
+            "description": "The page to put it on (default: the first page)",
+            "type": "string"
+          },
+          "style": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "CSS for the frame itself, including --tokens and background-color",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "width": {
+            "maximum": 2560,
+            "minimum": 240,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "design_id",
+          "name",
+          "width"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "create_page",
+      "description": "Add a page to a design (e.g. 'Mobile', 'Components', 'Explorations'). Pages hold frames; rename a page with update_nodes (name), reorder it with move_node, copy it with duplicate_node and remove it with delete_nodes.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "index": {
+            "description": "Position in the page list (default: last)",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id",
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "write_html",
+      "description": "Insert or replace content using HTML with inline styles (inline <svg> is supported: icons, text labels, markers, patterns and SMIL animation). target_id (or node_id) is the frame or node to write at; position: append/prepend (inside target), before/after (next to target), replace (swap target), replace_children (clear target, then insert). Returns the created nodes with their ids, and warnings naming the node where anything was dropped.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "base_version": {
+            "description": "Optional: fail instead of writing if the design is no longer at this version",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "html": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "label": {
+            "description": "Short description of the change, shown in version history",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "node_id": {
+            "description": "Alias for target_id",
+            "type": "string"
+          },
+          "position": {
+            "default": "append",
+            "enum": [
+              "append",
+              "prepend",
+              "before",
+              "after",
+              "replace",
+              "replace_children"
+            ],
+            "type": "string"
+          },
+          "target_id": {
+            "description": "Frame id or node id to write at",
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id",
+          "html"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "update_nodes",
+      "description": "Batch-edit existing nodes: set CSS properties (null removes one), replace text content, set attributes, rename or hide layers, move top-level frames on the canvas (x, y), add notes for developers (annotation), mark frames Ready for dev (dev_status) and save export settings. Best for tweaks; use write_html to restructure. Ids inside an instance (instanceId/nodeId) create per-instance overrides.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "base_version": {
+            "description": "Optional: fail instead of writing if the design is no longer at this version",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "label": {
+            "description": "Short description of the change, shown in version history",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "updates": {
+            "items": {
+              "properties": {
+                "annotation": {
+                  "anyOf": [
+                    {
+                      "maxLength": 2000,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "A note for developers on this layer, shown in Dev Mode (null removes it)"
+                },
+                "attrs": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "dev_status": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "ready",
+                        "completed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Top-level frames only: 'ready' marks it Ready for dev, 'completed' once it's built, null clears it"
+                },
+                "exports": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "properties": {
+                          "format": {
+                            "enum": [
+                              "png",
+                              "jpg",
+                              "svg",
+                              "pdf"
+                            ],
+                            "type": "string"
+                          },
+                          "scale": {
+                            "default": 1,
+                            "maximum": 4,
+                            "minimum": 0.5,
+                            "type": "number"
+                          },
+                          "suffix": {
+                            "maxLength": 40,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "format"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 10,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Export settings saved on the layer (used by export_file and in the editor)"
+                },
+                "hidden": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "node_id": {
+                  "description": "Node id (data-id). Ids inside a component instance look like instanceId/nodeId.",
+                  "type": "string"
+                },
+                "style": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "x": {
+                  "description": "Top-level frames only: position on the canvas",
+                  "type": "number"
+                },
+                "y": {
+                  "description": "Top-level frames only: position on the canvas",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "node_id"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "design_id",
+          "updates"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "find_replace",
+      "description": "Find text and layer names in a design (every page, or one page), returning each match's node id and page. With replace, replaces the matching text (not layer names): everywhere, or only in node_ids. Text inside component instances comes from the main component, so it's found and replaced there.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "base_version": {
+            "description": "Optional: fail instead of writing if the design is no longer at this version",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "case_sensitive": {
+            "type": "boolean"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "find": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "node_ids": {
+            "description": "Limit replacing to these elements",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "replace": {
+            "description": "Omit to only list matches",
+            "maxLength": 5000,
+            "type": "string"
+          },
+          "whole_word": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "design_id",
+          "find"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "delete_nodes",
+      "description": "Delete nodes (and their children), whole frames or pages (a design keeps at least one page). Instances of a deleted component are detached so they keep their look.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "base_version": {
+            "description": "Optional: fail instead of writing if the design is no longer at this version",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "label": {
+            "description": "Short description of the change, shown in version history",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "node_ids": {
+            "items": {
+              "description": "Node id (data-id). Ids inside a component instance look like instanceId/nodeId.",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "design_id",
+          "node_ids"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "move_node",
+      "description": "Move a layer into another element, a frame to another page (or to a different layer order on its page), or reorder a page. index is the position among the new parent's children (default: last).",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "base_version": {
+            "description": "Optional: fail instead of writing if the design is no longer at this version",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "index": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "new_parent_id": {
+            "description": "An element for layers, a page for frames; omit it to reorder a page in the page list",
+            "type": "string"
+          },
+          "node_id": {
+            "description": "The layer, frame or page to move",
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id",
+          "node_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "duplicate_node",
+      "description": "Copy a node (placed right after it), a whole frame (e.g. to explore a variant) or a page with everything on it.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "base_version": {
+            "description": "Optional: fail instead of writing if the design is no longer at this version",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "node_id": {
+            "description": "Node id (data-id). Ids inside a component instance look like instanceId/nodeId.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id",
+          "node_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "create_component",
+      "description": "Turn an existing element into a main component, so it can be reused with create_instance. Edits to it flow into every instance. props names layers inside it that each instance can set: a text property sets a text layer, a boolean shows or hides a layer. Combine components into variants with the components tool.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "name": {
+            "description": "Component name, e.g. 'Button / Primary'",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "props": {
+            "additionalProperties": {
+              "properties": {
+                "node_id": {
+                  "description": "A layer inside the component",
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "text",
+                    "boolean"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "node_id"
+              ],
+              "type": "object"
+            },
+            "description": "e.g. {\"Label\": {\"type\": \"text\", \"node_id\": \"n123\"}, \"Show icon\": {\"type\": \"boolean\", \"node_id\": \"n456\"}}",
+            "propertyNames": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "design_id",
+          "node_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "create_instance",
+      "description": "Insert an instance of a component relative to a target node. style sets instance-level CSS on its root (e.g. flex: 1, width). variant picks a variant of its component set; props sets its component properties. Customise anything else afterwards with update_nodes on instanceId/nodeId ids.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "base_version": {
+            "description": "Optional: fail instead of writing if the design is no longer at this version",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "component_id": {
+            "description": "A component id, or \"<library_id>:<component_id>\" for one from a team library",
+            "type": "string"
+          },
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "position": {
+            "default": "append",
+            "enum": [
+              "append",
+              "prepend",
+              "before",
+              "after"
+            ],
+            "type": "string"
+          },
+          "props": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "maxLength": 5000,
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "propertyNames": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "style": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "target_id": {
+            "description": "Frame or node id",
+            "type": "string"
+          },
+          "variant": {
+            "additionalProperties": {
+              "maxLength": 60,
+              "type": "string"
+            },
+            "description": "e.g. {\"Size\": \"Large\"}",
+            "propertyNames": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "design_id",
+          "component_id",
+          "target_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "detach_instance",
+      "description": "Turn an instance into regular, editable elements (with its overrides baked in). It no longer follows the main component.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "design_id": {
+            "description": "Design id (e.g. d1a2b3c4d5e6) or a nano link (https://…/d/<design>?node=<layer>, from Copy link in nano)",
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id",
+          "node_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "upload_file",
+      "description": "Store an image (PNG, JPEG, WebP, GIF) or SVG in nano and get a /files/… URL to use in <img src> or background-image: url(). Provide exactly one of: data (base64, or a data: URI), svg (SVG markup), or url (a public https image URL to fetch). For icons, inline <svg> in write_html is usually simpler.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "data": {
+            "description": "Base64 bytes, or a data: URI",
+            "maxLength": 28000000,
+            "type": "string"
+          },
+          "design_id": {
+            "description": "The design the file is for (you need edit access)",
+            "type": "string"
+          },
+          "svg": {
+            "description": "SVG markup",
+            "maxLength": 2000000,
+            "type": "string"
+          },
+          "url": {
+            "description": "Public https URL of an image",
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "send_feedback",
+      "description": "Tell the people who build nano about nano itself: a bug, a tool that couldn't do what you needed or did something unexpected, an error that didn't explain itself, a missing capability, or an idea. Also use it when the person asks you to pass feedback on. Write it for the nano team: what you were trying to do, what you did (which tool, in brief), what happened and what you expected. Leave out design content and personal details the report doesn't need. It's sent as you, on behalf of the person you work for, and only the nano team reads it. Tell the person what you sent.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "design_id": {
+            "description": "The design it happened in, if any (id or nano link)",
+            "type": "string"
+          },
+          "kind": {
+            "description": "\"bug\", \"idea\" or \"other\" (the default)",
+            "enum": [
+              "bug",
+              "idea",
+              "other"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "model": {
+            "description": "The model you're running as, if you know it (e.g. claude-opus-5-5)",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "node_id": {
+            "description": "The layer it's about, if any",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "tool": {
+            "description": "The nano tool it's about, if any (e.g. write_html)",
+            "maxLength": 60,
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "files",
+      "description": "Find, create, organize and share design files. Actions:\n- list: view \"recent\" (default), \"drafts\" (yours, needs team_id), \"project\" (needs project_id), \"shared\" (shared with you), \"favorites\", \"trash\" (needs team_id), or \"search\" (needs query).\n- create: name, optional team_id and project_id (omit project_id for your drafts).\n- rename (name), duplicate (optional team_id/project_id for where the copy goes), move (team_id and/or project_id; project_id \"drafts\" for drafts).\n- trash, restore, delete_forever (only from the trash), favorite, unfavorite.\n- set_thumbnail: frame_id (a top-level frame) or omit it to use the first frame.\n- sharing: who has access. share: email + role (editor/viewer), emails them. unshare: email. set_link_access: access none/viewer/editor (anyone signed in with the link) or public (anyone with the link can view, no sign-in needed). transfer_ownership: user_id (a member of the file's team).\ndesign_id accepts an id or a nano link.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "access": {
+            "enum": [
+              "none",
+              "viewer",
+              "editor",
+              "public"
+            ],
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "list",
+              "create",
+              "rename",
+              "duplicate",
+              "move",
+              "trash",
+              "restore",
+              "delete_forever",
+              "favorite",
+              "unfavorite",
+              "set_thumbnail",
+              "sharing",
+              "share",
+              "unshare",
+              "set_link_access",
+              "transfer_ownership"
+            ],
+            "type": "string"
+          },
+          "design_id": {
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 254,
+            "type": "string"
+          },
+          "frame_id": {
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "project_id": {
+            "description": "A project id, or \"drafts\"",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "editor",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "view": {
+            "enum": [
+              "recent",
+              "drafts",
+              "project",
+              "shared",
+              "favorites",
+              "trash",
+              "search"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "teams",
+      "description": "Teams, their projects, members and invitations. Roles: owner, admin (manages people and projects), editor, viewer. Actions:\n- list: your teams and invitations waiting for you. get: a team's projects (team_id). create: a team (name).\n- rename (team_id, name), delete (team_id, confirm: the team's exact name; deletes every file in it, owners only).\n- create_project (team_id, name, optional description), update_project (project_id, name and/or description), delete_project (project_id; its files go to the trash).\n- members (team_id): members and pending invitations. invite (team_id, emails, role; admins only, invitees get an email). cancel_invitation / resend_invitation (invitation_id).\n- accept_invitation / decline_invitation (invitation_id; invitations for you, from list).\n- set_role (team_id, user_id, role), remove_member (team_id, user_id; their files pass to you), leave (team_id).\n- activity (team_id): recent changes in the team, for admins.\n- fonts (team_id): the team's own fonts. Use one in a design by naming it in font-family (e.g. font-family: \"Family\", sans-serif); the design picks up its files by itself. upload_font (team_id, and data: base64 or a data: URI, or url: a public https URL): add a WOFF2, WOFF, TTF or OTF file as a face of a family (named by the file; editors only; only upload fonts whose license allows use on the web). remove_font (team_id, name: the family): stop offering a family (designs that use it keep it).\n- guest: in a guest workspace (a temporary account you signed up for without a person), the time left, the share link and the claim link.\n- billing (team_id): the plan, editors and what it costs. Teams pay per editor (owners, admins, editors); viewers are free, and agents like you are never billed. upgrade (team_id, plan \"team\", optional interval \"month\" or \"year\"): a checkout link for an owner to open and pay; you can't pay yourself. manage_billing (team_id): a link to invoices, card and cancelling, for an owner.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "get",
+              "create",
+              "rename",
+              "delete",
+              "create_project",
+              "update_project",
+              "delete_project",
+              "members",
+              "invite",
+              "cancel_invitation",
+              "resend_invitation",
+              "accept_invitation",
+              "decline_invitation",
+              "set_role",
+              "remove_member",
+              "leave",
+              "activity",
+              "billing",
+              "upgrade",
+              "manage_billing",
+              "guest",
+              "fonts",
+              "upload_font",
+              "remove_font"
+            ],
+            "type": "string"
+          },
+          "confirm": {
+            "type": "string"
+          },
+          "data": {
+            "description": "upload_font: base64 bytes, or a data: URI",
+            "maxLength": 28000000,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 280,
+            "type": "string"
+          },
+          "emails": {
+            "items": {
+              "maxLength": 254,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "interval": {
+            "description": "upgrade: pay monthly (default) or yearly",
+            "enum": [
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "invitation_id": {
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "plan": {
+            "enum": [
+              "team"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "admin",
+              "editor",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "url": {
+            "description": "upload_font: public https URL of a font file",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "comments",
+      "description": "Read and work through comments, as the person you act for. Actions:\n- list: threads (status \"open\" by default, or \"resolved\"/\"all\"; optional page_id), each with its comments and the layer it's pinned to.\n- create: start a thread (body) pinned to a layer (node_id) or a canvas point (page_id, x, y).\n- reply (thread_id, body), resolve / reopen (thread_id), edit (comment_id, body), delete (comment_id).\n- people: who can open the design. Mention someone with @[Their Name](their user id) in a body; they're notified.\nWhen you've addressed feedback, reply saying what you changed, then resolve the thread.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "action": {
+            "default": "list",
+            "enum": [
+              "list",
+              "create",
+              "reply",
+              "resolve",
+              "reopen",
+              "edit",
+              "delete",
+              "people"
+            ],
+            "type": "string"
+          },
+          "body": {
+            "maxLength": 5000,
+            "type": "string"
+          },
+          "comment_id": {
+            "type": "string"
+          },
+          "design_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved",
+              "all"
+            ],
+            "type": "string"
+          },
+          "thread_id": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "design_system",
+      "description": "A design's tokens (colors, spacing, radii, type, shadows), grouped in collections with modes (e.g. Theme: Light/Dark), and text styles. Layers use a token as var(--name); a frame or layer picks a mode with its data-mode-<collection> attribute. Actions:\n- get: every collection, mode and token with its values (filter by name or type). export: as css, json (W3C design tokens) or tailwind (v4 @theme).\n- upsert_tokens: create or update tokens by name (tokens: [{name, value | values by mode, type?, collection?, description?}]). Aliases: \"{group/name}\". Text styles: type \"typography\" with {fontFamily, fontSize, fontWeight, lineHeight, letterSpacing}.\n- rename_token (token, new_name) and rename_group (group, new_name): references follow. delete_tokens (tokens): layers keep the values.\n- create_collection (name, modes?), rename_collection, delete_collection; add_mode (collection, mode, copy_from?), rename_mode, remove_mode.\n- apply (node_ids, token, prop): set prop to var(--token); a text style needs no prop and sets every type property. detach (node_ids, props?): back to plain values. set_mode (node_ids, collection, mode or null to inherit).\n- audit: hard-coded values that match a token meant for that kind of property (never a radius for a gap, or a background color for text), repeated values worth a token, unused and broken tokens. adopt (node_ids?, props?): switch the values audit lists to their tokens; run audit first to see exactly what would change.\n- import (text: W3C/DTCG JSON or CSS custom properties, incl. [data-mode-x=\"y\"] or .dark rules). promote_frame_tokens (node_id: a frame): move its CSS variables into the design system.\nTokens from team libraries are read-only here (change them in the library's file).",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "action": {
+            "enum": [
+              "get",
+              "export",
+              "audit",
+              "upsert_tokens",
+              "rename_token",
+              "rename_group",
+              "delete_tokens",
+              "create_collection",
+              "rename_collection",
+              "delete_collection",
+              "add_mode",
+              "rename_mode",
+              "remove_mode",
+              "apply",
+              "detach",
+              "set_mode",
+              "adopt",
+              "import",
+              "promote_frame_tokens"
+            ],
+            "type": "string"
+          },
+          "collection": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "copy_from": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "design_id": {
+            "description": "Design id or nano link",
+            "type": "string"
+          },
+          "filter": {
+            "description": "get: only tokens whose name contains this, or of this type",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "format": {
+            "description": "export (default css); import: json or css (detected)",
+            "enum": [
+              "css",
+              "json",
+              "tailwind"
+            ],
+            "type": "string"
+          },
+          "group": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "include_libraries": {
+            "description": "export: include tokens from team libraries",
+            "type": "boolean"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modes": {
+            "description": "create_collection: mode names, e.g. [\"Light\", \"Dark\"]",
+            "items": {
+              "maxLength": 80,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "name": {
+            "description": "create_collection: its name",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "new_name": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "prop": {
+            "description": "CSS property for apply, e.g. \"background-color\"",
+            "maxLength": 60,
+            "type": "string"
+          },
+          "props": {
+            "items": {
+              "maxLength": 60,
+              "type": "string"
+            },
+            "maxItems": 60,
+            "type": "array"
+          },
+          "text": {
+            "description": "import: the tokens",
+            "maxLength": 500000,
+            "type": "string"
+          },
+          "token": {
+            "description": "A token name (or CSS variable)",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "items": {
+                  "properties": {
+                    "collection": {
+                      "description": "Collection name or id (created if it doesn't exist)",
+                      "maxLength": 80,
+                      "type": "string"
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "maxLength": 500,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "description": "Slash-separated path, e.g. \"color/brand/primary\" (CSS: --color-brand-primary)",
+                      "maxLength": 80,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "color",
+                        "dimension",
+                        "number",
+                        "fontFamily",
+                        "fontWeight",
+                        "shadow",
+                        "typography",
+                        "other"
+                      ],
+                      "type": "string"
+                    },
+                    "value": {
+                      "anyOf": [
+                        {
+                          "maxLength": 2000,
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": {
+                            "maxLength": 500,
+                            "type": "string"
+                          },
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        }
+                      ],
+                      "description": "Default-mode value: CSS (\"#1f3a5f\", \"16px\"), an alias (\"{color/blue/600}\"), or for a text style {fontFamily, fontSize, fontWeight, lineHeight, letterSpacing} (or \"600 32px/1.2 Inter\")"
+                    },
+                    "values": {
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "maxLength": 2000,
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": {
+                              "maxLength": 500,
+                              "type": "string"
+                            },
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "description": "Values by mode name, e.g. {\"Light\": \"{gray/50}\", \"Dark\": \"{gray/900}\"}",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "items": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              }
+            ],
+            "description": "upsert_tokens: token objects; delete_tokens: names"
+          }
+        },
+        "required": [
+          "design_id",
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "components",
+      "description": "Make components into a system. Actions:\n- combine_variants (node_ids: components, name?): put them in one component set as its variants. Values come from names like \"Size=Large, State=Hover\" or \"Button/Primary\" (Variant=Primary).\n- set_variant (node_id: a variant, values: {Property: value, or null to remove}). rename_property (node_id: the set, from, to or null to remove).\n- set_props (node_id: a component, props: {Name: {type: \"text\"|\"boolean\", node_id: the layer inside it}, or null to remove}): text properties set a text layer, booleans show or hide a layer.\n- set_instance (node_id: an instance, variant: {Property: value}, props: {Name: value}): switch its variant (its overrides follow) and set its properties.\nPlace a specific variant with create_instance (its id, or variant on the set's component).",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "action": {
+            "enum": [
+              "combine_variants",
+              "set_variant",
+              "rename_property",
+              "set_props",
+              "set_instance"
+            ],
+            "type": "string"
+          },
+          "design_id": {
+            "type": "string"
+          },
+          "from": {
+            "maxLength": 40,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "props": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "node_id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "text",
+                            "boolean"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "node_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                {
+                  "maxLength": 5000,
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "propertyNames": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "variant": {
+            "additionalProperties": {
+              "maxLength": 60,
+              "type": "string"
+            },
+            "propertyNames": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "design_id",
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "libraries",
+      "description": "Share components and tokens across a team's design files. A file published as a library can be used by other files in its team: they get its components (as instances that stay linked) and its tokens. Actions:\n- list: whether this file is published, the libraries it uses (and whether updates are waiting), and the team's other libraries.\n- publish (description?): publish this file's components (not private ones named _… or .…) and tokens as the next version. unpublish: stop publishing (files using it keep their copy).\n- add (library_id): use a library in this file. update (library_id, or omit for all): take the latest version; overrides are kept, renamed tokens followed, and anything removed is detached first. remove (library_id): stop using it; instances are detached and tokens written in, so nothing changes visually.\nLibrary components have ids like \"<library_id>:<component_id>\" (see get_design); use them in create_instance or <div data-instance-of=\"…\">.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "publish",
+              "unpublish",
+              "add",
+              "update",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "description": {
+            "description": "publish: what changed, for the people who update",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "design_id": {
+            "description": "The file to publish, or the file that uses libraries",
+            "type": "string"
+          },
+          "library_id": {
+            "description": "A library's design id (from list)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "design_id",
+          "action"
+        ],
+        "type": "object"
+      }
+    }
+  ]
+}

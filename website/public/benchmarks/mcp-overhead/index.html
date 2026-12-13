@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How heavy are MCP servers? · AgentOS</title>
+<meta name="description" content="The tool lists of 17 MCP servers add up to 227,132 tokens when a client loads them up front, and about 1,684 when it loads tools on demand.">
+<meta name="theme-color" content="#0b0d10">
+<meta property="og:title" content="How heavy are MCP servers?">
+<meta property="og:description" content="The tool lists of 17 MCP servers add up to 227,132 tokens when a client loads them up front, and about 1,684 when it loads tools on demand.">
+<meta property="og:type" content="article">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a class="brand" href="/"><img src="/img/logo.svg" alt="" width="26" height="26">AgentOS</a>
+    <nav class="site-nav" aria-label="Main">
+      <a class="hide-s" href="/#how">How it works</a>
+      <a class="hide-s" href="/#setup">Setup</a>
+      <a href="/docs/">Docs</a>
+      <a href="/benchmarks/mcp-overhead/" aria-current="page">Benchmark</a>
+      <a class="btn small" href="https://github.com/Ngineer101/AgentOS">GitHub</a>
+    </nav>
+  </div>
+</header>
+<main class="bm">
+<div class="wrap">
+  <header class="bm-head">
+    <h1>How heavy are MCP servers?</h1>
+    <p>Their tool lists run to tens of thousands of tokens. How much of that reaches your context depends on how your client loads them.</p>
+  </header>
+
+  <figure class="glass bm-chart" data-window="200000">
+    <div class="bm-window" aria-live="polite">
+      <div class="bm-modes">
+        <div class="bm-mode" data-mode="full">
+          <p class="bm-label">Loaded up front</p>
+          <p class="bm-total"><span class="bm-pct">95%</span><span class="bm-sub"><b>190,315</b> tokens</span></p>
+          <div class="bm-meter" aria-hidden="true"><i style="--share:0.39859"></i><i style="--share:0.27095"></i><i style="--share:0.15340"></i><i style="--share:0.12864"></i><i style="--share:0.04559" class="off"></i><i style="--share:0.03698" class="off"></i><i style="--share:0.03111" class="off"></i><i style="--share:0.02146" class="off"></i><i style="--share:0.01298" class="off"></i><i style="--share:0.00941" class="off"></i><i style="--share:0.00858" class="off"></i><i style="--share:0.00605" class="off"></i><i style="--share:0.00365" class="off"></i><i style="--share:0.00309" class="off"></i><i style="--share:0.00267" class="off"></i><i style="--share:0.00127" class="off"></i><i style="--share:0.00126" class="off"></i></div>
+        </div>
+        <div class="bm-mode" data-mode="names">
+          <p class="bm-label">Loaded on demand</p>
+          <p class="bm-total"><span class="bm-pct">0.7%</span><span class="bm-sub"><b>1,310</b> tokens</span></p>
+          <div class="bm-meter" aria-hidden="true"><i style="--share:0.00655"></i></div>
+        </div>
+      </div>
+      <p class="bm-scale">Share of a 200K context window · <span class="bm-count">4 servers</span></p>
+    </div>
+    <div class="bm-pick"><span>Tick the servers you use</span><span><button type="button" data-all>All</button><button type="button" data-none>None</button></span></div>
+    <div class="bm-row bm-rowhead">
+      <span></span>
+      <span>Tokens</span>
+      <span class="bm-val">Up front</span>
+      <span class="bm-val">On demand</span>
+    </div>
+    <div class="bm-rows">
+      <label class="bm-row" style="--v:1.0000;--i:0">
+        <input class="bm-check" type="checkbox" data-full="79718" data-names="217" checked aria-label="Amplitude">
+        <span class="bm-name">Amplitude <small>43 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">79,718</span>
+        <span class="bm-val bm-lazy">217</span>
+      </label>
+      <label class="bm-row" style="--v:0.6798;--i:1">
+        <input class="bm-check" type="checkbox" data-full="54190" data-names="466" checked aria-label="Notion">
+        <span class="bm-name">Notion <small>73 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">54,190</span>
+        <span class="bm-val bm-lazy">466</span>
+      </label>
+      <label class="bm-row" style="--v:0.3848;--i:2">
+        <input class="bm-check" type="checkbox" data-full="30679" data-names="321" checked aria-label="Sentry">
+        <span class="bm-name">Sentry <small>76 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">30,679</span>
+        <span class="bm-val bm-lazy">321</span>
+      </label>
+      <label class="bm-row" style="--v:0.3227;--i:3">
+        <input class="bm-check" type="checkbox" data-full="25728" data-names="306" checked aria-label="Linear">
+        <span class="bm-name">Linear <small>78 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">25,728</span>
+        <span class="bm-val bm-lazy">306</span>
+      </label>
+      <label class="bm-row" style="--v:0.1144;--i:4">
+        <input class="bm-check" type="checkbox" data-full="9119" data-names="71" aria-label="nano">
+        <span class="bm-name">nano <small>26 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">9,119</span>
+        <span class="bm-val bm-lazy">71</span>
+      </label>
+      <label class="bm-row" style="--v:0.0928;--i:5">
+        <input class="bm-check" type="checkbox" data-full="7395" data-names="132" aria-label="Supabase">
+        <span class="bm-name">Supabase <small>37 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">7,395</span>
+        <span class="bm-val bm-lazy">132</span>
+      </label>
+      <label class="bm-row" style="--v:0.0781;--i:6">
+        <input class="bm-check" type="checkbox" data-full="6222" data-names="53" aria-label="Stripe">
+        <span class="bm-name">Stripe <small>11 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">6,222</span>
+        <span class="bm-val bm-lazy">53</span>
+      </label>
+      <label class="bm-row" style="--v:0.0538;--i:7">
+        <input class="bm-check" type="checkbox" data-full="4292" data-names="1" aria-label="PostHog">
+        <span class="bm-name">PostHog <small>1 tool</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">4,292</span>
+        <span class="bm-val bm-lazy">1</span>
+      </label>
+      <label class="bm-row" style="--v:0.0326;--i:8">
+        <input class="bm-check" type="checkbox" data-full="2596" data-names="11" aria-label="Cloudflare">
+        <span class="bm-name">Cloudflare <small>5 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">2,596</span>
+        <span class="bm-val bm-lazy">11</span>
+      </label>
+      <label class="bm-row" style="--v:0.0236;--i:9">
+        <input class="bm-check" type="checkbox" data-full="1881" data-names="29" aria-label="AWS Knowledge">
+        <span class="bm-name">AWS Knowledge <small>5 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">1,881</span>
+        <span class="bm-val bm-lazy">29</span>
+      </label>
+      <label class="bm-row" style="--v:0.0215;--i:10">
+        <input class="bm-check" type="checkbox" data-full="1716" data-names="11" aria-label="Hugging Face">
+        <span class="bm-name">Hugging Face <small>3 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">1,716</span>
+        <span class="bm-val bm-lazy">11</span>
+      </label>
+      <label class="bm-row" style="--v:0.0152;--i:11">
+        <input class="bm-check" type="checkbox" data-full="1209" data-names="7" aria-label="Context7">
+        <span class="bm-name">Context7 <small>2 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">1,209</span>
+        <span class="bm-val bm-lazy">7</span>
+      </label>
+      <label class="bm-row" style="--v:0.0092;--i:12">
+        <input class="bm-check" type="checkbox" data-full="730" data-names="15" aria-label="Microsoft Learn">
+        <span class="bm-name">Microsoft Learn <small>3 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">730</span>
+        <span class="bm-val bm-lazy">15</span>
+      </label>
+      <label class="bm-row" style="--v:0.0078;--i:13">
+        <input class="bm-check" type="checkbox" data-full="618" data-names="8" aria-label="DigitalOcean">
+        <span class="bm-name">DigitalOcean <small>3 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">618</span>
+        <span class="bm-val bm-lazy">8</span>
+      </label>
+      <label class="bm-row" style="--v:0.0067;--i:14">
+        <input class="bm-check" type="checkbox" data-full="534" data-names="9" aria-label="Exa">
+        <span class="bm-name">Exa <small>2 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">534</span>
+        <span class="bm-val bm-lazy">9</span>
+      </label>
+      <label class="bm-row" style="--v:0.0032;--i:15">
+        <input class="bm-check" type="checkbox" data-full="254" data-names="14" aria-label="DeepWiki">
+        <span class="bm-name">DeepWiki <small>3 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">254</span>
+        <span class="bm-val bm-lazy">14</span>
+      </label>
+      <label class="bm-row" style="--v:0.0031;--i:16">
+        <input class="bm-check" type="checkbox" data-full="251" data-names="13" aria-label="Cloudflare Docs">
+        <span class="bm-name">Cloudflare Docs <small>2 tools</small></span>
+        <span class="bm-bar"></span>
+        <span class="bm-val">251</span>
+        <span class="bm-val bm-lazy">13</span>
+      </label>
+    </div>
+    <p class="bm-foot">Measured 13 December 2026 · o200k_base tokens · on demand counts tool names only</p>
+  </figure>
+
+  <div class="bm-facts">
+    <div class="glass"><p class="bm-fig">135×</p><p>less context for all 17 servers when tools load on demand: 1,684 tokens, not 227,132.</p></div>
+    <div class="glass"><p class="bm-fig">8,251</p><p>tokens for one tool, Amplitude's <code>query_amplitude_data</code>. On demand, you pay that the first time it is used.</p></div>
+    <div class="glass"><p class="bm-fig">3 tools</p><p>is all of DigitalOcean's server: find, read and call the rest. That is on demand in every client.</p></div>
+  </div>
+
+  <h2>Does your client load on demand?</h2>
+  <ul class="bm-clients">
+    <li><span class="bm-client">Claude Code</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">Tool search is on by default: only tool names and server instructions load at the start. <a href="https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search">Source</a></span></li>
+    <li><span class="bm-client">Claude apps</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">The default Auto mode loads connectors as the chat needs them. Always available loads them all. <a href="https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access">Source</a></span></li>
+    <li><span class="bm-client">Cursor</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">The agent gets tool names. Descriptions are kept in a folder and read when a task needs them. <a href="https://cursor.com/blog/dynamic-context-discovery">Source</a></span></li>
+    <li><span class="bm-client">Codex</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">MCP tools are deferred behind tool search whenever tool search is enabled. <a href="https://github.com/openai/codex/blob/main/codex-rs/core/src/mcp_tool_exposure.rs">Source</a></span></li>
+    <li><span class="bm-client">OpenCode</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">Code Mode is the default: MCP tools are reached through one execute tool, not listed in every request. <a href="https://opencode.ai/docs/tools/">Source</a></span></li>
+    <li><span class="bm-client">Pi</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">The default codemode exposure does not declare MCP tools to the model. Scripts look them up when needed. <a href="https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md#control-tool-exposure">Source</a></span></li>
+    <li><span class="bm-client">VS Code Copilot</span><span class="bm-tag bm-partial">Past a limit</span><span class="bm-note">Tools are grouped and activated on demand only once a request passes the tool limit (128). <a href="https://code.visualstudio.com/updates/v1_103">Source</a></span></li>
+  </ul>
+  <p class="bm-build">Defaults, checked 13 December 2026 against each client's own documentation or source. Settings and older models can differ.</p>
+
+  <h2>If your client loads up front</h2>
+  <div class="bm-do">
+    <div><h3>Connect less</h3><p>A server you aren't using still takes its share.</p></div>
+    <div><h3>Turn off unused tools</h3><p>AgentOS shows each connector's size and has a switch per tool.</p></div>
+    <div><h3>Building a server?</h3><p>Trim input schemas first, or offer a search tool instead of one tool per endpoint.</p></div>
+  </div>
+
+  <details class="bm-method">
+    <summary>How this was measured</summary>
+    <ul>
+      <li>We asked each server for its tool list (<code>tools/list</code>) and saved the answer.</li>
+      <li><strong>Up front</strong> is the compact JSON of every tool's name, description and input schema.</li>
+      <li><strong>On demand</strong> is an estimate: the tool names alone, one per line. Clients differ in what they keep, and each tool's full definition is added once it is used.</li>
+      <li>Servers that need an account were read from a signed-in AgentOS connector (10 of 17); another account or plan may see a different list.</li>
+      <li>Tokens are counted with o200k_base, so each model's own count differs a little.</li>
+    </ul>
+    <pre><code>uv run benchmarks/mcp-overhead/bench.py</code></pre>
+    <p style="margin-top:14px">The <a href="https://github.com/Ngineer101/AgentOS/tree/main/benchmarks/mcp-overhead">script, saved tool lists and full results</a> are in the repository.</p>
+  </details>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <p>AgentOS is an independent open-source project, licensed MIT or Apache-2.0. It is not affiliated with or endorsed by the makers of the servers or clients named here. Product names belong to their owners.</p>
+    <nav aria-label="Footer">
+      <a href="/docs/">Docs</a>
+      <a href="/docs/security/">Security</a>
+      <a href="https://github.com/Ngineer101/AgentOS">GitHub</a>
+      <a href="https://github.com/Ngineer101/AgentOS/issues">Issues</a>
+    </nav>
+  </div>
+</footer>
+<script src="/site.js" defer></script>
+<script src="page.js" defer></script>
+</body>
+</html>

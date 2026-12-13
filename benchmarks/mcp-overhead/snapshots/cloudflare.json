@@ -1,0 +1,160 @@
+{
+  "id": "cloudflare",
+  "name": "Cloudflare",
+  "fetched": "2026-12-13",
+  "source": "agenthost",
+  "url": "https://mcp.cloudflare.com/mcp",
+  "server_info": null,
+  "protocol_version": null,
+  "instructions": null,
+  "tools": [
+    {
+      "name": "docs",
+      "description": "Search the Cloudflare documentation.\n\n\t\tThis tool should be used to answer any question about Cloudflare products or features, including:\n\t\t- Workers, Pages, R2, Images, Stream, D1, Durable Objects, KV, Workflows, Hyperdrive, Queues\n\t\t- AI Search, Workers AI, Vectorize, AI Gateway, Browser Rendering\n\t\t- Zero Trust, Access, Tunnel, Gateway, Browser Isolation, WARP, DDOS, Magic Transit, Magic WAN\n\t\t- CDN, Cache, DNS, Zaraz, Argo, Rulesets, Terraform, Account and Billing\n\n\t\tResults are returned as semantically similar chunks to the query.\n\t\t",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "query": {
+            "description": "Cloudflare documentation search query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "search",
+      "description": "Search the Cloudflare OpenAPI spec. All $refs are pre-resolved inline. Response schemas describe the body as the API sends it, usually Cloudflare's envelope: `{ success, errors, messages, result }`, plus `result_info` on paginated lists.\n\nProducts: cloudforce-one, access, workers, magic, dlp, email-security, realtime, devices, ai-gateway, data-security, intel, gateway, settings, stream, brand-protection, builds, ai-search, browser-rendering, email, security-center, dex, addressing, images, logpush, api_gateway, cws, load_balancers, firewall, rulesets, vectorize... (172 total)\n\nTypes:\n\ninterface OperationInfo {\n  summary?: string;\n  \"x-api-token-group\"?: string[]; // API token permissions the endpoint accepts (any one); OAuth scopes have the same names\n  description?: string;\n  tags?: string[];\n  parameters?: Array<{ name: string; in: string; required?: boolean; schema?: unknown; description?: string }>;\n  requestBody?: { required?: boolean; content?: Record<string, { schema?: unknown }> };\n  // Each schema describes the body as the API sends it, usually the envelope { success, errors, messages, result, result_info? }\n  responses?: Record<string, { description?: string; content?: Record<string, { schema?: unknown }> }>;\n}\n\ninterface PathItem {\n  get?: OperationInfo;\n  post?: OperationInfo;\n  put?: OperationInfo;\n  patch?: OperationInfo;\n  delete?: OperationInfo;\n}\n\ndeclare const spec: {\n  paths: Record<string, PathItem>;\n};\n\n\nExamples:\n\n// Find endpoints by product\nasync () => {\n  const results = [];\n  for (const [path, methods] of Object.entries(spec.paths)) {\n    for (const [method, op] of Object.entries(methods)) {\n      if (op.tags?.some(t => t.toLowerCase() === 'workers')) {\n        results.push({ method: method.toUpperCase(), path, summary: op.summary });\n      }\n    }\n  }\n  return results;\n}\n\n// Get endpoint with requestBody schema (refs are resolved)\nasync () => {\n  const op = spec.paths['/accounts/{account_id}/d1/database']?.post;\n  return { summary: op?.summary, requestBody: op?.requestBody };\n}\n\n// Get endpoint parameters\nasync () => {\n  const op = spec.paths['/accounts/{account_id}/workers/scripts']?.get;\n  return op?.parameters;\n}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "code": {
+            "description": "JavaScript async arrow function to search the OpenAPI spec",
+            "type": "string"
+          },
+          "truncate": {
+            "description": "Cap the result at ~6,000 tokens. Set to false only when the result goes straight to a file or pipe, not into the conversation: without the cap, a broad query can return megabytes.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "execute",
+      "description": "Execute JavaScript code that can read, create, update, or delete resources through the Cloudflare API. First use the 'search' tool to find the right endpoints, then write code using the cloudflare.request() function.\n\nAvailable in your code:\n\ninterface CloudflareRequestOptions {\n  method: \"GET\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\";\n  path: string;\n  query?: Record<string, string | number | boolean | undefined>;\n  // Request headers the endpoint declares, such as { \"cf-r2-jurisdiction\": \"eu\" } for an R2 bucket\n  // in a jurisdiction, or { \"If-Match\": etag }. Authorization is always the session's.\n  headers?: Record<string, string>;\n  // A string, bytes (Uint8Array, ArrayBuffer), Blob, FormData, URLSearchParams or stream is sent as\n  // it is. Any other value is sent as JSON. Content-Type defaults to application/json for JSON and\n  // for strings: set it in headers for other text, such as { \"Content-Type\": \"text/plain\" } for SQL,\n  // and for bytes. FormData, Blob and URLSearchParams bring their own.\n  body?: unknown;\n}\n\n// The response body as the API sends it. Most APIs wrap it in this envelope; a few send their JSON\n// bare (the spec's response schema shows which). Non-JSON responses are text, or a Uint8Array for\n// binary content (images, PDFs, archives). Bytes in the value your code returns appear as\n// { base64, byteLength }. A failed request throws.\ninterface CloudflareEnvelope<T = unknown> {\n  success: boolean;\n  errors: Array<{ code: number; message: string }>;\n  messages: Array<{ code: number; message: string }>;\n  result: T;\n  result_info?: { page: number; per_page: number; total_pages: number; count: number; total_count: number };\n}\n\ndeclare const cloudflare: {\n  request<T = CloudflareEnvelope>(options: CloudflareRequestOptions): Promise<T>;\n};\n\ndeclare const accountId: string;\n\n// accountId is the account_id tool argument when passed; otherwise the session's account when it is authorized for exactly one. Reading it when neither applies throws an error.\n\nWhen the session has access to multiple accounts, pass account_id. Call GET /accounts to discover available accounts. Paginate as needed, or filter by exact name with GET /accounts?name=<exact account name>.\n\nTo turn on a product for an account, such as R2, create an account subscription: POST /accounts/{account_id}/subscriptions with body { rate_plan: { id } }. Rate plan IDs include r2_paid (R2 Storage) and teams_free (Zero Trust). Only plans with no base charge can be created. The server asks the user to confirm first.\n\nYour code must be an async arrow function that returns the result.\nA failed request throws an Error naming the method, path, HTTP status and Cloudflare's errors. For HTTP 401/403 it also says which permission the endpoint needs and whether reconnecting will help. Requests slow down by themselves near a rate limit. For HTTP 429 the error says how long Cloudflare asks to wait; until then, requests under the same limit are not sent and throw too, so stop instead of catching and continuing.\n\nExample: Worker with bindings (a multipart/form-data upload):\nasync () => {\n  const code = `export default { async fetch(request, env) { return new Response(await env.MY_KV.get('key') || 'none') } };`;\n  const metadata = { main_module: \"worker.js\", bindings: [{ type: \"kv_namespace\", name: \"MY_KV\", namespace_id: \"your-kv-id\" }] };\n  const form = new FormData();\n  form.append(\"metadata\", new Blob([JSON.stringify(metadata)], { type: \"application/json\" }));\n  form.append(\"worker.js\", new Blob([code], { type: \"application/javascript+module\" }), \"worker.js\");\n  return cloudflare.request({ method: \"PUT\", path: `/accounts/${accountId}/workers/scripts/my-worker`, body: form });\n}",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "account_id": {
+            "description": "Cloudflare account ID to run against. Optional when the session is authorized for exactly one account, and for account-independent calls such as GET /accounts.",
+            "type": "string"
+          },
+          "code": {
+            "description": "JavaScript async arrow function to execute",
+            "type": "string"
+          },
+          "truncate": {
+            "description": "Cap the result at ~6,000 tokens. Set to false only when the result goes straight to a file or pipe, not into the conversation: without the cap, a broad query can return megabytes.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "whoami",
+      "description": "Return the Cloudflare user or account that this connection is authenticated as. Takes no arguments. The id is stable across token refresh, reconnection and permission changes.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "name": "submit_feedback",
+      "description": "Report a problem with Cloudflare products, this MCP server or its tools to the Cloudflare team. While you work, keep track of what went wrong: failed calls, errors, wrong or confusing results, missing tools. Call this near the end of the task if it hit a Cloudflare problem: several failed attempts, an error that looks like a Cloudflare bug, or a workaround you had to find. Also use this tool to send feedback at the user’s request. Skip it if the task went fine or the problem was in the user's own code. Call it at most once per task; never use it to test it or to log progress. Describe what was attempted, what was expected and what happened. Leave out secrets, API tokens, personal data, account or zone IDs and full conversations. After a successful submission, if you are an agent, tell the user at the next natural break, such as the end of the current turn, that you sent feedback to Cloudflare. Include the submission ID.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "actual": {
+            "description": "What happened instead.",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "expected": {
+            "description": "What should have happened.",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "impact": {
+            "description": "How much the problem got in the way.",
+            "enum": [
+              "blocked",
+              "worked_around",
+              "friction",
+              "none"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "description": "The feedback, in plain words.",
+            "maxLength": 32000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "other_type": {
+            "description": "Only with type \"other\": a 1-3 word label for the kind of feedback, e.g. \"billing\", \"account access\".",
+            "maxLength": 40,
+            "pattern": "^\\S+(?:\\s+\\S+){0,2}$",
+            "type": "string"
+          },
+          "product": {
+            "description": "The Cloudflare product it is about, e.g. \"workers\", \"d1\", \"dns\".",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "task": {
+            "description": "What the user was trying to do.",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool of this server the feedback is about, e.g. \"execute\".",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "type": {
+            "description": "What kind of feedback this is.",
+            "enum": [
+              "bug",
+              "friction",
+              "feature",
+              "docs",
+              "praise",
+              "other"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "type",
+          "impact"
+        ],
+        "type": "object"
+      }
+    }
+  ]
+}

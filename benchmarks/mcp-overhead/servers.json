@@ -1,0 +1,19 @@
+[
+  {"id": "stripe", "name": "Stripe", "url": "https://mcp.stripe.com", "auth": true},
+  {"id": "cloudflare", "name": "Cloudflare", "url": "https://mcp.cloudflare.com/mcp", "auth": true},
+  {"id": "posthog", "name": "PostHog", "url": "https://mcp.posthog.com/mcp", "auth": true},
+  {"id": "nano", "name": "nano", "url": "https://nano.design/mcp", "auth": true},
+  {"id": "linear", "name": "Linear", "url": "https://mcp.linear.app/mcp", "auth": true},
+  {"id": "amplitude", "name": "Amplitude", "url": "https://mcp.amplitude.com/mcp", "auth": true},
+  {"id": "sentry", "name": "Sentry", "url": "https://mcp.sentry.dev/mcp", "auth": true},
+  {"id": "notion", "name": "Notion", "url": "https://mcp.notion.com/mcp", "auth": true},
+  {"id": "supabase", "name": "Supabase", "url": "https://mcp.supabase.com/mcp", "auth": true},
+  {"id": "digitalocean", "name": "DigitalOcean", "url": "https://mcp.digitalocean.com/mcp", "auth": true},
+  {"id": "cloudflare-docs", "name": "Cloudflare Docs", "url": "https://docs.mcp.cloudflare.com/mcp"},
+  {"id": "context7", "name": "Context7", "url": "https://mcp.context7.com/mcp"},
+  {"id": "deepwiki", "name": "DeepWiki", "url": "https://mcp.deepwiki.com/mcp"},
+  {"id": "huggingface", "name": "Hugging Face", "url": "https://huggingface.co/mcp"},
+  {"id": "exa", "name": "Exa", "url": "https://mcp.exa.ai/mcp"},
+  {"id": "microsoft-learn", "name": "Microsoft Learn", "url": "https://learn.microsoft.com/api/mcp"},
+  {"id": "aws-knowledge", "name": "AWS Knowledge", "url": "https://knowledge-mcp.global.api.aws"}
+]

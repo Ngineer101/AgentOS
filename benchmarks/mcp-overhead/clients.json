@@ -1,0 +1,47 @@
+{
+  "checked": "13 December 2026",
+  "clients": [
+    {
+      "name": "Claude Code",
+      "verdict": "on-demand",
+      "note": "Tool search is on by default: only tool names and server instructions load at the start.",
+      "source": "https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search"
+    },
+    {
+      "name": "Claude apps",
+      "verdict": "on-demand",
+      "note": "The default Auto mode loads connectors as the chat needs them. Always available loads them all.",
+      "source": "https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access"
+    },
+    {
+      "name": "Cursor",
+      "verdict": "on-demand",
+      "note": "The agent gets tool names. Descriptions are kept in a folder and read when a task needs them.",
+      "source": "https://cursor.com/blog/dynamic-context-discovery"
+    },
+    {
+      "name": "Codex",
+      "verdict": "on-demand",
+      "note": "MCP tools are deferred behind tool search whenever tool search is enabled.",
+      "source": "https://github.com/openai/codex/blob/main/codex-rs/core/src/mcp_tool_exposure.rs"
+    },
+    {
+      "name": "OpenCode",
+      "verdict": "on-demand",
+      "note": "Code Mode is the default: MCP tools are reached through one execute tool, not listed in every request.",
+      "source": "https://opencode.ai/docs/tools/"
+    },
+    {
+      "name": "Pi",
+      "verdict": "on-demand",
+      "note": "The default codemode exposure does not declare MCP tools to the model. Scripts look them up when needed.",
+      "source": "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md#control-tool-exposure"
+    },
+    {
+      "name": "VS Code Copilot",
+      "verdict": "partial",
+      "note": "Tools are grouped and activated on demand only once a request passes the tool limit (128).",
+      "source": "https://code.visualstudio.com/updates/v1_103"
+    }
+  ]
+}
