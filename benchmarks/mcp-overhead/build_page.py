@@ -118,7 +118,7 @@ clients_block = f'''
 title = "How heavy are MCP servers?"
 description = (
     f"The tool lists of {len(servers)} MCP servers add up to {num(total_full)} tokens when a client loads "
-    f"them up front, and about {num(total_names)} when it loads tools on demand."
+    f"them up front, and about {num(total_names)} when it loads tools on demand, before any tool is used."
 )
 
 page = f'''<!doctype html>
