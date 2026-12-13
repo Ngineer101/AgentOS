@@ -9,6 +9,7 @@ there is no Worker code.
 | --- | --- |
 | `public/index.html` | Landing page: what it is, how it works, setup steps |
 | `public/docs/` | Getting started, usage, remote access and iOS, security model |
+| `public/benchmarks/mcp-overhead/` | MCP tool-list benchmark. `index.html` is written by `benchmarks/mcp-overhead/build_page.py` from `results.json`; edit the script, not the page |
 | `public/styles.css` | The one stylesheet; colours follow the apps (see its first lines) |
 | `public/site.js` | Copy buttons on code blocks |
 | `public/img/` | Logo, agent marks and screenshots, copied from `assets/` and `docs/` |

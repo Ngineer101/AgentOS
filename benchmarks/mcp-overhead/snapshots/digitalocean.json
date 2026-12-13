@@ -1,0 +1,82 @@
+{
+  "id": "digitalocean",
+  "name": "DigitalOcean",
+  "fetched": "2026-12-13",
+  "source": "agenthost",
+  "url": "https://mcp.digitalocean.com/mcp",
+  "server_info": null,
+  "protocol_version": null,
+  "instructions": null,
+  "tools": [
+    {
+      "name": "find_tools",
+      "description": "Discover tools in DigitalOcean's catalog using a natural-language query. Returns a ranked shortlist of candidate tools, each with its qualified name (\"server/tool\") and a short description. Schemas are intentionally omitted to keep results small: once you pick a candidate, call retrieve_schema with its qualified name to get the input (and any output) schema, then invoke_tool to run it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "maximum number of candidate tools to return (default 5, max 25)",
+            "type": "integer"
+          },
+          "query": {
+            "description": "natural-language description of the capability you need, e.g. 'create a droplet'",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "invoke_tool",
+      "description": "Invoke a tool from DigitalOcean's catalog by its qualified name (\"server/tool\", from find_tools), passing arguments that match the tool's input_schema (from retrieve_schema). The call is forwarded to the owning backend using your Authorization header. Optionally set projection to a list of dot-paths (e.g. \"droplet.id\") to return only those fields of the tool's structured result and shrink the response; a path over an array applies to each element (e.g. \"apps.id\" returns every app's id). Projection requires the tool to expose an output_schema (see retrieve_schema) and fails if the tool returns no structured content.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "additionalProperties": true,
+            "description": "arguments object matching the tool's input_schema from retrieve_schema",
+            "type": "object"
+          },
+          "projection": {
+            "description": "optional list of dot-paths selecting fields from the tool's structured result (e.g. \"droplet.id\"); when set, only those fields are returned. A path over an array applies to every element, so for an array field \"apps\" use \"apps.id\" (equivalently \"apps[].id\") to get each element's id, or \"apps\" alone to keep the whole array. Numeric indices are not supported. Requires the tool to expose an output_schema (see retrieve_schema); omit it otherwise",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "qualified_name": {
+            "description": "qualified tool name to invoke in \"server/tool\" form, exactly as returned by find_tools",
+            "type": "string"
+          }
+        },
+        "required": [
+          "qualified_name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "retrieve_schema",
+      "description": "Return the full JSON Schemas for one tool, given its qualified name (\"server/tool\") from find_tools. Always returns input_schema (the arguments contract for invoke_tool). output_schema is present only when the tool advertises one, when it is absent the response shape is unknown, so you cannot use invoke_tool's projection option.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "qualified_name": {
+            "description": "qualified tool name in \"server/tool\" form, exactly as returned by find_tools",
+            "type": "string"
+          }
+        },
+        "required": [
+          "qualified_name"
+        ],
+        "type": "object"
+      }
+    }
+  ]
+}
