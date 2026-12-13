@@ -274,7 +274,7 @@ pre:hover .copy, .copy:focus-visible { opacity: 1; }
 
 .bm-chart { margin: 36px 0 0; padding: 0 32px 24px; }
 /* The meters stay in view while the list scrolls under them. */
-.bm-window { position: sticky; top: 74px; z-index: 2; margin: 0 -32px; padding: 24px 32px 16px; border-radius: var(--r-panel) var(--r-panel) 0 0; background: rgba(17, 19, 23, 0.94); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-bottom: 1px solid var(--sep); }
+.bm-window { margin: 0 -32px; padding: 24px 32px 16px; border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 1px solid var(--sep); }
 .bm-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 40px; }
 .bm-label { color: var(--text-2); font-size: 14px; font-weight: 600; }
 .bm-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 4px; }
@@ -351,7 +351,7 @@ pre:hover .copy, .copy:focus-visible { opacity: 1; }
 @media (max-width: 640px) {
   .bm { padding-top: 36px; }
   .bm-chart { padding: 0 16px 20px; }
-  .bm-window { top: 70px; margin: 0 -16px; padding: 16px 16px 12px; }
+  .bm-window { margin: 0 -16px; padding: 16px 16px 12px; }
   .bm-modes { gap: 12px 20px; }
   .bm-label { font-size: 13px; }
   .bm-pct { font-size: 34px; }
