@@ -117,15 +117,15 @@ jobs:
       # tiktoken downloads its token table once; keep it between runs.
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/tiktoken
+          path: ${{ runner.temp }}/tiktoken
           key: tiktoken-o200k_base
       - name: The page matches results.json
         run: python3 benchmarks/mcp-overhead/build_page.py --check
       - name: results.json matches the saved tool lists
         run: uv run benchmarks/mcp-overhead/bench.py --verify
         env:
-          TIKTOKEN_CACHE_DIR: ~/.cache/tiktoken
+          TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken
       - name: bench.py works against stand-in servers
         run: uv run benchmarks/mcp-overhead/test_bench.py
         env:
-          TIKTOKEN_CACHE_DIR: ~/.cache/tiktoken
+          TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken

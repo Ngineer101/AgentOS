@@ -189,7 +189,7 @@ page = f'''<!doctype html>
   </div>
 {clients_block}
   <h2>When tools still load up front</h2>
-  <p class="bm-note">An older version, a model without tool search, a tool you pinned as always loaded, or a client not on this list.</p>
+  <p class="bm-when">An older version, a model without tool search, a tool you pinned as always loaded, or a client not on this list.</p>
   <div class="bm-do">
     <div><h3>Connect less</h3><p>A server you aren't using still takes its share.</p></div>
     <div><h3>Turn off unused tools</h3><p>AgentOS shows each connector's size and has a switch per tool.</p></div>

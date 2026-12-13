@@ -8,3 +8,7 @@ node_modules/
 /desktop/target
 /.dev
 /crates/host-tear/target
+
+# Python
+__pycache__/
+*.pyc

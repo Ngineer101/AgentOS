@@ -334,7 +334,7 @@ pre:hover .copy, .copy:focus-visible { opacity: 1; }
 .bm-tag.bm-on-demand { border-color: transparent; background: rgba(53, 132, 228, 0.22); color: var(--text-strong); }
 .bm-note { color: var(--text-2); font-size: 15px; line-height: 1.45; }
 
-.bm-note { margin-top: 8px; color: var(--text-2); font-size: 15.5px; line-height: 1.45; max-width: 44em; }
+.bm-when { margin-top: 8px; color: var(--text-2); font-size: 15.5px; line-height: 1.45; max-width: 44em; }
 .bm-do { margin-top: 20px; gap: 12px 32px; }
 .bm-do h3 { font-size: 16.5px; font-weight: 600; letter-spacing: -0.01em; }
 .bm-do p { margin-top: 4px; color: var(--text-2); font-size: 15px; line-height: 1.45; }
