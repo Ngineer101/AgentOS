@@ -37,146 +37,494 @@
       <div class="bm-modes">
         <div class="bm-mode" data-mode="full">
           <p class="bm-label">Loaded up front</p>
-          <p class="bm-total"><span class="bm-pct">95%</span><span class="bm-sub"><b>190,315</b> tokens</span></p>
-          <div class="bm-meter" aria-hidden="true"><i style="--share:0.39859"></i><i style="--share:0.27095"></i><i style="--share:0.15340"></i><i style="--share:0.12864"></i><i style="--share:0.04559" class="off"></i><i style="--share:0.03698" class="off"></i><i style="--share:0.03111" class="off"></i><i style="--share:0.02146" class="off"></i><i style="--share:0.01298" class="off"></i><i style="--share:0.00941" class="off"></i><i style="--share:0.00858" class="off"></i><i style="--share:0.00605" class="off"></i><i style="--share:0.00365" class="off"></i><i style="--share:0.00309" class="off"></i><i style="--share:0.00267" class="off"></i><i style="--share:0.00127" class="off"></i><i style="--share:0.00126" class="off"></i></div>
+          <p class="bm-total"><span class="bm-pct">95%</span><span class="bm-sub"><b>190,315</b> tokens <span class="bm-equiv">≈ 476 pages</span></span></p>
+          <div class="bm-meter" aria-hidden="true"><i data-id="amplitude" data-name="Amplitude" data-full="79718" style="--share:0.39859"></i><i data-id="notion" data-name="Notion" data-full="54190" style="--share:0.27095"></i><i data-id="sentry" data-name="Sentry" data-full="30679" style="--share:0.15340"></i><i data-id="linear" data-name="Linear" data-full="25728" style="--share:0.12864"></i><i data-id="nano" data-name="nano" data-full="9119" style="--share:0.04559" class="off"></i><i data-id="supabase" data-name="Supabase" data-full="7395" style="--share:0.03698" class="off"></i><i data-id="stripe" data-name="Stripe" data-full="6222" style="--share:0.03111" class="off"></i><i data-id="posthog" data-name="PostHog" data-full="4292" style="--share:0.02146" class="off"></i><i data-id="cloudflare" data-name="Cloudflare" data-full="2596" style="--share:0.01298" class="off"></i><i data-id="aws-knowledge" data-name="AWS Knowledge" data-full="1881" style="--share:0.00941" class="off"></i><i data-id="huggingface" data-name="Hugging Face" data-full="1716" style="--share:0.00858" class="off"></i><i data-id="context7" data-name="Context7" data-full="1209" style="--share:0.00605" class="off"></i><i data-id="microsoft-learn" data-name="Microsoft Learn" data-full="730" style="--share:0.00365" class="off"></i><i data-id="digitalocean" data-name="DigitalOcean" data-full="618" style="--share:0.00309" class="off"></i><i data-id="exa" data-name="Exa" data-full="534" style="--share:0.00267" class="off"></i><i data-id="deepwiki" data-name="DeepWiki" data-full="254" style="--share:0.00127" class="off"></i><i data-id="cloudflare-docs" data-name="Cloudflare Docs" data-full="251" style="--share:0.00126" class="off"></i></div>
         </div>
         <div class="bm-mode" data-mode="names">
           <p class="bm-label">On demand, before use</p>
-          <p class="bm-total"><span class="bm-pct">1.4%</span><span class="bm-sub"><b>2,852</b> tokens</span></p>
+          <p class="bm-total"><span class="bm-pct">1.4%</span><span class="bm-sub"><b>2,852</b> tokens <span class="bm-equiv">≈ 7 pages</span></span></p>
           <div class="bm-meter" aria-hidden="true"><i style="--share:0.01426"></i></div>
         </div>
       </div>
-      <p class="bm-scale">Share of a 200K context window · <span class="bm-count">the 4 largest servers</span></p>
+      <div class="bm-scale">
+        <span>Share of a <span class="bm-win-pick" role="group" aria-label="Context window size"><button type="button" data-win="128000">128K</button><button type="button" data-win="200000" aria-pressed="true">200K</button><button type="button" data-win="1000000">1M</button></span> context window · <span class="bm-count">the 4 largest servers</span></span>
+        <span class="bm-readout" aria-hidden="true"></span>
+      </div>
     </div>
-    <div class="bm-pick"><span>Tick the servers you use</span><span><button type="button" data-all>All</button><button type="button" data-none>None</button></span></div>
-    <div class="bm-row bm-rowhead">
-      <span></span>
-      <span>Tokens</span>
-      <span class="bm-val">Up front</span>
-      <span class="bm-val">On demand</span>
+    <div class="bm-pick">
+      <span>Tick servers to measure your stack</span>
+      <div class="bm-ctrl">
+        <span class="bm-seg" role="group" aria-label="Chart metric"><button type="button" data-metric="total" aria-pressed="true">Total</button><button type="button" data-metric="per">Per tool</button></span>
+        <span class="bm-btns"><button type="button" data-all>All</button><button type="button" data-none>None</button><button type="button" data-share>Share</button></span>
+      </div>
+    </div>
+    <div class="bm-line bm-linehead">
+      <div class="bm-row bm-rowhead">
+        <span></span>
+        <span data-col-bar>Tokens</span>
+        <span class="bm-val" data-col-main>Up front</span>
+        <span class="bm-val">On demand</span>
+      </div>
+      <span class="bm-exp-pad" aria-hidden="true"></span>
     </div>
     <div class="bm-rows">
-      <label class="bm-row" style="--v:1.0000;--i:0">
-        <input class="bm-check" type="checkbox" data-full="79718" data-names="475" checked aria-label="Amplitude">
-        <span class="bm-name">Amplitude <small>43 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">79,718</span>
-        <span class="bm-val bm-lazy">475</span>
-      </label>
-      <label class="bm-row" style="--v:0.6798;--i:1">
-        <input class="bm-check" type="checkbox" data-full="54190" data-names="904" checked aria-label="Notion">
-        <span class="bm-name">Notion <small>73 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">54,190</span>
-        <span class="bm-val bm-lazy">904</span>
-      </label>
-      <label class="bm-row" style="--v:0.3848;--i:2">
-        <input class="bm-check" type="checkbox" data-full="30679" data-names="777" checked aria-label="Sentry">
-        <span class="bm-name">Sentry <small>76 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">30,679</span>
-        <span class="bm-val bm-lazy">777</span>
-      </label>
-      <label class="bm-row" style="--v:0.3227;--i:3">
-        <input class="bm-check" type="checkbox" data-full="25728" data-names="696" checked aria-label="Linear">
-        <span class="bm-name">Linear <small>78 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">25,728</span>
-        <span class="bm-val bm-lazy">696</span>
-      </label>
-      <label class="bm-row" style="--v:0.1144;--i:4">
-        <input class="bm-check" type="checkbox" data-full="9119" data-names="201" aria-label="nano">
-        <span class="bm-name">nano <small>26 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">9,119</span>
-        <span class="bm-val bm-lazy">201</span>
-      </label>
-      <label class="bm-row" style="--v:0.0928;--i:5">
-        <input class="bm-check" type="checkbox" data-full="7395" data-names="354" aria-label="Supabase">
-        <span class="bm-name">Supabase <small>37 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">7,395</span>
-        <span class="bm-val bm-lazy">354</span>
-      </label>
-      <label class="bm-row" style="--v:0.0781;--i:6">
-        <input class="bm-check" type="checkbox" data-full="6222" data-names="108" aria-label="Stripe">
-        <span class="bm-name">Stripe <small>11 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">6,222</span>
-        <span class="bm-val bm-lazy">108</span>
-      </label>
-      <label class="bm-row" style="--v:0.0538;--i:7">
-        <input class="bm-check" type="checkbox" data-full="4292" data-names="7" aria-label="PostHog">
-        <span class="bm-name">PostHog <small>1 tool</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">4,292</span>
-        <span class="bm-val bm-lazy">7</span>
-      </label>
-      <label class="bm-row" style="--v:0.0326;--i:8">
-        <input class="bm-check" type="checkbox" data-full="2596" data-names="41" aria-label="Cloudflare">
-        <span class="bm-name">Cloudflare <small>5 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">2,596</span>
-        <span class="bm-val bm-lazy">41</span>
-      </label>
-      <label class="bm-row" style="--v:0.0236;--i:9">
-        <input class="bm-check" type="checkbox" data-full="1881" data-names="64" aria-label="AWS Knowledge">
-        <span class="bm-name">AWS Knowledge <small>5 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">1,881</span>
-        <span class="bm-val bm-lazy">64</span>
-      </label>
-      <label class="bm-row" style="--v:0.0215;--i:10">
-        <input class="bm-check" type="checkbox" data-full="1716" data-names="32" aria-label="Hugging Face">
-        <span class="bm-name">Hugging Face <small>3 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">1,716</span>
-        <span class="bm-val bm-lazy">32</span>
-      </label>
-      <label class="bm-row" style="--v:0.0152;--i:11">
-        <input class="bm-check" type="checkbox" data-full="1209" data-names="19" aria-label="Context7">
-        <span class="bm-name">Context7 <small>2 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">1,209</span>
-        <span class="bm-val bm-lazy">19</span>
-      </label>
-      <label class="bm-row" style="--v:0.0092;--i:12">
-        <input class="bm-check" type="checkbox" data-full="730" data-names="39" aria-label="Microsoft Learn">
-        <span class="bm-name">Microsoft Learn <small>3 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">730</span>
-        <span class="bm-val bm-lazy">39</span>
-      </label>
-      <label class="bm-row" style="--v:0.0078;--i:13">
-        <input class="bm-check" type="checkbox" data-full="618" data-names="29" aria-label="DigitalOcean">
-        <span class="bm-name">DigitalOcean <small>3 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">618</span>
-        <span class="bm-val bm-lazy">29</span>
-      </label>
-      <label class="bm-row" style="--v:0.0067;--i:14">
-        <input class="bm-check" type="checkbox" data-full="534" data-names="19" aria-label="Exa">
-        <span class="bm-name">Exa <small>2 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">534</span>
-        <span class="bm-val bm-lazy">19</span>
-      </label>
-      <label class="bm-row" style="--v:0.0032;--i:15">
-        <input class="bm-check" type="checkbox" data-full="254" data-names="32" aria-label="DeepWiki">
-        <span class="bm-name">DeepWiki <small>3 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">254</span>
-        <span class="bm-val bm-lazy">32</span>
-      </label>
-      <label class="bm-row" style="--v:0.0031;--i:16">
-        <input class="bm-check" type="checkbox" data-full="251" data-names="29" aria-label="Cloudflare Docs">
-        <span class="bm-name">Cloudflare Docs <small>2 tools</small></span>
-        <span class="bm-bar"></span>
-        <span class="bm-val">251</span>
-        <span class="bm-val bm-lazy">29</span>
-      </label>
+      <div class="bm-item" data-id="amplitude" data-name="Amplitude" data-full="79718" data-names="475" data-per="1854" data-v-total="1.0000" data-v-per="0.4320">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:1.0000;--i:0">
+            <input class="bm-check" type="checkbox" data-id="amplitude" data-full="79718" data-names="475" checked aria-label="Amplitude">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/amplitude.svg" alt="" width="16" height="16"><span class="bm-title">Amplitude <small>43 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="79,718" data-per="1,854">79,718</span>
+            <span class="bm-val bm-lazy">475</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-amplitude" aria-label="Show Amplitude breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-amplitude" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3204"></i><i class="bm-p-struct" style="--p:0.2745"></i><i class="bm-p-desc" style="--p:0.4050"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>32%</b></span><span><i class="bm-p-struct"></i>Schema <b>27%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>41%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>query_amplitude_data</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">8,251</span></li>
+            <li><code>get_amp_taxonomy</code><span class="bm-tbar" style="--tv:0.9188"></span><span class="bm-tval">7,581</span></li>
+            <li><code>manage_amp_properties</code><span class="bm-tbar" style="--tv:0.8304"></span><span class="bm-tval">6,852</span></li>
+            <li><code>manage_amp_events</code><span class="bm-tbar" style="--tv:0.6495"></span><span class="bm-tval">5,359</span></li>
+            <li><code>use_amplitude_cohorts</code><span class="bm-tbar" style="--tv:0.4967"></span><span class="bm-tval">4,098</span></li>
+            </ul>
+            <p class="bm-more">Top 5 of 43 tools · 1,854 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="notion" data-name="Notion" data-full="54190" data-names="904" data-per="742" data-v-total="0.6798" data-v-per="0.1729">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.6798;--i:1">
+            <input class="bm-check" type="checkbox" data-id="notion" data-full="54190" data-names="904" checked aria-label="Notion">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/notion.svg" alt="" width="16" height="16"><span class="bm-title">Notion <small>73 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="54,190" data-per="742">54,190</span>
+            <span class="bm-val bm-lazy">904</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-notion" aria-label="Show Notion breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-notion" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.4617"></i><i class="bm-p-struct" style="--p:0.3397"></i><i class="bm-p-desc" style="--p:0.1986"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>46%</b></span><span><i class="bm-p-struct"></i>Schema <b>34%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>20%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>notion-query-data-sources</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">6,688</span></li>
+            <li><code>notion-query-meeting-notes</code><span class="bm-tbar" style="--tv:0.5613"></span><span class="bm-tval">3,754</span></li>
+            <li><code>notion-create-pages</code><span class="bm-tbar" style="--tv:0.4417"></span><span class="bm-tval">2,954</span></li>
+            <li><code>notion-update-page</code><span class="bm-tbar" style="--tv:0.4359"></span><span class="bm-tval">2,915</span></li>
+            <li><code>notion-create-comment</code><span class="bm-tbar" style="--tv:0.3787"></span><span class="bm-tval">2,533</span></li>
+            </ul>
+            <p class="bm-more">Top 5 of 73 tools · 742 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="sentry" data-name="Sentry" data-full="30679" data-names="777" data-per="404" data-v-total="0.3848" data-v-per="0.0941">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.3848;--i:2">
+            <input class="bm-check" type="checkbox" data-id="sentry" data-full="30679" data-names="777" checked aria-label="Sentry">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/sentry.svg" alt="" width="16" height="16"><span class="bm-title">Sentry <small>76 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="30,679" data-per="404">30,679</span>
+            <span class="bm-val bm-lazy">777</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-sentry" aria-label="Show Sentry breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-sentry" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3991"></i><i class="bm-p-struct" style="--p:0.4682"></i><i class="bm-p-desc" style="--p:0.1328"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>40%</b></span><span><i class="bm-p-struct"></i>Schema <b>47%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>13%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>onboarding_status_update</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">1,042</span></li>
+            <li><code>update_alert_rule</code><span class="bm-tbar" style="--tv:0.9914"></span><span class="bm-tval">1,033</span></li>
+            <li><code>update_metric_monitor</code><span class="bm-tbar" style="--tv:0.9376"></span><span class="bm-tval">977</span></li>
+            <li><code>create_metric_monitor</code><span class="bm-tbar" style="--tv:0.9107"></span><span class="bm-tval">949</span></li>
+            <li><code>create_alert_rule</code><span class="bm-tbar" style="--tv:0.8436"></span><span class="bm-tval">879</span></li>
+            </ul>
+            <p class="bm-more">Top 5 of 76 tools · 404 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="linear" data-name="Linear" data-full="25728" data-names="696" data-per="330" data-v-total="0.3227" data-v-per="0.0769">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.3227;--i:3">
+            <input class="bm-check" type="checkbox" data-id="linear" data-full="25728" data-names="696" checked aria-label="Linear">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/linear.svg" alt="" width="16" height="16"><span class="bm-title">Linear <small>78 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="25,728" data-per="330">25,728</span>
+            <span class="bm-val bm-lazy">696</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-linear" aria-label="Show Linear breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-linear" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3999"></i><i class="bm-p-struct" style="--p:0.4173"></i><i class="bm-p-desc" style="--p:0.1828"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>40%</b></span><span><i class="bm-p-struct"></i>Schema <b>42%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>18%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>save_issue</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">2,327</span></li>
+            <li><code>save_project</code><span class="bm-tbar" style="--tv:0.7155"></span><span class="bm-tval">1,665</span></li>
+            <li><code>save_document</code><span class="bm-tbar" style="--tv:0.5814"></span><span class="bm-tval">1,353</span></li>
+            <li><code>update_diff</code><span class="bm-tbar" style="--tv:0.4723"></span><span class="bm-tval">1,099</span></li>
+            <li><code>save_initiative</code><span class="bm-tbar" style="--tv:0.4641"></span><span class="bm-tval">1,080</span></li>
+            </ul>
+            <p class="bm-more">Top 5 of 78 tools · 330 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="nano" data-name="nano" data-full="9119" data-names="201" data-per="351" data-v-total="0.1144" data-v-per="0.0818">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.1144;--i:4">
+            <input class="bm-check" type="checkbox" data-id="nano" data-full="9119" data-names="201" aria-label="nano">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/nano.svg" alt="" width="16" height="16"><span class="bm-title">nano <small>26 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="9,119" data-per="351">9,119</span>
+            <span class="bm-val bm-lazy">201</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-nano" aria-label="Show nano breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-nano" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.2314"></i><i class="bm-p-struct" style="--p:0.4312"></i><i class="bm-p-desc" style="--p:0.3375"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>23%</b></span><span><i class="bm-p-struct"></i>Schema <b>43%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>34%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>design_system</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">1,279</span></li>
+            <li><code>teams</code><span class="bm-tbar" style="--tv:0.6341"></span><span class="bm-tval">811</span></li>
+            <li><code>update_nodes</code><span class="bm-tbar" style="--tv:0.4824"></span><span class="bm-tval">617</span></li>
+            <li><code>components</code><span class="bm-tbar" style="--tv:0.4097"></span><span class="bm-tval">524</span></li>
+            <li><code>files</code><span class="bm-tbar" style="--tv:0.3823"></span><span class="bm-tval">489</span></li>
+            </ul>
+            <p class="bm-more">Top 5 of 26 tools · 351 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="supabase" data-name="Supabase" data-full="7395" data-names="354" data-per="200" data-v-total="0.0928" data-v-per="0.0466">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0928;--i:5">
+            <input class="bm-check" type="checkbox" data-id="supabase" data-full="7395" data-names="354" aria-label="Supabase">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/supabase.svg" alt="" width="16" height="16"><span class="bm-title">Supabase <small>37 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="7,395" data-per="200">7,395</span>
+            <span class="bm-val bm-lazy">354</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-supabase" aria-label="Show Supabase breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-supabase" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.1117"></i><i class="bm-p-struct" style="--p:0.5173"></i><i class="bm-p-desc" style="--p:0.3710"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>11%</b></span><span><i class="bm-p-struct"></i>Schema <b>52%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>37%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>create_notebook</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">1,276</span></li>
+            <li><code>query_logs</code><span class="bm-tbar" style="--tv:0.6497"></span><span class="bm-tval">829</span></li>
+            <li><code>run_notebook</code><span class="bm-tbar" style="--tv:0.4044"></span><span class="bm-tval">516</span></li>
+            <li><code>search_docs</code><span class="bm-tbar" style="--tv:0.3895"></span><span class="bm-tval">497</span></li>
+            <li><code>deploy_edge_function</code><span class="bm-tbar" style="--tv:0.3323"></span><span class="bm-tval">424</span></li>
+            </ul>
+            <p class="bm-more">Top 5 of 37 tools · 200 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="stripe" data-name="Stripe" data-full="6222" data-names="108" data-per="566" data-v-total="0.0781" data-v-per="0.1319">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0781;--i:6">
+            <input class="bm-check" type="checkbox" data-id="stripe" data-full="6222" data-names="108" aria-label="Stripe">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/stripe.svg" alt="" width="16" height="16"><span class="bm-title">Stripe <small>11 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="6,222" data-per="566">6,222</span>
+            <span class="bm-val bm-lazy">108</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-stripe" aria-label="Show Stripe breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-stripe" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.2938"></i><i class="bm-p-struct" style="--p:0.1941"></i><i class="bm-p-desc" style="--p:0.5120"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>29%</b></span><span><i class="bm-p-struct"></i>Schema <b>19%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>51%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>stripe_analytics</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">2,512</span></li>
+            <li><code>stripe_implementation_planner</code><span class="bm-tbar" style="--tv:0.2663"></span><span class="bm-tval">669</span></li>
+            <li><code>stripe_api_write</code><span class="bm-tbar" style="--tv:0.2532"></span><span class="bm-tval">636</span></li>
+            <li><code>atlas_company_formation</code><span class="bm-tbar" style="--tv:0.2337"></span><span class="bm-tval">587</span></li>
+            <li><code>stripe_api_read</code><span class="bm-tbar" style="--tv:0.1525"></span><span class="bm-tval">383</span></li>
+            </ul>
+            <p class="bm-more">Top 5 of 11 tools · 566 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="posthog" data-name="PostHog" data-full="4292" data-names="7" data-per="4292" data-v-total="0.0538" data-v-per="1.0000">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0538;--i:7">
+            <input class="bm-check" type="checkbox" data-id="posthog" data-full="4292" data-names="7" aria-label="PostHog">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/posthog.svg" alt="" width="16" height="16"><span class="bm-title">PostHog <small>1 tool</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="4,292" data-per="4,292">4,292</span>
+            <span class="bm-val bm-lazy">7</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-posthog" aria-label="Show PostHog breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-posthog" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.9026"></i><i class="bm-p-struct" style="--p:0.0106"></i><i class="bm-p-desc" style="--p:0.0868"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>90%</b></span><span><i class="bm-p-struct"></i>Schema <b>1%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>9%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>exec</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">4,292</span></li>
+            </ul>
+            <p class="bm-more">1 tool · 4,292 tokens</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="cloudflare" data-name="Cloudflare" data-full="2596" data-names="41" data-per="519" data-v-total="0.0326" data-v-per="0.1209">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0326;--i:8">
+            <input class="bm-check" type="checkbox" data-id="cloudflare" data-full="2596" data-names="41" aria-label="Cloudflare">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/cloudflare.svg" alt="" width="16" height="16"><span class="bm-title">Cloudflare <small>5 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="2,596" data-per="519">2,596</span>
+            <span class="bm-val bm-lazy">41</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-cloudflare" aria-label="Show Cloudflare breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-cloudflare" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.1157"></i><i class="bm-p-struct" style="--p:0.1481"></i><i class="bm-p-desc" style="--p:0.7362"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>12%</b></span><span><i class="bm-p-struct"></i>Schema <b>15%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>74%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>execute</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">1,090</span></li>
+            <li><code>search</code><span class="bm-tbar" style="--tv:0.6385"></span><span class="bm-tval">696</span></li>
+            <li><code>submit_feedback</code><span class="bm-tbar" style="--tv:0.4917"></span><span class="bm-tval">536</span></li>
+            <li><code>docs</code><span class="bm-tbar" style="--tv:0.1844"></span><span class="bm-tval">201</span></li>
+            <li><code>whoami</code><span class="bm-tbar" style="--tv:0.0670"></span><span class="bm-tval">73</span></li>
+            </ul>
+            <p class="bm-more">All 5 tools · 519 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="aws-knowledge" data-name="AWS Knowledge" data-full="1881" data-names="64" data-per="376" data-v-total="0.0236" data-v-per="0.0876">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0236;--i:9">
+            <input class="bm-check" type="checkbox" data-id="aws-knowledge" data-full="1881" data-names="64" aria-label="AWS Knowledge">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/aws.svg" alt="" width="16" height="16"><span class="bm-title">AWS Knowledge <small>5 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="1,881" data-per="376">1,881</span>
+            <span class="bm-val bm-lazy">64</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-aws-knowledge" aria-label="Show AWS Knowledge breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-aws-knowledge" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3010"></i><i class="bm-p-struct" style="--p:0.1105"></i><i class="bm-p-desc" style="--p:0.5885"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>30%</b></span><span><i class="bm-p-struct"></i>Schema <b>11%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>59%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>aws___read_documentation</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">701</span></li>
+            <li><code>aws___get_regional_availability</code><span class="bm-tbar" style="--tv:0.7675"></span><span class="bm-tval">538</span></li>
+            <li><code>aws___search_documentation</code><span class="bm-tbar" style="--tv:0.6320"></span><span class="bm-tval">443</span></li>
+            <li><code>aws___retrieve_skill</code><span class="bm-tbar" style="--tv:0.2382"></span><span class="bm-tval">167</span></li>
+            <li><code>aws___list_regions</code><span class="bm-tbar" style="--tv:0.0456"></span><span class="bm-tval">32</span></li>
+            </ul>
+            <p class="bm-more">All 5 tools · 376 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="huggingface" data-name="Hugging Face" data-full="1716" data-names="32" data-per="572" data-v-total="0.0215" data-v-per="0.1333">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0215;--i:10">
+            <input class="bm-check" type="checkbox" data-id="huggingface" data-full="1716" data-names="32" aria-label="Hugging Face">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/huggingface.svg" alt="" width="16" height="16"><span class="bm-title">Hugging Face <small>3 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="1,716" data-per="572">1,716</span>
+            <span class="bm-val bm-lazy">32</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-huggingface" aria-label="Show Hugging Face breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-huggingface" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.1631"></i><i class="bm-p-struct" style="--p:0.1778"></i><i class="bm-p-desc" style="--p:0.6591"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>16%</b></span><span><i class="bm-p-struct"></i>Schema <b>18%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>66%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>hf_fs</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">1,210</span></li>
+            <li><code>hub_repo_details</code><span class="bm-tbar" style="--tv:0.3612"></span><span class="bm-tval">437</span></li>
+            <li><code>hf_whoami</code><span class="bm-tbar" style="--tv:0.0570"></span><span class="bm-tval">69</span></li>
+            </ul>
+            <p class="bm-more">All 3 tools · 572 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="context7" data-name="Context7" data-full="1209" data-names="19" data-per="604" data-v-total="0.0152" data-v-per="0.1407">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0152;--i:11">
+            <input class="bm-check" type="checkbox" data-id="context7" data-full="1209" data-names="19" aria-label="Context7">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/context7.svg" alt="" width="16" height="16"><span class="bm-title">Context7 <small>2 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="1,209" data-per="604">1,209</span>
+            <span class="bm-val bm-lazy">19</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-context7" aria-label="Show Context7 breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-context7" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3858"></i><i class="bm-p-struct" style="--p:0.0934"></i><i class="bm-p-desc" style="--p:0.5208"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>39%</b></span><span><i class="bm-p-struct"></i>Schema <b>9%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>52%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>query-docs</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">626</span></li>
+            <li><code>resolve-library-id</code><span class="bm-tbar" style="--tv:0.9313"></span><span class="bm-tval">583</span></li>
+            </ul>
+            <p class="bm-more">All 2 tools · 604 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="microsoft-learn" data-name="Microsoft Learn" data-full="730" data-names="39" data-per="243" data-v-total="0.0092" data-v-per="0.0566">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0092;--i:12">
+            <input class="bm-check" type="checkbox" data-id="microsoft-learn" data-full="730" data-names="39" aria-label="Microsoft Learn">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/microsoft.svg" alt="" width="16" height="16"><span class="bm-title">Microsoft Learn <small>3 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="730" data-per="243">730</span>
+            <span class="bm-val bm-lazy">39</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-microsoft-learn" aria-label="Show Microsoft Learn breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-microsoft-learn" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.1713"></i><i class="bm-p-struct" style="--p:0.1078"></i><i class="bm-p-desc" style="--p:0.7208"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>17%</b></span><span><i class="bm-p-struct"></i>Schema <b>11%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>72%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>microsoft_code_sample_search</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">298</span></li>
+            <li><code>microsoft_docs_fetch</code><span class="bm-tbar" style="--tv:0.8188"></span><span class="bm-tval">244</span></li>
+            <li><code>microsoft_docs_search</code><span class="bm-tbar" style="--tv:0.6309"></span><span class="bm-tval">188</span></li>
+            </ul>
+            <p class="bm-more">All 3 tools · 243 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="digitalocean" data-name="DigitalOcean" data-full="618" data-names="29" data-per="206" data-v-total="0.0078" data-v-per="0.0480">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0078;--i:13">
+            <input class="bm-check" type="checkbox" data-id="digitalocean" data-full="618" data-names="29" aria-label="DigitalOcean">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/digitalocean.svg" alt="" width="16" height="16"><span class="bm-title">DigitalOcean <small>3 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="618" data-per="206">618</span>
+            <span class="bm-val bm-lazy">29</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-digitalocean" aria-label="Show DigitalOcean breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-digitalocean" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3453"></i><i class="bm-p-struct" style="--p:0.1897"></i><i class="bm-p-desc" style="--p:0.4650"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>35%</b></span><span><i class="bm-p-struct"></i>Schema <b>19%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>46%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>invoke_tool</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">338</span></li>
+            <li><code>find_tools</code><span class="bm-tbar" style="--tv:0.4675"></span><span class="bm-tval">158</span></li>
+            <li><code>retrieve_schema</code><span class="bm-tbar" style="--tv:0.3609"></span><span class="bm-tval">122</span></li>
+            </ul>
+            <p class="bm-more">All 3 tools · 206 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="exa" data-name="Exa" data-full="534" data-names="19" data-per="267" data-v-total="0.0067" data-v-per="0.0622">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0067;--i:14">
+            <input class="bm-check" type="checkbox" data-id="exa" data-full="534" data-names="19" aria-label="Exa">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/exa.svg" alt="" width="16" height="16"><span class="bm-title">Exa <small>2 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="534" data-per="267">534</span>
+            <span class="bm-val bm-lazy">19</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-exa" aria-label="Show Exa breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-exa" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3514"></i><i class="bm-p-struct" style="--p:0.2771"></i><i class="bm-p-desc" style="--p:0.3715"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>35%</b></span><span><i class="bm-p-struct"></i>Schema <b>28%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>37%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>web_search_exa</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">304</span></li>
+            <li><code>web_fetch_exa</code><span class="bm-tbar" style="--tv:0.7566"></span><span class="bm-tval">230</span></li>
+            </ul>
+            <p class="bm-more">All 2 tools · 267 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="deepwiki" data-name="DeepWiki" data-full="254" data-names="32" data-per="85" data-v-total="0.0032" data-v-per="0.0198">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0032;--i:15">
+            <input class="bm-check" type="checkbox" data-id="deepwiki" data-full="254" data-names="32" aria-label="DeepWiki">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/deepwiki.svg" alt="" width="16" height="16"><span class="bm-title">DeepWiki <small>3 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="254" data-per="85">254</span>
+            <span class="bm-val bm-lazy">32</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-deepwiki" aria-label="Show DeepWiki breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-deepwiki" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3211"></i><i class="bm-p-struct" style="--p:0.4725"></i><i class="bm-p-desc" style="--p:0.2064"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-prose"></i>Parameter docs <b>32%</b></span><span><i class="bm-p-struct"></i>Schema <b>47%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>21%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>ask_wiki_question</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">118</span></li>
+            <li><code>read_wiki_structure</code><span class="bm-tbar" style="--tv:0.5932"></span><span class="bm-tval">70</span></li>
+            <li><code>read_wiki_contents</code><span class="bm-tbar" style="--tv:0.5593"></span><span class="bm-tval">66</span></li>
+            </ul>
+            <p class="bm-more">All 3 tools · 85 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
+      <div class="bm-item" data-id="cloudflare-docs" data-name="Cloudflare Docs" data-full="251" data-names="29" data-per="126" data-v-total="0.0031" data-v-per="0.0294">
+        <div class="bm-line">
+          <label class="bm-row" style="--v:0.0031;--i:16">
+            <input class="bm-check" type="checkbox" data-id="cloudflare-docs" data-full="251" data-names="29" aria-label="Cloudflare Docs">
+            <span class="bm-name"><img class="bm-ico" src="/img/servers/cloudflare.svg" alt="" width="16" height="16"><span class="bm-title">Cloudflare Docs <small>2 tools</small></span></span>
+            <span class="bm-bar"></span>
+            <span class="bm-val" data-total="251" data-per="126">251</span>
+            <span class="bm-val bm-lazy">29</span>
+          </label>
+          <button class="bm-exp" type="button" aria-expanded="false" aria-controls="bm-d-cloudflare-docs" aria-label="Show Cloudflare Docs breakdown"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+        </div>
+        <div class="bm-detail" id="bm-d-cloudflare-docs" hidden>
+          <div class="bm-detail-in">
+            <div class="bm-split">
+              <div class="bm-split-bar" aria-hidden="true"><i class="bm-p-struct" style="--p:0.2897"></i><i class="bm-p-desc" style="--p:0.7103"></i></div>
+              <div class="bm-legend"><span><i class="bm-p-struct"></i>Schema <b>29%</b></span><span><i class="bm-p-desc"></i>Descriptions <b>71%</b></span></div>
+            </div>
+            <ul class="bm-tools">
+            <li><code>search_cloudflare_documentation</code><span class="bm-tbar" style="--tv:1.0000"></span><span class="bm-tval">197</span></li>
+            <li><code>migrate_pages_to_workers_guide</code><span class="bm-tbar" style="--tv:0.2741"></span><span class="bm-tval">54</span></li>
+            </ul>
+            <p class="bm-more">All 2 tools · 126 tokens/tool average</p>
+          </div>
+        </div>
+      </div>
     </div>
-    <p class="bm-foot">Measured 13 December 2026 · o200k_base tokens · on demand counts tool names only, before any tool is used</p>
+    <p class="bm-foot">Measured 13 December 2026 · o200k_base tokens · click any chevron to inspect a server's tools</p>
   </figure>
 
   <div class="bm-facts">
@@ -186,24 +534,64 @@
   </div>
 
   <h2>Does your client load on demand?</h2>
+  <p class="bm-when">Every major coding harness now avoids dumping full schemas up front, using one of three strategies.</p>
   <ul class="bm-clients">
-    <li><span class="bm-client">Claude Code</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">Tool search is on by default: only tool names and server instructions load at the start. <a href="https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search">Source</a></span></li>
-    <li><span class="bm-client">Claude apps</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">The default Auto mode loads connectors as the chat needs them. Always available loads them all. <a href="https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access">Source</a></span></li>
-    <li><span class="bm-client">Cursor</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">The agent gets tool names. Descriptions are kept in a folder and read when a task needs them. <a href="https://cursor.com/blog/dynamic-context-discovery">Source</a></span></li>
-    <li><span class="bm-client">Codex</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">Since June 2026 every MCP tool sits behind tool search when the model supports it. Other models get them up front. <a href="https://github.com/openai/codex/pull/29486">Source</a></span></li>
-    <li><span class="bm-client">Antigravity</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">MCP tools are lazy-loaded by default: the prompt lists tool names and the agent reads a tool&#x27;s schema file when it needs it. <a href="https://antigravity.google/docs/mcp">Source</a></span></li>
-    <li><span class="bm-client">OpenCode</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">Code Mode is the default: MCP tools are reached through one execute tool, not listed in every request. <a href="https://opencode.ai/docs/tools/">Source</a></span></li>
-    <li><span class="bm-client">Pi</span><span class="bm-tag bm-on-demand">On demand</span><span class="bm-note">The default codemode exposure does not declare MCP tools to the model. Scripts look them up when needed. <a href="https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md#control-tool-exposure">Source</a></span></li>
-    <li><span class="bm-client">VS Code Copilot</span><span class="bm-tag bm-partial">Past a limit</span><span class="bm-note">Tools are grouped and activated on demand only once a request passes the tool limit (128). <a href="https://code.visualstudio.com/updates/v1_103">Source</a></span></li>
+    <li><span class="bm-client"><img class="bm-ico" src="/img/agents/claude.svg" alt="" width="18" height="18">Claude Code</span><span class="bm-tag bm-m-tool-search">Tool search</span><span class="bm-note">Tool search is on by default: only tool names and server instructions load at the start. <a href="https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search">Source</a></span></li>
+    <li><span class="bm-client"><img class="bm-ico" src="/img/agents/claude.svg" alt="" width="18" height="18">Claude apps</span><span class="bm-tag bm-m-tool-search">Tool search</span><span class="bm-note">The default Auto mode loads connectors as the chat needs them. Always available loads them all. <a href="https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access">Source</a></span></li>
+    <li><span class="bm-client"><img class="bm-ico" src="/img/agents/cursor.svg" alt="" width="18" height="18">Cursor</span><span class="bm-tag bm-m-lazy-files">Lazy files</span><span class="bm-note">The agent gets tool names. Descriptions are kept in a folder and read when a task needs them. <a href="https://cursor.com/blog/dynamic-context-discovery">Source</a></span></li>
+    <li><span class="bm-client"><img class="bm-ico" src="/img/agents/codex.svg" alt="" width="18" height="18">Codex</span><span class="bm-tag bm-m-tool-search">Tool search</span><span class="bm-note">Since June 2026 every MCP tool sits behind tool search when the model supports it. Other models get them up front. <a href="https://github.com/openai/codex/pull/29486">Source</a></span></li>
+    <li><span class="bm-client"><img class="bm-ico" src="/img/agents/antigravity.svg" alt="" width="18" height="18">Antigravity</span><span class="bm-tag bm-m-lazy-files">Lazy files</span><span class="bm-note">MCP tools are lazy-loaded by default: the prompt lists tool names and the agent reads a tool&#x27;s schema file when it needs it. <a href="https://antigravity.google/docs/mcp">Source</a></span></li>
+    <li><span class="bm-client"><img class="bm-ico" src="/img/agents/opencode.svg" alt="" width="18" height="18">OpenCode</span><span class="bm-tag bm-m-code-mode">Code Mode</span><span class="bm-note">Code Mode is the default: MCP tools are reached through one execute tool, not listed in every request. <a href="https://opencode.ai/docs/tools/">Source</a></span></li>
+    <li><span class="bm-client"><img class="bm-ico" src="/img/agents/pi.svg" alt="" width="18" height="18">Pi</span><span class="bm-tag bm-m-code-mode">Code Mode</span><span class="bm-note">The default codemode exposure does not declare MCP tools to the model. Scripts look them up when needed. <a href="https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md#control-tool-exposure">Source</a></span></li>
   </ul>
   <p class="bm-build">Defaults, checked 13 December 2026 against each client's own documentation or source. Settings and older models can differ.</p>
 
   <h2>When tools still load up front</h2>
-  <p class="bm-when">An older version, a model without tool search, a tool you pinned as always loaded, or a client not on this list.</p>
-  <div class="bm-do">
-    <div><h3>Connect less</h3><p>A server you aren't using still takes its share.</p></div>
-    <div><h3>Turn off unused tools</h3><p>AgentOS shows each connector's size and has a switch per tool.</p></div>
-    <div><h3>Building a server?</h3><p>Parameter descriptions are the largest part of these lists (37%). Shorten them first, or offer a search tool instead of one tool per endpoint.</p></div>
+  <p class="bm-when">An older client, a model without tool search, a tool pinned as always loaded, or a connected server you aren't using.</p>
+  <div class="bm-cards">
+    <div class="glass bm-card">
+      <h3>Where the tokens go</h3>
+      <p>Across all 17 servers, parameter descriptions are the single biggest slice. Building a server? Trim parameter docs first, or offer a search tool instead of one tool per endpoint.</p>
+      <div class="bm-anatomy-bar" aria-hidden="true"><i class="bm-p-prose" style="--p:0.3704"></i><i class="bm-p-struct" style="--p:0.3342"></i><i class="bm-p-desc" style="--p:0.2954"></i></div>
+      <ul class="bm-anatomy">
+        <li><span class="bm-akey"><i class="bm-p-prose"></i>Parameter descriptions</span><span class="bm-anum">81,554</span><span class="bm-apct">37%</span></li>
+        <li><span class="bm-akey"><i class="bm-p-struct"></i>Schema structure</span><span class="bm-anum">73,585</span><span class="bm-apct">33%</span></li>
+        <li><span class="bm-akey"><i class="bm-p-desc"></i>Tool descriptions</span><span class="bm-anum">65,044</span><span class="bm-apct">30%</span></li>
+      </ul>
+    </div>
+    <div class="glass bm-card bm-demo" data-total-demo="28043">
+      <h3>Turn off unused tools</h3>
+      <p>AgentOS shows each connector's token cost and lets you switch individual tools off. Try toggling Amplitude's heaviest tools:</p>
+      <div class="bm-demo-box">
+        <div class="bm-demo-head">
+          <span class="bm-demo-srv"><img class="bm-ico" src="/img/servers/amplitude.svg" alt="" width="16" height="16">Amplitude</span>
+          <span class="bm-demo-sum"><b>15,832</b> tokens</span>
+        </div>
+        <div class="bm-demo-list">
+          <label class="bm-dt">
+            <span class="bm-dt-name"><code>query_amplitude_data</code></span>
+            <span class="bm-dt-tok">8,251</span>
+            <input class="bm-switch" type="checkbox" data-tok="8251" checked aria-label="Toggle query_amplitude_data">
+          </label>
+          <label class="bm-dt">
+            <span class="bm-dt-name"><code>get_amp_taxonomy</code></span>
+            <span class="bm-dt-tok">7,581</span>
+            <input class="bm-switch" type="checkbox" data-tok="7581" checked aria-label="Toggle get_amp_taxonomy">
+          </label>
+          <label class="bm-dt">
+            <span class="bm-dt-name"><code>manage_amp_properties</code></span>
+            <span class="bm-dt-tok">6,852</span>
+            <input class="bm-switch" type="checkbox" data-tok="6852" aria-label="Toggle manage_amp_properties">
+          </label>
+          <label class="bm-dt">
+            <span class="bm-dt-name"><code>manage_amp_events</code></span>
+            <span class="bm-dt-tok">5,359</span>
+            <input class="bm-switch" type="checkbox" data-tok="5359" aria-label="Toggle manage_amp_events">
+          </label>
+        </div>
+        <p class="bm-demo-foot">2 of 4 enabled · saves <b>12,211</b> tokens</p>
+      </div>
+    </div>
   </div>
 
   <details class="bm-method">
@@ -212,6 +600,7 @@
       <li>We asked each server for its tool list (<code>tools/list</code>) and saved the answer.</li>
       <li><strong>Up front</strong> is the compact JSON of every tool's name, description and input schema.</li>
       <li><strong>On demand</strong> is an estimate of the floor: each tool's name as clients list it (<code>mcp__server__tool</code>), one per line, before any tool is used. A tool's full definition is added once it is used, and a client's own search tool is not counted.</li>
+      <li>Page equivalents use ~400 tokens per page (~300 words at ~0.75 words per token).</li>
       <li>These 17 are the servers we could reach, not a random sample: 10 through our own signed-in accounts, 7 open to anyone. GitHub, Slack and Playwright, among others, are missing.</li>
       <li>The 10 signed-in lists are the copies AgentOS stored when it last asked each server, read on the date shown. Another account or plan may see a different list.</li>
       <li>Server instructions, which some clients load at the start, are not counted: they were only available for the 7 open servers, where they add 1,661 tokens.</li>

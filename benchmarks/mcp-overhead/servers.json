@@ -9,11 +9,11 @@
   {"id": "notion", "name": "Notion", "url": "https://mcp.notion.com/mcp", "auth": true},
   {"id": "supabase", "name": "Supabase", "url": "https://mcp.supabase.com/mcp", "auth": true},
   {"id": "digitalocean", "name": "DigitalOcean", "url": "https://mcp.digitalocean.com/mcp", "auth": true},
-  {"id": "cloudflare-docs", "name": "Cloudflare Docs", "url": "https://docs.mcp.cloudflare.com/mcp"},
+  {"id": "cloudflare-docs", "name": "Cloudflare Docs", "icon": "cloudflare", "url": "https://docs.mcp.cloudflare.com/mcp"},
   {"id": "context7", "name": "Context7", "url": "https://mcp.context7.com/mcp"},
   {"id": "deepwiki", "name": "DeepWiki", "url": "https://mcp.deepwiki.com/mcp"},
   {"id": "huggingface", "name": "Hugging Face", "url": "https://huggingface.co/mcp"},
   {"id": "exa", "name": "Exa", "url": "https://mcp.exa.ai/mcp"},
-  {"id": "microsoft-learn", "name": "Microsoft Learn", "url": "https://learn.microsoft.com/api/mcp"},
-  {"id": "aws-knowledge", "name": "AWS Knowledge", "url": "https://knowledge-mcp.global.api.aws"}
+  {"id": "microsoft-learn", "name": "Microsoft Learn", "icon": "microsoft", "url": "https://learn.microsoft.com/api/mcp"},
+  {"id": "aws-knowledge", "name": "AWS Knowledge", "icon": "aws", "url": "https://knowledge-mcp.global.api.aws"}
 ]

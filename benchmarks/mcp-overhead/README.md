@@ -63,6 +63,7 @@ snapshot file) and a `name` for the chart, plus one way to reach the server:
 | `auth: true` | The server needs an account. See below. |
 | `headers: {…}` | Extra request headers for a hosted server. |
 | `command: […]` | A local server started as a command. `env: {…}` is optional. |
+| `icon` | Icon filename stem under `website/public/img/servers/` when it differs from `id`. |
 | `note` | Free text kept with the result. |
 
 ### Servers that need an account
@@ -129,8 +130,10 @@ neither is generated.
 
 ## clients.json
 
-One entry per client: `name`, `verdict` (`on-demand`, `partial` or
-`up-front`), a one-sentence `note` and a `source` link. A client goes on the
+One entry per client: `name`, `icon` (filename stem under
+`website/public/img/agents/`), `verdict` (`on-demand`, `partial` or
+`up-front`), optional `method` (`tool-search`, `lazy-files` or `code-mode`),
+a one-sentence `note` and a `source` link. A client goes on the
 list only with a source from its own maker (documentation, release notes or
 source code) that states its default behaviour. Update `checked` to the date
 the sources were last read.
