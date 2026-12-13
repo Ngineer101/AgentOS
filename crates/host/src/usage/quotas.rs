@@ -1037,7 +1037,7 @@ pub(crate) fn read_codex_rollout_rate_limits(codex_home: &Path, now: i64) -> Opt
     let sessions_dir = codex_home.join("sessions");
     let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
     collect_jsonl_files(&sessions_dir, 4, &mut files);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
 
     let mut best: Option<(i64, Value)> = None;
     for (_, path) in files.into_iter().take(MAX_ROLLOUT_FILES) {
@@ -1268,14 +1268,12 @@ fn parse_antigravity_bucket(
         .and_then(Value::as_f64)
     {
         ((1.0 - rem) * 100.0).clamp(0.0, 100.0)
-    } else if let Some(used_f) = obj
-        .get("used_fraction")
-        .or_else(|| obj.get("usedFraction"))
-        .and_then(Value::as_f64)
-    {
-        (used_f * 100.0).clamp(0.0, 100.0)
     } else {
-        return None;
+        let used_f = obj
+            .get("used_fraction")
+            .or_else(|| obj.get("usedFraction"))
+            .and_then(Value::as_f64)?;
+        (used_f * 100.0).clamp(0.0, 100.0)
     };
 
     let bucket_id = obj
