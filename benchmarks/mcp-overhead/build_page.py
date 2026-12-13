@@ -10,6 +10,7 @@ beside it; neither is generated. The list of clients comes from clients.json.
 """
 import datetime
 import html
+import statistics
 import json
 import pathlib
 import sys
@@ -78,17 +79,28 @@ segments = "".join(
 
 # The figure tiles. Each is worked out from results.json; the last one is only
 # shown while its server is in the benchmark.
+top_four = sum(s["tokens"] for _, s in servers[:4])
+median = round(statistics.median(s["tokens"] for _, s in servers))
 tiles = [
-    (f"{round(total_full / total_names)}×",
-     f"less context for all {len(servers)} servers when tools load on demand: {num(total_names)} tokens, not {num(total_full)}."),
+    (f"{round(100 * top_four / total_full)}%",
+     f"of all the tokens are in four servers. Half of the {len(servers)} are under {num(median)} tokens."),
     (num(big_tool["tokens"]),
      f"tokens for one tool, {big_server['name']}'s <code>{html.escape(big_tool['name'])}</code>. "
-     "On demand, you pay that the first time it is used."),
+     "On demand, it is added the first time the tool is used."),
 ]
 if "digitalocean" in by_id:
     tiles.append((tools(by_id["digitalocean"]["tool_count"]),
                   "is all of DigitalOcean's server: find, read and call the rest. That is on demand in every client."))
 facts = "\n".join(f'    <div class="glass"><p class="bm-fig">{fig}</p><p>{text}</p></div>' for fig, text in tiles)
+
+# Where the tokens are, for the advice to server authors.
+PARTS = {"description_tokens": "Tool descriptions", "schema_prose_tokens": "Parameter descriptions",
+         "schema_structure_tokens": "Schema structure"}
+part_totals = {k: sum(s[k] for _, s in servers) for k in PARTS}
+biggest = max(part_totals, key=part_totals.get)
+biggest_part, biggest_share = PARTS[biggest], round(100 * part_totals[biggest] / sum(part_totals.values()))
+known = sum(1 for _, s in servers if s["instructions_known"])
+instructions = sum(s["instructions_tokens"] for _, s in servers if s["instructions_known"])
 
 VERDICTS = {"on-demand": "On demand", "partial": "Past a limit", "up-front": "Up front"}
 client_rows = "\n".join(
@@ -140,7 +152,7 @@ page = f'''<!doctype html>
 <div class="wrap">
   <header class="bm-head">
     <h1>{title}</h1>
-    <p>Their tool lists run to tens of thousands of tokens. How much of that reaches your context depends on how your client loads them.</p>
+    <p>A few tool lists run to tens of thousands of tokens; most are small. How much reaches your context depends on how your client loads them.</p>
   </header>
 
   <figure class="glass bm-chart" data-window="{WINDOW}">
@@ -152,12 +164,12 @@ page = f'''<!doctype html>
           <div class="bm-meter" aria-hidden="true">{segments}</div>
         </div>
         <div class="bm-mode" data-mode="names">
-          <p class="bm-label">Loaded on demand</p>
+          <p class="bm-label">On demand, before use</p>
           <p class="bm-total"><span class="bm-pct">{share(names)}</span><span class="bm-sub"><b>{num(names)}</b> tokens</span></p>
           <div class="bm-meter" aria-hidden="true"><i style="--share:{names / WINDOW:.5f}"></i></div>
         </div>
       </div>
-      <p class="bm-scale">Share of a 200K context window · <span class="bm-count">{len(picked)} servers</span></p>
+      <p class="bm-scale">Share of a 200K context window · <span class="bm-count">the {len(picked)} largest servers</span></p>
     </div>
     <div class="bm-pick"><span>Tick the servers you use</span><span><button type="button" data-all>All</button><button type="button" data-none>None</button></span></div>
     <div class="bm-row bm-rowhead">
@@ -169,7 +181,7 @@ page = f'''<!doctype html>
     <div class="bm-rows">
 {rows}
     </div>
-    <p class="bm-foot">Measured {date} · o200k_base tokens · on demand counts tool names only</p>
+    <p class="bm-foot">Measured {date} · o200k_base tokens · on demand counts tool names only, before any tool is used</p>
   </figure>
 
   <div class="bm-facts">
@@ -181,7 +193,7 @@ page = f'''<!doctype html>
   <div class="bm-do">
     <div><h3>Connect less</h3><p>A server you aren't using still takes its share.</p></div>
     <div><h3>Turn off unused tools</h3><p>AgentOS shows each connector's size and has a switch per tool.</p></div>
-    <div><h3>Building a server?</h3><p>Trim input schemas first, or offer a search tool instead of one tool per endpoint.</p></div>
+    <div><h3>Building a server?</h3><p>{biggest_part} are the largest part of these lists ({biggest_share}%). Shorten them first, or offer a search tool instead of one tool per endpoint.</p></div>
   </div>
 
   <details class="bm-method">
@@ -189,9 +201,11 @@ page = f'''<!doctype html>
     <ul>
       <li>We asked each server for its tool list (<code>tools/list</code>) and saved the answer.</li>
       <li><strong>Up front</strong> is the compact JSON of every tool's name, description and input schema.</li>
-      <li><strong>On demand</strong> is an estimate: the tool names alone, one per line. Clients differ in what they keep, and each tool's full definition is added once it is used.</li>
-      <li>Servers that need an account were read from a signed-in AgentOS connector ({signed_in} of {len(servers)}); another account or plan may see a different list.</li>
-      <li>Tokens are counted with o200k_base, so each model's own count differs a little.</li>
+      <li><strong>On demand</strong> is an estimate of the floor: each tool's name as clients list it (<code>mcp__server__tool</code>), one per line, before any tool is used. A tool's full definition is added once it is used, and a client's own search tool is not counted.</li>
+      <li>These {len(servers)} are the servers we could reach, not a random sample: {signed_in} through our own signed-in accounts, {len(servers) - signed_in} open to anyone. GitHub, Slack and Playwright, among others, are missing.</li>
+      <li>The {signed_in} signed-in lists are the copies AgentOS stored when it last asked each server, read on the date shown. Another account or plan may see a different list.</li>
+      <li>Server instructions, which some clients load at the start, are not counted: they were only available for the {known} open servers, where they add {num(instructions)} tokens.</li>
+      <li>Tokens are counted with o200k_base, OpenAI's tokenizer. Other models count differently, and Claude models usually count more.</li>
     </ul>
     <pre><code>uv run benchmarks/mcp-overhead/bench.py</code></pre>
     <p style="margin-top:14px">The <a href="{REPO}/tree/main/benchmarks/mcp-overhead">script, saved tool lists and full results</a> are in the repository.</p>

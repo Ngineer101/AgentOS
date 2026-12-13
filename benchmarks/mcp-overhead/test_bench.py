@@ -145,7 +145,10 @@ def main():
                         separators=(",", ":")) for t in TOOLS]
     assert m["tool_count"] == 3 and m["bytes"] == sum(len(w) for w in whole)
     assert m["tokens"] == sum(len(bench.ENC.encode(w)) for w in whole)
-    assert m["names_tokens"] == len(bench.ENC.encode("search\nread\nwrite"))
+    assert m["names_tokens"] == len(bench.ENC.encode("mcp__server__search\nmcp__server__read\nmcp__server__write"))
+    assert bench.measure({"id": "x", "tools": TOOLS})["names_tokens"] == len(bench.ENC.encode("mcp__x__search\nmcp__x__read\nmcp__x__write"))
+    assert bench.without_prose({"description": "a", "properties": {"description": {"type": "string", "title": "T"}}}) == {"properties": {"description": {"type": "string"}}}
+    assert m["description_tokens"] > 0 and m["schema_structure_tokens"] > 0 and m["schema_prose_tokens"] >= 0
     assert m["instructions_tokens"] > 0 and m["tools"][0]["name"] == "search"  # largest first
     assert m == bench.measure({"tools": TOOLS, "instructions": "Use search first."})
 

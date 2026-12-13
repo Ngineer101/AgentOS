@@ -1,5 +1,6 @@
 // Ticking a server adds its tool list to both meters: everything loaded up
-// front, and only the tool names when the client loads tools on demand.
+// front, and only the tool names when the client loads tools on demand
+// and none has been used yet.
 const chart = document.querySelector(".bm-chart");
 const WINDOW = Number(chart.dataset.window);
 const rows = [...chart.querySelectorAll("label.bm-row")];
@@ -35,7 +36,9 @@ function update() {
   const sliver = modes[1].querySelector(".bm-meter i");
   sliver.style.setProperty("--share", totals.names / WINDOW);
   sliver.classList.toggle("off", !picked);
-  count.textContent = picked === 1 ? "1 server" : `${picked} servers`;
+  // Rows are heaviest first, so a ticked run from the top is "the N largest".
+  const largest = picked > 1 && picked < checks.length && checks.slice(0, picked).every((c) => c.checked);
+  count.textContent = picked === 1 ? "1 server" : largest ? `the ${picked} largest servers` : `${picked} servers`;
 }
 
 function setAll(on) {

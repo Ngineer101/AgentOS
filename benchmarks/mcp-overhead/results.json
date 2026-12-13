@@ -7,6 +7,7 @@
       "url": "https://mcp.amplitude.com/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 43,
       "bytes": 345591,
       "tokens": 79718,
@@ -14,7 +15,10 @@
       "schema_bytes": 202863,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 217,
+      "description_tokens": 31471,
+      "schema_prose_tokens": 24895,
+      "schema_structure_tokens": 21331,
+      "names_tokens": 475,
       "tools": [
         {
           "name": "query_amplitude_data",
@@ -326,6 +330,7 @@
       "url": "https://mcp.notion.com/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 73,
       "bytes": 232941,
       "tokens": 54190,
@@ -333,7 +338,10 @@
       "schema_bytes": 178839,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 466,
+      "description_tokens": 10491,
+      "schema_prose_tokens": 24383,
+      "schema_structure_tokens": 17942,
+      "names_tokens": 904,
       "tools": [
         {
           "name": "notion-query-data-sources",
@@ -855,6 +863,7 @@
       "url": "https://mcp.sentry.dev/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 76,
       "bytes": 128365,
       "tokens": 30679,
@@ -862,7 +871,10 @@
       "schema_bytes": 105228,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 321,
+      "description_tokens": 3955,
+      "schema_prose_tokens": 11888,
+      "schema_structure_tokens": 13947,
+      "names_tokens": 777,
       "tools": [
         {
           "name": "onboarding_status_update",
@@ -1405,6 +1417,7 @@
       "url": "https://mcp.linear.app/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 78,
       "bytes": 110204,
       "tokens": 25728,
@@ -1412,7 +1425,10 @@
       "schema_bytes": 84280,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 306,
+      "description_tokens": 4522,
+      "schema_prose_tokens": 9892,
+      "schema_structure_tokens": 10324,
+      "names_tokens": 696,
       "tools": [
         {
           "name": "save_issue",
@@ -1969,6 +1985,7 @@
       "url": "https://nano.design/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 26,
       "bytes": 35919,
       "tokens": 9119,
@@ -1976,7 +1993,10 @@
       "schema_bytes": 21712,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 71,
+      "description_tokens": 2974,
+      "schema_prose_tokens": 2039,
+      "schema_structure_tokens": 3800,
+      "names_tokens": 201,
       "tools": [
         {
           "name": "design_system",
@@ -2169,6 +2189,7 @@
       "url": "https://mcp.supabase.com/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 37,
       "bytes": 30657,
       "tokens": 7395,
@@ -2176,7 +2197,10 @@
       "schema_bytes": 16152,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 132,
+      "description_tokens": 2586,
+      "schema_prose_tokens": 779,
+      "schema_structure_tokens": 3606,
+      "names_tokens": 354,
       "tools": [
         {
           "name": "create_notebook",
@@ -2446,6 +2470,7 @@
       "url": "https://mcp.stripe.com",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 11,
       "bytes": 28279,
       "tokens": 6222,
@@ -2453,7 +2478,10 @@
       "schema_bytes": 13175,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 53,
+      "description_tokens": 3041,
+      "schema_prose_tokens": 1745,
+      "schema_structure_tokens": 1153,
+      "names_tokens": 108,
       "tools": [
         {
           "name": "stripe_analytics",
@@ -2541,6 +2569,7 @@
       "url": "https://mcp.posthog.com/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 1,
       "bytes": 17818,
       "tokens": 4292,
@@ -2548,7 +2577,10 @@
       "schema_bytes": 16053,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 1,
+      "description_tokens": 370,
+      "schema_prose_tokens": 3846,
+      "schema_structure_tokens": 45,
+      "names_tokens": 7,
       "tools": [
         {
           "name": "exec",
@@ -2566,6 +2598,7 @@
       "url": "https://mcp.cloudflare.com/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 5,
       "bytes": 10577,
       "tokens": 2596,
@@ -2573,7 +2606,10 @@
       "schema_bytes": 2617,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 11,
+      "description_tokens": 1775,
+      "schema_prose_tokens": 279,
+      "schema_structure_tokens": 357,
+      "names_tokens": 41,
       "tools": [
         {
           "name": "execute",
@@ -2619,6 +2655,7 @@
       "url": "https://knowledge-mcp.global.api.aws",
       "auth": false,
       "note": null,
+      "instructions_known": true,
       "tool_count": 5,
       "bytes": 7659,
       "tokens": 1881,
@@ -2626,7 +2663,10 @@
       "schema_bytes": 3025,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 29,
+      "description_tokens": 1044,
+      "schema_prose_tokens": 534,
+      "schema_structure_tokens": 196,
+      "names_tokens": 64,
       "tools": [
         {
           "name": "aws___read_documentation",
@@ -2672,6 +2712,7 @@
       "url": "https://huggingface.co/mcp",
       "auth": false,
       "note": null,
+      "instructions_known": true,
       "tool_count": 3,
       "bytes": 6947,
       "tokens": 1716,
@@ -2679,7 +2720,10 @@
       "schema_bytes": 2339,
       "instructions_bytes": 304,
       "instructions_tokens": 68,
-      "names_tokens": 11,
+      "description_tokens": 1071,
+      "schema_prose_tokens": 265,
+      "schema_structure_tokens": 289,
+      "names_tokens": 32,
       "tools": [
         {
           "name": "hf_fs",
@@ -2711,6 +2755,7 @@
       "url": "https://mcp.context7.com/mcp",
       "auth": false,
       "note": null,
+      "instructions_known": true,
       "tool_count": 2,
       "bytes": 5542,
       "tokens": 1209,
@@ -2718,7 +2763,10 @@
       "schema_bytes": 2468,
       "instructions_bytes": 1761,
       "instructions_tokens": 375,
-      "names_tokens": 7,
+      "description_tokens": 602,
+      "schema_prose_tokens": 446,
+      "schema_structure_tokens": 108,
+      "names_tokens": 19,
       "tools": [
         {
           "name": "query-docs",
@@ -2743,6 +2791,7 @@
       "url": "https://learn.microsoft.com/api/mcp",
       "auth": false,
       "note": null,
+      "instructions_known": true,
       "tool_count": 3,
       "bytes": 3820,
       "tokens": 730,
@@ -2750,7 +2799,10 @@
       "schema_bytes": 918,
       "instructions_bytes": 1545,
       "instructions_tokens": 290,
-      "names_tokens": 15,
+      "description_tokens": 488,
+      "schema_prose_tokens": 116,
+      "schema_structure_tokens": 73,
+      "names_tokens": 39,
       "tools": [
         {
           "name": "microsoft_code_sample_search",
@@ -2782,6 +2834,7 @@
       "url": "https://mcp.digitalocean.com/mcp",
       "auth": true,
       "note": null,
+      "instructions_known": false,
       "tool_count": 3,
       "bytes": 2961,
       "tokens": 618,
@@ -2789,7 +2842,10 @@
       "schema_bytes": 1446,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 8,
+      "description_tokens": 272,
+      "schema_prose_tokens": 202,
+      "schema_structure_tokens": 111,
+      "names_tokens": 29,
       "tools": [
         {
           "name": "invoke_tool",
@@ -2821,6 +2877,7 @@
       "url": "https://mcp.exa.ai/mcp",
       "auth": false,
       "note": null,
+      "instructions_known": true,
       "tool_count": 2,
       "bytes": 2409,
       "tokens": 534,
@@ -2828,7 +2885,10 @@
       "schema_bytes": 1378,
       "instructions_bytes": 500,
       "instructions_tokens": 109,
-      "names_tokens": 9,
+      "description_tokens": 185,
+      "schema_prose_tokens": 175,
+      "schema_structure_tokens": 138,
+      "names_tokens": 19,
       "tools": [
         {
           "name": "web_search_exa",
@@ -2853,6 +2913,7 @@
       "url": "https://mcp.deepwiki.com/mcp",
       "auth": false,
       "note": null,
+      "instructions_known": true,
       "tool_count": 3,
       "bytes": 1144,
       "tokens": 254,
@@ -2860,7 +2921,10 @@
       "schema_bytes": 748,
       "instructions_bytes": 3786,
       "instructions_tokens": 819,
-      "names_tokens": 14,
+      "description_tokens": 45,
+      "schema_prose_tokens": 70,
+      "schema_structure_tokens": 103,
+      "names_tokens": 32,
       "tools": [
         {
           "name": "ask_wiki_question",
@@ -2892,6 +2956,7 @@
       "url": "https://docs.mcp.cloudflare.com/mcp",
       "auth": false,
       "note": null,
+      "instructions_known": true,
       "tool_count": 2,
       "bytes": 1000,
       "tokens": 251,
@@ -2899,7 +2964,10 @@
       "schema_bytes": 226,
       "instructions_bytes": 0,
       "instructions_tokens": 0,
-      "names_tokens": 13,
+      "description_tokens": 152,
+      "schema_prose_tokens": 0,
+      "schema_structure_tokens": 62,
+      "names_tokens": 29,
       "tools": [
         {
           "name": "search_cloudflare_documentation",

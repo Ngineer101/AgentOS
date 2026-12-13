@@ -87,18 +87,26 @@ failed server never stops the others.
 | Number | How it is worked out |
 | --- | --- |
 | **Up front** (`tokens`, `bytes`) | For each tool, the compact JSON of `name` + `description` + `inputSchema`, which is what a client passes to the model. Summed per server. |
-| **On demand** (`names_tokens`) | The tool names alone, one per line. An estimate of what stays in context when a client defers tool definitions. |
-| `description_bytes`, `schema_bytes` | The two parts of each tool, to show where the size is. |
-| `instructions_tokens` | The server's `instructions`, counted separately and not shown on the page. |
+| **On demand** (`names_tokens`) | Each tool's name as clients list it (`mcp__<id>__<tool>`), one per line. An estimate of the floor: what stays in context when a client defers tool definitions and no tool has been used yet. |
+| `description_tokens`, `schema_prose_tokens`, `schema_structure_tokens` | Where the tokens are: tool descriptions, the `description` and `title` strings inside schemas, and the schemas without them. |
+| `description_bytes`, `schema_bytes` | The two parts of each tool, in bytes. |
+| `instructions_tokens`, `instructions_known` | The server's `instructions`, counted separately and not part of either total. Not known for lists read from AgentOS, which does not keep them. |
 
-Tokens are counted with `o200k_base`. Each model has its own tokenizer, so
-real counts differ a little; the comparison between servers holds.
+Tokens are counted with `o200k_base`, OpenAI's tokenizer. Each model has its
+own, and Claude models usually count more; the comparison between servers
+holds.
 
 What the numbers do not say:
 
-- **On demand is an estimate.** Clients keep different things in context
-  (names, a search tool, a line per server), and a tool's full definition is
-  added once it is used.
+- **This is not a sample of all MCP servers.** It is the servers we could
+  reach, and the sizes are very uneven: four servers hold most of the tokens.
+  A total or an average over the list describes this list, nothing wider.
+- **On demand is a floor, and an estimate.** Clients keep different things
+  in context (names, a search tool, server instructions), and a tool's full
+  definition is added once it is used. One large tool can cost more than
+  every name together.
+- **Lists read from AgentOS are stored copies.** The host does not record
+  when it fetched them, so `fetched` is the day the copy was read.
 - **Lists differ per account and change over time.** A snapshot is one
   account's list on one day; its date is part of the result.
 - **Nothing is called.** Tool results, which can be far larger than the
@@ -111,7 +119,7 @@ What the numbers do not say:
 - The rows are all servers, heaviest first. The four heaviest start ticked
   (fewer if they would overflow the window).
 - The window is 200,000 tokens (`WINDOW` in `build_page.py`).
-- The tiles are the up-front to on-demand ratio for all servers, the largest
+- The tiles are the four heaviest servers' share with the median, the largest
   single tool, and DigitalOcean's three-tool server (dropped if that server
   is removed).
 

@@ -250,13 +250,30 @@ def fetch(server: dict) -> dict:
 
 # --- measuring --------------------------------------------------------------
 
+def without_prose(schema):
+    """A schema with its description and title strings taken out: the structure alone."""
+    if isinstance(schema, dict):
+        return {k: without_prose(v) for k, v in schema.items()
+                if not (k in ("description", "title") and isinstance(v, str))}
+    if isinstance(schema, list):
+        return [without_prose(v) for v in schema]
+    return schema
+
+
 def measure(snapshot: dict) -> dict:
     tools = []
+    parts = {"description_tokens": 0, "schema_prose_tokens": 0, "schema_structure_tokens": 0}
+    # Clients that defer tools still list each one by a prefixed name.
+    listed = "\n".join(f"mcp__{snapshot.get('id', 'server')}__{t['name']}" for t in snapshot["tools"])
     for t in snapshot["tools"]:
         description = t.get("description") or ""
         schema = t.get("inputSchema") or {"type": "object"}
         # What an agent passes to the model for one tool.
         whole = size(compact({"name": t["name"], "description": description, "inputSchema": schema}))
+        structure = len(ENC.encode(compact(without_prose(schema))))
+        parts["description_tokens"] += len(ENC.encode(description))
+        parts["schema_structure_tokens"] += structure
+        parts["schema_prose_tokens"] += len(ENC.encode(compact(schema))) - structure
         tools.append({
             "name": t["name"],
             **whole,
@@ -273,8 +290,13 @@ def measure(snapshot: dict) -> dict:
         "schema_bytes": sum(t["schema_bytes"] for t in tools),
         "instructions_bytes": instructions["bytes"],
         "instructions_tokens": instructions["tokens"],
-        # What is left when a client loads tools on demand: the names, one per line.
-        "names_tokens": len(ENC.encode("\n".join(t["name"] for t in snapshot["tools"]))),
+        # Where the tokens are: tool descriptions, the descriptions inside
+        # schemas, and the schemas' structure. (They don't add up to "tokens"
+        # exactly: the JSON around them is not counted.)
+        **parts,
+        # What is left when a client loads tools on demand and none has been
+        # used yet: the names as a client lists them, one per line.
+        "names_tokens": len(ENC.encode(listed)),
         "tools": tools,
     }
 
@@ -301,6 +323,8 @@ def result(server: dict, snapshot: dict) -> dict:
     return {
         "name": server["name"], "fetched": snapshot["fetched"], "source": snapshot["source"],
         "url": snapshot["url"], "auth": needs_account(server), "note": server.get("note"),
+        # The host keeps a connector's tools but not its instructions, nor when it fetched them.
+        "instructions_known": snapshot["source"] != "agenthost",
         **measure(snapshot),
     }
 
