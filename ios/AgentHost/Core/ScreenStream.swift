@@ -51,6 +51,8 @@ final class H264Renderer: @unchecked Sendable {
         layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
         format = nil
         parameterSets = nil
+        sps = nil
+        pps = nil
     }
 
     /// NAL units without their start codes.
@@ -278,11 +280,14 @@ final class ScreenStream: ObservableObject {
         session?.close()
         session = nil
         bridge = nil
+        switching = false
+        recent.removeAll()
+        framesPerSecond = 0
         #if DEBUG
         demoTimer?.invalidate()
         demoTimer = nil
         #endif
-        if phase == .connecting || phase == .live { phase = .idle }
+        phase = .idle
     }
 
     // MARK: Input (positions are fractions of the desktop)

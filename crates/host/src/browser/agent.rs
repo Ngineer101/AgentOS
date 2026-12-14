@@ -481,9 +481,23 @@ impl Browsers {
                     sink.offer(f.data.clone());
                 }
             }
-            t.rec = Some(sink);
+            t.rec = Some(sink.clone());
         }
-        inst.start_cast(tab_id).await
+        if let Err(e) = inst.start_cast(tab_id).await {
+            let same = inst
+                .st
+                .lock()
+                .unwrap()
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .is_some_and(|t| t.rec.as_ref().is_some_and(|r| Arc::ptr_eq(r, &sink)));
+            if same {
+                unrecord(inst, tab_id);
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 }
 

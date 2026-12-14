@@ -29,7 +29,7 @@ pub enum Incoming {
     Closed(String),
 }
 
-type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>;
+type Pending = Arc<Mutex<Option<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>>;
 
 /// The last lines the agent wrote to stderr, for failure reasons.
 #[derive(Clone, Default)]
@@ -77,7 +77,7 @@ impl AcpConn {
             .take()
             .ok_or_else(|| anyhow!("agent has no stdout"))?;
         let stderr = child.stderr.take();
-        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+        let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
         let tail = StderrTail::default();
         let (tx, rx) = mpsc::channel(1024);
         let trace_path = log_path.as_ref().map(|p| p.with_extension("acp.log"));
@@ -157,12 +157,17 @@ impl AcpConn {
                     }
                 }
             }
-            // Outstanding requests fail when the connection is dropped; queued
-            // responses ahead of this point are still delivered in order.
-            drop(pend);
-            let _ = tx
+            // Queued responses ahead of `Closed` are delivered in order; once
+            // the consumer observes `Closed`, it calls `fail_pending()` to wake
+            // any remaining waiters. If the receiver is already gone, fail them
+            // right away.
+            if tx
                 .send(Incoming::Closed("agent closed its output".into()))
-                .await;
+                .await
+                .is_err()
+            {
+                *pend.lock().unwrap() = None;
+            }
         });
 
         Ok((
@@ -179,10 +184,23 @@ impl AcpConn {
     /// Complete the request a response belongs to.
     pub fn resolve(&self, r: Response) {
         if let Some(id) = r.id.as_i64() {
-            if let Some(tx) = self.pending.lock().unwrap().remove(&id) {
+            let tx = self
+                .pending
+                .lock()
+                .unwrap()
+                .as_mut()
+                .and_then(|map| map.remove(&id));
+            if let Some(tx) = tx {
                 let _ = tx.send(r.into_result());
             }
         }
+    }
+
+    /// Fail all remaining in-flight requests and reject future ones. Call once
+    /// [`Incoming::Closed`] (or end-of-stream) is observed so queued responses
+    /// ahead of it are resolved first.
+    pub fn fail_pending(&self) {
+        *self.pending.lock().unwrap() = None;
     }
 
     async fn write(&self, msg: &Message) -> Result<()> {
@@ -202,12 +220,20 @@ impl AcpConn {
     ) -> Result<oneshot::Receiver<Result<Value, RpcError>>> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        {
+            let mut guard = self.pending.lock().unwrap();
+            let Some(map) = guard.as_mut() else {
+                anyhow::bail!("agent exited");
+            };
+            map.insert(id, tx);
+        }
         if let Err(e) = self
             .write(&Message::Request(Request::new(id, method, params)))
             .await
         {
-            self.pending.lock().unwrap().remove(&id);
+            if let Some(map) = self.pending.lock().unwrap().as_mut() {
+                map.remove(&id);
+            }
             return Err(e);
         }
         Ok(rx)
@@ -336,5 +362,34 @@ mod tests {
     fn extracts_text() {
         let v = json!([{"type":"content","content":{"type":"text","text":"hi"}},{"type":"diff","path":"a.rs"}]);
         assert_eq!(content_text(&v), "hi\ndiff a.rs");
+    }
+
+    #[tokio::test]
+    async fn eof_fails_pending_requests_even_while_conn_is_held() {
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", "sleep 0.05"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        let (conn, mut incoming) = AcpConn::attach(&mut child, None).expect("attach");
+        let rx = conn.request("test/ping", json!({})).await.expect("request");
+        // Keep `conn` alive across EOF and wait for `Incoming::Closed`.
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while let Some(msg) = incoming.recv().await {
+                if matches!(msg, Incoming::Closed(_)) {
+                    conn.fail_pending();
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .expect("closed before timeout");
+        assert!(closed);
+        assert!(rx.await.is_err(), "pending request must fail once Closed is processed");
+        assert!(conn.request("test/after", json!({})).await.is_err(), "future requests must fail");
+        let _ = child.wait().await;
     }
 }

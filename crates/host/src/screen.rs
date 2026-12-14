@@ -93,12 +93,20 @@ pub struct Screen {
     lifecycle: tokio::sync::Mutex<()>,
 }
 
-/// What `screen.attach` hands the pipe.
+/// What `screen.attach` hands the pipe. Clears the viewer slot on drop if it
+/// still owns it (even on early return or task abort before `pipe` finishes).
 pub struct Attached {
+    screen: Arc<Screen>,
     url: String,
     control: bool,
     id: u64,
     kill: oneshot::Receiver<()>,
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        self.screen.detach_viewer(self.id);
+    }
 }
 
 /// The session environment of the desktop the host runs under. A login
@@ -645,6 +653,7 @@ impl Screen {
 
     /// Stop after [`IDLE_STOP`] unless a viewer is attached by then.
     fn schedule_idle_stop(self: &Arc<Self>) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
         let epoch = {
             let mut st = self.state.lock().unwrap();
             st.epoch += 1;
@@ -652,7 +661,7 @@ impl Screen {
         };
         let me = self.clone();
         let wait = self.ctx.cfg.screen_idle_stop.unwrap_or(IDLE_STOP);
-        tokio::spawn(async move {
+        handle.spawn(async move {
             tokio::time::sleep(wait).await;
             let idle = {
                 let st = me.state.lock().unwrap();
@@ -662,6 +671,22 @@ impl Screen {
                 me.stop("no viewer").await;
             }
         });
+    }
+
+    fn detach_viewer(self: &Arc<Self>, id: u64) {
+        let last = {
+            let mut st = self.state.lock().unwrap();
+            if st.viewer.as_ref().is_some_and(|(v, _)| *v == id) {
+                st.viewer = None;
+                true
+            } else {
+                false
+            }
+        };
+        if last {
+            self.changed();
+            self.schedule_idle_stop();
+        }
     }
 
     /// Redeem a ticket for the tunnel it arrived on.
@@ -691,7 +716,7 @@ impl Screen {
         self.ctx.audit.log("screen.attach", json!({"device_id": device_id, "control": control}));
         self.changed();
         self.limit_view(id);
-        Ok(Attached { url, control, id, kill })
+        Ok(Attached { screen: self.clone(), url, control, id, kill })
     }
 
     /// End viewer `id` after [`MAX_VIEW`] if it is still watching.
@@ -728,22 +753,9 @@ impl Screen {
         mut from_device: mpsc::Receiver<Vec<u8>>,
         to_device: mpsc::Sender<Vec<u8>>,
     ) -> Result<()> {
-        let id = a.id;
-        let r = self.pipe_inner(a, &mut from_device, &to_device).await;
-        let last = {
-            let mut st = self.state.lock().unwrap();
-            if st.viewer.as_ref().is_some_and(|(v, _)| *v == id) {
-                st.viewer = None;
-                true
-            } else {
-                false
-            }
-        };
-        if last {
-            self.changed();
-            self.schedule_idle_stop();
-        }
-        r
+        // `a` drops when `pipe_inner` returns (or is cancelled), calling
+        // `detach_viewer` via `Drop`.
+        self.pipe_inner(a, &mut from_device, &to_device).await
     }
 
     async fn pipe_inner(

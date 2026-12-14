@@ -75,6 +75,20 @@ fn a_new_note_is_adopted_once_saved() {
 }
 
 #[test]
+fn deleting_previous_note_does_not_wipe_unsaved_new_note() {
+    let mut app = demo("notes");
+    assert_eq!(app.sel_note.as_deref(), Some("note_rate"));
+    app.new_note(Some("ws_demo"));
+    assert!(app.sel_note.is_none());
+    app.note_edit.replace_text("Brand new unsaved draft");
+    // Delete the previously selected note (two-step confirm).
+    app.delete_note("note_rate");
+    app.delete_note("note_rate");
+    assert_eq!(app.new_note_ws.as_deref(), Some("ws_demo"));
+    assert_eq!(app.note_edit.text, "Brand new unsaved draft");
+}
+
+#[test]
 fn start_session_from_a_note_fills_the_composer() {
     let mut app = demo("notes-start");
     assert!(app.new_open);

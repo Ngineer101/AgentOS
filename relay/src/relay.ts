@@ -165,8 +165,15 @@ export class RelayObject extends DurableObject<Env> {
     }
 
     if (att.stage === "authing") {
+      const q = this.queued.get(ws);
+      if (!q) {
+        // The Durable Object hibernated or restarted while auth was in flight,
+        // so the verification promise is gone; fail cleanly instead of wedging.
+        this.closeSocket(ws, CLOSE.AUTH_TIMEOUT, "authentication interrupted");
+        return;
+      }
       // Verification in progress: hold the message until it finishes.
-      this.queued.get(ws)?.push(message);
+      q.push(message);
       return;
     }
     if (att.stage === "pending") {
@@ -217,9 +224,12 @@ export class RelayObject extends DurableObject<Env> {
     let next = Infinity;
     for (const ws of this.ctx.getWebSockets()) {
       const att = attachment(ws);
-      if (!att || att.stage !== "pending") continue;
-      if (att.deadline <= now) this.closeSocket(ws, CLOSE.AUTH_TIMEOUT, "authentication timeout");
-      else next = Math.min(next, att.deadline);
+      if (!att || (att.stage !== "pending" && att.stage !== "authing")) continue;
+      if (att.deadline <= now || (att.stage === "authing" && !this.queued.has(ws))) {
+        this.closeSocket(ws, CLOSE.AUTH_TIMEOUT, "authentication timeout");
+      } else {
+        next = Math.min(next, att.deadline);
+      }
     }
     for (const [key, expiresAt] of this.ctx.storage.kv.list<number>({ prefix: PAIR_PREFIX })) {
       if (expiresAt <= now) this.ctx.storage.kv.delete(key);

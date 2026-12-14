@@ -2806,6 +2806,9 @@ impl Actor {
                     });
                 }
                 Step::Msg(Some(Incoming::Closed(_))) | Step::Msg(None) => {
+                    if let Some(running) = &self.agent {
+                        running.conn.fail_pending();
+                    }
                     // Give stderr a moment to drain so the reason is complete.
                     tokio::time::sleep(Duration::from_millis(150)).await;
                     let running = self.agent.as_mut().unwrap();
@@ -3005,6 +3008,9 @@ impl Actor {
                     }
                 }
                 Step::Msg(Some(Incoming::Closed(_))) | Step::Msg(None) => {
+                    if let Some(agent) = &self.agent {
+                        agent.conn.fail_pending();
+                    }
                     tokio::time::sleep(Duration::from_millis(150)).await;
                     let agent = self.agent.as_mut().unwrap();
                     let tail = agent.conn.stderr.text();
@@ -4021,7 +4027,11 @@ impl Actor {
                     a.conn.resolve(r);
                 }
             }
-            Incoming::Closed(_) => {}
+            Incoming::Closed(_) => {
+                if let Some(a) = &self.agent {
+                    a.conn.fail_pending();
+                }
+            }
         }
     }
 

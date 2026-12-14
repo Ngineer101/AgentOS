@@ -827,7 +827,11 @@ impl Remote {
             let mut transport: Transport = hs.into_transport()?;
             let name: String = hello.name.chars().filter(|c| !c.is_control()).take(64).collect();
             let (dtx, drx) = oneshot::channel();
-            if let Some(p) = self.pairing.lock().unwrap().as_mut() {
+            {
+                let mut guard = self.pairing.lock().unwrap();
+                let Some(p) = guard.as_mut().filter(|p| p.pairing_id == pairing_id) else {
+                    bail!("pairing superseded");
+                };
                 p.decision = Some(dtx);
             }
             self.ctx.bus.publish(BusMsg::PairingPending(PairingPending { pairing_id: pairing_id.clone(), device_name: name.clone(), short_code }));
@@ -866,7 +870,10 @@ impl Remote {
                 result: json!({"ok": false, "reason": format!("{e:#}")}),
             });
         }
-        *self.pairing.lock().unwrap() = None;
+        let mut guard = self.pairing.lock().unwrap();
+        if guard.as_ref().is_some_and(|p| p.pairing_id == pairing_id) {
+            *guard = None;
+        }
         result
     }
 

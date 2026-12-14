@@ -685,3 +685,109 @@ fn sessions_sort_stays_in_sidebar_and_internals_cells_never_overlap() {
     ui.frame(0.016);
     assert!(ui_state(&mut ui, |s| s.usage_session_sort == crate::model::SessionUsageSort::Cost));
 }
+
+#[test]
+fn rpc_errors_stop_loading_spinners_and_preserve_other_skills() {
+    use crate::bridge;
+    use crate::tests::demo;
+    use agenthost_proto::jsonrpc::RpcError;
+    let mut app = demo("home");
+    if let Some(info) = app.info.as_mut() {
+        info.protocol_version = PROTOCOL_VERSION;
+    }
+
+    // Usage report and session forensics errors surface instead of spinning forever.
+    app.usage = None;
+    app.refresh_usage();
+    let ug = app.usage_gen;
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::Usage(ug),
+        result: Err(RpcError::internal("db locked")),
+    });
+    assert_eq!(app.usage_error.as_deref(), Some("db locked"));
+
+    app.select_usage_session("ses_x".into());
+    let sg = app.usage_session_gen;
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::UsageSession(sg, "ses_x".into()),
+        result: Err(RpcError::internal("session gone")),
+    });
+    assert_eq!(app.usage_session_error.as_deref(), Some("session gone"));
+
+    // Late SkillContents error for a different skill does not wipe the currently shown skill.
+    let mut app = demo("settings-skills");
+    let shown = app.shown_skill().unwrap().skill_id.clone();
+    assert!(app.skill_contents.as_ref().is_some_and(|c| c.skill_id == shown));
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::SkillContents("other-skill".into()),
+        result: Err(RpcError::internal("missing")),
+    });
+    assert!(app.skill_contents.as_ref().is_some_and(|c| c.skill_id == shown));
+    assert!(app.skill_contents_error.is_none());
+
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::SkillContents(shown.clone()),
+        result: Err(RpcError::internal("unreadable")),
+    });
+    assert!(app.skill_contents.is_none());
+    assert_eq!(app.skill_contents_error, Some((shown, "unreadable".into())));
+
+    // AutomationRuns error records runs_error instead of staying stuck on "Loading…".
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::AutomationRuns("auto_1".into()),
+        result: Err(RpcError::internal("timeout")),
+    });
+    assert_eq!(app.runs_error.get("auto_1").map(String::as_str), Some("timeout"));
+}
+
+#[test]
+fn oauth_retry_from_error_survives_stale_refresh_and_batch_mic_resets_on_disconnect() {
+    use crate::bridge;
+    use crate::tests::demo;
+    use serde_json::json;
+    let mut app = demo("settings-connectors");
+    let cid = app.connectors[0].connector_id.clone();
+    app.connectors[0].auth = ConnectorAuth::Oauth;
+    app.connectors[0].status = "error".into();
+
+    // Retry OAuth from `"error"`: refresh while `CONNECTOR_SIGN_IN` is in flight must not abort it.
+    app.sign_in(&cid);
+    let stale_list = serde_json::to_value(&app.connectors).unwrap();
+    app.apply(bridge::FromHost::Reply { tag: bridge::Tag::Connectors, result: Ok(stale_list.clone()) });
+    assert!(app.signing_in.contains_key(&cid), "in-flight sign_in must survive refresh");
+
+    // Once `authorize_url` arrives, a stale `"error"` list still must not kill the retry.
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::SignIn(cid.clone()),
+        result: Ok(json!({"authorize_url": "https://example.test/auth", "status": "waiting_for_browser"})),
+    });
+    app.apply(bridge::FromHost::Reply { tag: bridge::Tag::Connectors, result: Ok(stale_list) });
+    assert!(app.signing_in.contains_key(&cid), "stale error snapshot must not kill retry");
+
+    // Once the host reports `"needs_sign_in"`, a later `"ok"` settles sign-in cleanly.
+    let mut waiting = app.connectors.clone();
+    waiting[0].status = "needs_sign_in".into();
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::Connectors,
+        result: Ok(serde_json::to_value(&waiting).unwrap()),
+    });
+    assert!(app.signing_in.contains_key(&cid));
+    assert!(!app.signing_in_awaiting_reset.contains(&cid));
+
+    waiting[0].status = "ok".into();
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::Connectors,
+        result: Ok(serde_json::to_value(&waiting).unwrap()),
+    });
+    assert!(!app.signing_in.contains_key(&cid));
+
+    // Batch dictation (`Mic::Transcribing` with `live == None`) resets cleanly on disconnect.
+    app.mic = crate::model::Mic::Transcribing;
+    app.live = None;
+    app.send_after_dictation = true;
+    app.mic_describe = true;
+    app.apply(bridge::FromHost::Disconnected("lost".into()));
+    assert!(matches!(app.mic, crate::model::Mic::Idle));
+    assert!(!app.send_after_dictation);
+    assert!(!app.mic_describe);
+}

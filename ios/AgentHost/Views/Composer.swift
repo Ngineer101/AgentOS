@@ -167,9 +167,16 @@ final class ComposerModel: ObservableObject {
     }
 
     /// Snapshot and restore raw `ComposerAttachment` chips (for Cancel in edit mode).
+    /// Any chip that was still uploading had its task cancelled on entering edit mode,
+    /// so mark it failed rather than leaving `isUploading` permanently true.
     func restore(_ saved: [ComposerAttachment]) {
         clear()
-        attachments = saved
+        attachments = saved.map { chip in
+            guard chip.state == .uploading else { return chip }
+            var failed = chip
+            failed.state = .failed("Upload cancelled")
+            return failed
+        }
     }
 
     /// Prepare a temporary file, upload it, delete it; the chip follows along.

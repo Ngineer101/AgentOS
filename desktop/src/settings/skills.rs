@@ -140,6 +140,10 @@ fn skill_detail(s: &App, k: &Skill, t: &Theme, l: Lay) -> El {
         main = main
             .child(row().w_full().gap(8.0).center_y().child(t.group_title(if approved { "SKILL.md · as it is installed now" } else { "SKILL.md · what agents would get" })).child(el().grow(1.0)).child(t.faint(format!("{} lines", c.text.lines().count()))))
             .child(page);
+    } else if let Some((_, err)) = s.skill_contents_error.as_ref().filter(|(eid, _)| eid == &k.skill_id) {
+        main = main
+            .child(t.small(format!("Could not read the skill: {err}")).color(t.danger).wrap_anywhere())
+            .child(row().child(t.button("Try Again", Btn::Default, None, |s| s.load_skill_contents())));
     } else if k.state != SkillState::Missing && k.problem.is_none() && s.admin {
         main = main.child(t.faint("Reading the skill…"));
     }

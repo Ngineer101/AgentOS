@@ -951,9 +951,11 @@ async fn call_pumping(
                         }
                     }
                     Some(Incoming::Closed(reason)) => {
+                        conn.fail_pending();
                         return Err(anyhow!("agent closed during {method}: {reason}"));
                     }
                     None => {
+                        conn.fail_pending();
                         return Err(anyhow!("agent stream ended during {method}"));
                     }
                 }
