@@ -405,11 +405,21 @@ fn url_row(s: &App, t: &Theme, keys: &str, id: &str, url: Option<&str>) -> El {
 fn runs(s: &App, t: &Theme, a: &Automation, now: i64) -> El {
     let mac = t.mac();
     let list = s.runs.get(&a.automation_id);
+    let err = s.runs_error.get(&a.automation_id);
     let mut rows: Vec<El> = list.into_iter().flatten().map(|r| run_row(s, t, r, now)).collect();
     if rows.is_empty() {
-        let msg = if list.is_none() { "Loading…" } else { "No runs yet" };
-        let how = if a.check.is_some() { "A run starts when the check prints something. Each run is a session: its transcript is what the run did." } else { "Run Now starts one. Each run is a session: its transcript is what the run did." };
-        rows.push(form_row(t, msg, Some(how.into()), el()));
+        let (msg, how) = if let Some(err) = err {
+            ("Could not load runs", err.clone())
+        } else {
+            let msg = if list.is_none() { "Loading…" } else { "No runs yet" };
+            let how = if a.check.is_some() {
+                "A run starts when the check prints something. Each run is a session: its transcript is what the run did."
+            } else {
+                "Run Now starts one. Each run is a session: its transcript is what the run did."
+            };
+            (msg, how.into())
+        };
+        rows.push(form_row(t, msg, Some(how), el()));
     }
     let note = list.filter(|l| !l.is_empty()).map(|l| format!("{} shown · click one to open its session", l.len()));
     section(t, "Runs", note, t.group(rows, if mac { 34.0 } else { 0.0 })).key("runs")

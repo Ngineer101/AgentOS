@@ -175,6 +175,9 @@ pub(super) fn pane(s: &App, t: &Theme, pane_w: Option<f32>) -> El {
             if let Some(id) = picked {
                 s.usage_ws = if id == "all" { None } else { Some(id.to_string()) };
                 s.usage = None;
+                s.usage_sel_session = None;
+                s.usage_session_detail = None;
+                s.usage_session_error = None;
                 s.refresh_usage();
             }
         });
@@ -199,6 +202,9 @@ pub(super) fn pane(s: &App, t: &Theme, pane_w: Option<f32>) -> El {
             if let Some(id) = picked {
                 s.usage_agent = if id == "all" { None } else { AgentKind::parse(id) };
                 s.usage = None;
+                s.usage_sel_session = None;
+                s.usage_session_detail = None;
+                s.usage_session_error = None;
                 s.refresh_usage();
             }
         });
@@ -308,6 +314,16 @@ pub(super) fn pane(s: &App, t: &Theme, pane_w: Option<f32>) -> El {
                 .child(skills_tab(s, u, t, w)),
             UsageSubTab::Sessions => sessions_tab(s, u, t, w),
         }
+    } else if let Some(ref err) = s.usage_error {
+        col()
+            .key("usage-error")
+            .w_full()
+            .px(24.0)
+            .py(32.0)
+            .gap(10.0)
+            .child(t.strong("Could not load usage analytics"))
+            .child(t.small(err.clone()).color(t.danger).wrap_anywhere())
+            .child(row().child(t.button("Try Again", Btn::Default, None, |s| s.refresh_usage())))
     } else {
         row()
             .key("usage-loading")
@@ -2120,6 +2136,18 @@ fn sessions_tab(s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
     // Right forensics inspector
     let right_body = if let Some(ref det) = s.usage_session_detail {
         session_forensics_inspector(det, t)
+    } else if let Some(ref err) = s.usage_session_error {
+        let retry_sid = s.usage_sel_session.clone();
+        let mut box_col = col()
+            .key("usage-session-error")
+            .padding(24.0)
+            .gap(10.0)
+            .child(t.strong("Could not load session forensics"))
+            .child(t.small(err.clone()).color(t.danger).wrap_anywhere());
+        if let Some(sid) = retry_sid {
+            box_col = box_col.child(row().child(t.button("Try Again", Btn::Default, None, move |s| s.select_usage_session(sid.clone()))));
+        }
+        box_col
     } else if s.usage_sel_session.is_some() {
         row()
             .padding(24.0)

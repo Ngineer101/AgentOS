@@ -832,6 +832,8 @@ pub struct App {
     pub skills: Vec<Skill>,
     /// The selected skill as it is installed now: what approving it would hand to agents.
     pub skill_contents: Option<SkillContents>,
+    /// Error from the last `skill.read`, keyed by skill id.
+    pub skill_contents_error: Option<(String, String)>,
     /// Each workspace's own skills, by workspace id (asked for when Workspaces opens).
     pub project_skills: HashMap<String, Vec<ProjectSkill>>,
     /// The host's own tools (opening pull requests, pushing, installing) and their policies;
@@ -849,6 +851,7 @@ pub struct App {
     pub stats_asked: Option<std::time::Instant>,
     /// Deep token usage & forensics report (`Settings -> Usage`, protocol 31).
     pub usage: Option<UsageReport>,
+    pub usage_error: Option<String>,
     pub usage_gen: u64,
     pub usage_subtab: UsageSubTab,
     pub usage_range: crate::home::Range,
@@ -859,6 +862,7 @@ pub struct App {
     pub usage_mcp_view_sandbox: bool,
     pub usage_sel_session: Option<String>,
     pub usage_session_detail: Option<SessionUsageDetail>,
+    pub usage_session_error: Option<String>,
     pub usage_session_gen: u64,
     pub usage_session_filter: SessionUsageFilter,
     pub usage_session_sort: SessionUsageSort,
@@ -882,6 +886,9 @@ pub struct App {
     /// Connectors whose browser sign-in is under way, with the sign-in link
     /// once the host has sent it.
     pub signing_in: HashMap<String, String>,
+    /// Connectors that started an OAuth retry while in `"error"` status: wait until the
+    /// host reports `"needs_sign_in"` before treating `"error"` as a failed sign-in.
+    pub signing_in_awaiting_reset: HashSet<String>,
     /// Links to open in the browser on the next poll (handlers and replies
     /// have no `Tx`; `poll` does).
     pub open_queue: Vec<String>,
@@ -1037,6 +1044,8 @@ pub struct App {
     pub sel_auto: Option<String>,
     /// Runs of automations, newest first, by automation (once asked for).
     pub runs: HashMap<String, Vec<AutomationRun>>,
+    /// Error from the last `automation.runs` fetch, by automation id.
+    pub runs_error: HashMap<String, String>,
     /// The automation editor is open, on `draft`.
     pub auto_open: bool,
     pub draft: AutoDraft,
@@ -1162,6 +1171,7 @@ pub fn init() -> App {
         sel_skill: None,
         skills: vec![],
         skill_contents: None,
+        skill_contents_error: None,
         project_skills: HashMap::new(),
         sel_root: None,
         adding_profile: false,
@@ -1187,6 +1197,7 @@ pub fn init() -> App {
         stats_gen: 0,
         stats_asked: None,
         usage: None,
+        usage_error: None,
         usage_gen: 0,
         usage_subtab: UsageSubTab::Overview,
         usage_range: crate::home::Range::Week,
@@ -1197,6 +1208,7 @@ pub fn init() -> App {
         usage_mcp_view_sandbox: false,
         usage_sel_session: None,
         usage_session_detail: None,
+        usage_session_error: None,
         usage_session_gen: 0,
         usage_session_filter: SessionUsageFilter::All,
         usage_session_sort: SessionUsageSort::Tokens,
@@ -1226,6 +1238,7 @@ pub fn init() -> App {
         host_for: None,
         conn_url: TextEdit::new(""),
         signing_in: HashMap::new(),
+        signing_in_awaiting_reset: HashSet::new(),
         open_queue: vec![],
         rename: TextEdit::new(""),
         renaming: None,
@@ -1300,6 +1313,7 @@ pub fn init() -> App {
         automations: vec![],
         sel_auto: None,
         runs: HashMap::new(),
+        runs_error: HashMap::new(),
         auto_open: false,
         draft: AutoDraft::blank(),
         confirm_delete_auto: None,
@@ -1756,6 +1770,7 @@ impl App {
         if !self.host_has_usage() {
             return;
         }
+        self.usage_error = None;
         self.usage_gen += 1;
         self.fetch_usage();
     }
@@ -1786,6 +1801,10 @@ impl App {
         if r != self.usage_range {
             self.usage_range = r;
             self.usage = None;
+            self.usage_error = None;
+            self.usage_sel_session = None;
+            self.usage_session_detail = None;
+            self.usage_session_error = None;
             self.refresh_usage();
         }
     }
@@ -1793,6 +1812,7 @@ impl App {
     pub fn select_usage_session(&mut self, sid: String) {
         self.usage_sel_session = Some(sid.clone());
         self.usage_session_detail = None;
+        self.usage_session_error = None;
         if !self.host_has_usage() {
             return;
         }
@@ -2418,6 +2438,16 @@ impl App {
         self.images_scan = None;
         self.images_recent.clear();
         self.signing_in.clear();
+        self.signing_in_awaiting_reset.clear();
+        self.skill_contents = None;
+        self.skill_contents_error = None;
+        self.usage = None;
+        self.usage_error = None;
+        self.usage_sel_session = None;
+        self.usage_session_detail = None;
+        self.usage_session_error = None;
+        self.runs_error.clear();
+        self.note_saving = false;
         self.toasts.clear();
         self.toasted_approvals.clear();
         self.side_closed.clear();
@@ -2624,15 +2654,20 @@ impl App {
     }
 
     /// Ask what the shown skill holds now. Not for one that is no longer installed.
-    fn load_skill_contents(&self) {
+    pub fn load_skill_contents(&mut self) {
         if let Some(k) = self.shown_skill().filter(|k| k.state != SkillState::Missing && k.problem.is_none() && self.admin) {
-            self.call(Tag::SkillContents(k.skill_id.clone()), m::SKILL_READ, json!({"skill_id": k.skill_id}));
+            let id = k.skill_id.clone();
+            if self.skill_contents_error.as_ref().is_some_and(|(eid, _)| eid == &id) {
+                self.skill_contents_error = None;
+            }
+            self.call(Tag::SkillContents(id.clone()), m::SKILL_READ, json!({"skill_id": id}));
         }
     }
 
     pub fn select_skill(&mut self, id: &str) {
         if self.shown_skill().map(|k| k.skill_id.as_str()) != Some(id) {
             self.skill_contents = None;
+            self.skill_contents_error = None;
         }
         self.sel_skill = Some(id.to_string());
         self.load_skill_contents();
@@ -3441,10 +3476,11 @@ impl App {
                 }
             }
             FromHost::Disconnected(e) => {
-                // A live dictation can't finish without the host; keep the words so far.
-                if self.live.take().is_some() {
+                // A dictation can't finish without the host; keep the words so far.
+                if self.live.take().is_some() || matches!(self.mic, Mic::Transcribing) {
                     self.mic = Mic::Idle;
                     self.send_after_dictation = false;
+                    self.mic_describe = false;
                 }
                 if self.conn != Conn::StartingHost || self.info.is_some() {
                     self.conn = Conn::Down(e);
@@ -3519,10 +3555,14 @@ impl App {
                 (Tag::SkillContents(id), Ok(v)) => {
                     if self.shown_skill().is_some_and(|k| k.skill_id == id) {
                         self.skill_contents = parse(v);
+                        self.skill_contents_error = None;
                     }
                 }
-                (Tag::SkillContents(_), Err(e)) => {
-                    self.skill_contents = None;
+                (Tag::SkillContents(id), Err(e)) => {
+                    if self.shown_skill().is_some_and(|k| k.skill_id == id) {
+                        self.skill_contents = None;
+                        self.skill_contents_error = Some((id, e.message.clone()));
+                    }
                     self.error = Some(format!("Could not read the skill: {}", e.message));
                 }
                 (Tag::ProjectSkills(ws), Ok(v)) => {
@@ -3553,13 +3593,22 @@ impl App {
                 }
                 (Tag::SignIn(id), Ok(v)) => match parse::<ConnectorSignInResult>(v).and_then(|r| r.authorize_url) {
                     Some(u) => {
-                        self.signing_in.insert(id, u.clone());
+                        self.signing_in.insert(id.clone(), u.clone());
+                        if let Some(c) = self.connectors.iter_mut().find(|c| c.connector_id == id) {
+                            c.status = "needs_sign_in".into();
+                        }
                         self.open_queue.push(u);
+                        self.refresh(Refresh::Connectors);
                     }
-                    None => self.refresh(Refresh::Connectors),
+                    None => {
+                        self.signing_in.remove(&id);
+                        self.signing_in_awaiting_reset.remove(&id);
+                        self.refresh(Refresh::Connectors);
+                    }
                 },
                 (Tag::SignIn(id), Err(e)) => {
                     self.signing_in.remove(&id);
+                    self.signing_in_awaiting_reset.remove(&id);
                     let why = e.message.strip_prefix("sign-in could not start: ").unwrap_or(&e.message);
                     self.error = Some(format!("Sign-in could not start: {why}"));
                 }
@@ -3726,7 +3775,11 @@ impl App {
                 (Tag::Stats(g), Ok(v)) if g == self.stats_gen => self.stats = parse(v),
                 (Tag::Stats(_), _) => {}
                 (Tag::Usage(g), Ok(v)) if g == self.usage_gen => {
+                    self.usage_error = None;
                     self.usage = parse(v);
+                    if self.usage.is_none() {
+                        self.usage_error = Some("The host's usage report could not be read.".into());
+                    }
                     // Auto-select top session if none selected yet.
                     if self.usage_sel_session.is_none() {
                         if let Some(first) = self
@@ -3739,12 +3792,25 @@ impl App {
                         }
                     }
                 }
+                (Tag::Usage(g), Err(e)) if g == self.usage_gen => {
+                    self.usage_error = Some(e.message);
+                }
                 (Tag::Usage(_), _) => {}
                 (Tag::UsageSession(g, ref sid), Ok(v))
                     if g == self.usage_session_gen
                         && self.usage_sel_session.as_deref() == Some(sid.as_str()) =>
                 {
+                    self.usage_session_error = None;
                     self.usage_session_detail = parse(v);
+                    if self.usage_session_detail.is_none() {
+                        self.usage_session_error = Some("The session forensics could not be read.".into());
+                    }
+                }
+                (Tag::UsageSession(g, ref sid), Err(e))
+                    if g == self.usage_session_gen
+                        && self.usage_sel_session.as_deref() == Some(sid.as_str()) =>
+                {
+                    self.usage_session_error = Some(e.message);
                 }
                 (Tag::UsageSession(_, _), _) => {}
                 // An older host without notes: the screen says to update it.
@@ -3990,9 +4056,13 @@ impl App {
                     self.refresh(Refresh::Automations);
                 }
                 (Tag::AutomationRuns(id), Ok(v)) => {
+                    self.runs_error.remove(&id);
                     self.runs.insert(id, parse(v).unwrap_or_default());
                 }
-                (Tag::AutomationRuns(_), Err(e)) => self.error = Some(format!("Could not load the runs: {}", e.message)),
+                (Tag::AutomationRuns(id), Err(e)) => {
+                    self.runs_error.insert(id, e.message.clone());
+                    self.error = Some(format!("Could not load the runs: {}", e.message));
+                }
                 (Tag::AutomationRan(id), Ok(v)) => {
                     if let Some(r) = parse::<AutomationRun>(v) {
                         if let Some(a) = self.automations.iter_mut().find(|a| a.automation_id == id) {
@@ -4157,6 +4227,11 @@ impl App {
 
     /// Start a connector's OAuth sign-in; the browser opens when it replies.
     pub fn sign_in(&mut self, id: &str) {
+        if self.connectors.iter().any(|c| c.connector_id == id && c.status == "error") {
+            self.signing_in_awaiting_reset.insert(id.to_string());
+        } else {
+            self.signing_in_awaiting_reset.remove(id);
+        }
         self.signing_in.insert(id.to_string(), String::new());
         self.call(Tag::SignIn(id.into()), m::CONNECTOR_SIGN_IN, json!({"connector_id": id}));
     }
@@ -4685,14 +4760,28 @@ impl App {
     fn settle_sign_ins(&mut self) {
         let mut done = vec![];
         for c in &self.connectors {
-            if self.signing_in.contains_key(&c.connector_id) && c.status != "needs_sign_in" {
-                done.push((c.connector_id.clone(), c.name.clone(), c.status == "ok", c.tools.len()));
+            let Some(link) = self.signing_in.get(&c.connector_id) else { continue };
+            // Wait until `connector.sign_in` has returned a browser URL.
+            if link.is_empty() {
+                continue;
             }
+            if c.status == "needs_sign_in" {
+                self.signing_in_awaiting_reset.remove(&c.connector_id);
+                continue;
+            }
+            // Retrying from `"error"`: ignore a stale `"error"` snapshot captured before
+            // the host transitioned to `"needs_sign_in"`, but always settle `"ok"`.
+            if c.status == "error" && self.signing_in_awaiting_reset.contains(&c.connector_id) {
+                continue;
+            }
+            done.push((c.connector_id.clone(), c.name.clone(), c.status == "ok", c.tools.len()));
         }
         let known: HashSet<&str> = self.connectors.iter().map(|c| c.connector_id.as_str()).collect();
         self.signing_in.retain(|id, _| known.contains(id.as_str()));
+        self.signing_in_awaiting_reset.retain(|id| self.signing_in.contains_key(id));
         for (id, name, ok, n) in done {
             self.signing_in.remove(&id);
+            self.signing_in_awaiting_reset.remove(&id);
             self.notice = Some(if ok { format!("Signed in to {name}. {n} tools available.") } else { format!("Sign-in to {name} didn't finish.") });
         }
     }
@@ -5433,6 +5522,7 @@ impl App {
     /// Show an automation and fetch its runs.
     pub fn select_automation(&mut self, id: &str) {
         self.sel_auto = Some(id.to_string());
+        self.runs_error.remove(id);
         self.call(Tag::AutomationRuns(id.to_string()), m::AUTOMATION_RUNS, json!({"automation_id": id, "limit": 50}));
     }
 
@@ -5789,6 +5879,7 @@ impl App {
         let Some(ws) = ws.map(str::to_string).or_else(|| self.default_note_ws()) else { return };
         self.screen = Screen::Notes;
         self.close_overlays();
+        self.sel_note = None;
         self.new_note_ws = Some(ws);
         self.note_gen += 1;
         self.note_edit = TextEdit::new("");

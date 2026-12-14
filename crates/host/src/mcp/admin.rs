@@ -289,9 +289,12 @@ impl ConnectorAdmin for Arc<Gateway> {
                     )
                 })?;
                 // Until the browser comes back: success sets `ok`, failure `error`.
-                c.status = "needs_sign_in".into();
-                c.status_detail = Some("waiting for sign-in in the browser".into());
-                let _ = self.ctx.store.connector_save(&c);
+                // Only write `needs_sign_in` if the callback task hasn't already finished.
+                if self.oauth.lock().unwrap().contains_key(&c.connector_id) {
+                    c.status = "needs_sign_in".into();
+                    c.status_detail = Some("waiting for sign-in in the browser".into());
+                    let _ = self.ctx.store.connector_save(&c);
+                }
                 serde_json::to_value(ConnectorSignInResult {
                     authorize_url: Some(url),
                     status: "waiting_for_browser".into(),
