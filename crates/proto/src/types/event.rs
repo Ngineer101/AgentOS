@@ -74,6 +74,14 @@ pub enum EventType {
     /// are superseded. Older clients skip it.
     #[serde(rename = "session.rewound")]
     SessionRewound,
+    /// `{from: {agent, profile_id?, name}, to: {agent, profile_id?, name},
+    /// device}`: the session was handed to another agent or login
+    /// (`session.handoff`, protocol 35). What follows is the new agent's, in
+    /// a conversation of its own that began with the host's brief of what
+    /// came before. `name` is how each login is shown ("Claude Code",
+    /// "Claude Code (work)"). Older clients skip it.
+    #[serde(rename = "agent.changed")]
+    AgentChanged,
 }
 
 
@@ -98,6 +106,7 @@ impl EventType {
             EventType::PromptDropped => "prompt.dropped",
             EventType::SessionCursor => "session.cursor",
             EventType::SessionRewound => "session.rewound",
+            EventType::AgentChanged => "agent.changed",
         }
     }
 

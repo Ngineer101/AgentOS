@@ -185,7 +185,7 @@ fn agent_rows(s: &App, t: &Theme) -> Vec<El> {
     rows
 }
 
-fn capitalize(s: &str) -> String {
+pub(crate) fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }

@@ -215,6 +215,21 @@ struct TranscriptRowView: View {
             }
             .padding(.vertical, 2)
 
+        case let .agentChanged(_, to, from):
+            HStack(spacing: 10) {
+                VStack { Divider() }
+                Label("Continued with \(to)", systemImage: "arrow.left.arrow.right")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                VStack { Divider() }
+            }
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(from.map { "Handed over from \($0). It was told what came before." }
+                ?? "Handed over from another agent. It was told what came before.")
+
         case let .forkPoint(_, cursorId, hasCheckpoint):
             if canFork {
                 HStack(spacing: 10) {

@@ -30,6 +30,8 @@ pub enum Cmd {
     Archive,
     /// Fork the open session into a new standalone session.
     ForkSession,
+    /// Carry the open session on with another agent: opens the list of logins.
+    HandoffSession,
     /// Show or hide the side-question pane.
     ToggleSide,
     /// Show or hide the terminal (the right panel's Terminal tab).
@@ -86,7 +88,7 @@ pub enum Cmd {
 }
 
 /// Every command the palette lists, in the order it shows them with nothing typed.
-pub const ALL: [Cmd; 43] = [
+pub const ALL: [Cmd; 44] = [
     Cmd::NewSession,
     Cmd::QuickTask,
     Cmd::Search,
@@ -100,6 +102,7 @@ pub const ALL: [Cmd; 43] = [
     Cmd::Model,
     Cmd::RenameSession,
     Cmd::ForkSession,
+    Cmd::HandoffSession,
     Cmd::Pin,
     Cmd::Archive,
     Cmd::CopyBranch,
@@ -154,6 +157,7 @@ pub fn title(s: &App, cmd: Cmd) -> String {
         Cmd::Settings => if s.look.mac() { "Settings" } else { "Preferences" },
         Cmd::Archive => "Archive Session",
         Cmd::ForkSession => "Fork Session",
+        Cmd::HandoffSession => "Continue With Another Agent…",
         Cmd::ToggleSide => "Show or Hide Side Questions",
         Cmd::ToggleTerminal => "Show or Hide the Terminal",
         Cmd::ToggleBrowser => "Show or Hide the Browser",
@@ -208,6 +212,7 @@ pub fn words(cmd: Cmd) -> &'static str {
         Cmd::Pin => "favourite favorite star keep",
         Cmd::Archive => "end close done remove hide",
         Cmd::ForkSession => "branch duplicate clone copy split",
+        Cmd::HandoffSession => "handoff hand over switch change agent login limit quota claude codex gemini",
         Cmd::CopyBranch => "git clipboard",
         Cmd::ShowFolder => "reveal directory worktree files",
         Cmd::PrevMessage => "transcript navigate copy reply expand",
@@ -252,6 +257,7 @@ pub fn glyph(cmd: Cmd) -> &'static rune::Icon {
         Cmd::Pin => &ic::PIN,
         Cmd::Archive => &ic::ARCHIVE,
         Cmd::ForkSession | Cmd::CopyBranch => &ic::BRANCH,
+        Cmd::HandoffSession => &ic::HANDOFF,
         Cmd::ShowFolder | Cmd::ToggleFiles => &ic::FOLDER,
         Cmd::ScrollTop => &ic::CHEVRON_UP,
         Cmd::ScrollBottom => &ic::CHEVRON_DOWN,
@@ -290,6 +296,7 @@ pub fn available(s: &App, cmd: Cmd) -> bool {
         Cmd::Pin => session.is_some_and(|x| x.archived_at.is_none()) && s.has_pins(),
         Cmd::Archive => session.is_some_and(|x| x.archived_at.is_none()),
         Cmd::ForkSession => session.is_some_and(|x| s.can_fork(x)),
+        Cmd::HandoffSession => session.is_some_and(|x| s.can_handoff(x)),
         Cmd::CopyBranch => session.is_some_and(|x| x.worktree.is_some()),
         Cmd::ShowFolder => session.is_some(),
         Cmd::ToggleTerminal => s.terminal_allowed(),
@@ -457,7 +464,7 @@ pub fn label(look: Look, cmd: Cmd) -> String {
         Cmd::Home | Cmd::Automations | Cmd::Memory | Cmd::NewNote | Cmd::NewAutomation | Cmd::HidePanel => "",
         Cmd::MainMenu => if mac { "" } else { "F10" },
         Cmd::Quit => if mac { "⌘Q" } else { "Ctrl+Q" },
-        Cmd::PairPhone | Cmd::PairRemoteHost | Cmd::CheckHost | Cmd::CopyBranch => "",
+        Cmd::PairPhone | Cmd::PairRemoteHost | Cmd::CheckHost | Cmd::CopyBranch | Cmd::HandoffSession => "",
     };
     s.to_string()
 }
@@ -719,6 +726,12 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 s.request_fork(&x.session_id, None);
             }
         }
+        Cmd::HandoffSession => {
+            if session.is_some_and(|x| s.can_handoff(&x)) {
+                s.close_overlays();
+                s.menu = Some(Menu::Handoff);
+            }
+        }
         Cmd::ShowFolder => {
             if let Some(p) = session.and_then(|x| s.workspace(&x.workspace_id).map(|w| w.path.clone())) {
                 s.reveal(&p);
@@ -916,6 +929,7 @@ pub fn menu_table() -> Vec<(Option<&'static str>, Option<&'static str>, Option<&
         (None, Some("Session"), None, noop),
         (Some("Rename Session…"), Some("Session"), Some("f2"), |s, tx| run(s, Cmd::RenameSession, tx)),
         (Some("Fork Session"), Some("Session"), Some("shift+cmd+f"), |s, tx| run(s, Cmd::ForkSession, tx)),
+        (Some("Continue With Another Agent…"), Some("Session"), None, |s, tx| run(s, Cmd::HandoffSession, tx)),
         (Some("Pin or Unpin Session"), Some("Session"), Some("ctrl+cmd+p"), |s, tx| run(s, Cmd::Pin, tx)),
         (Some("Copy Branch Name"), Some("Session"), None, |s, tx| run(s, Cmd::CopyBranch, tx)),
         (Some("Show Session Folder in Finder"), Some("Session"), Some("alt+cmd+r"), |s, tx| run(s, Cmd::ShowFolder, tx)),

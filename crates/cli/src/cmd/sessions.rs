@@ -69,6 +69,14 @@ pub enum SessionCmd {
     Resume {
         session: String,
     },
+    /// Carry a session on with another agent (or another login of its
+    /// agent): same files, branch and waiting messages; the new agent is
+    /// told what came before. Stop a running turn first.
+    Handoff {
+        session: String,
+        /// The agent that takes over, or agent:profile.
+        agent: String,
+    },
     /// Fork a session into a new standalone session (optionally from a cursor).
     Fork {
         session: String,
@@ -231,6 +239,21 @@ SessionCmd::Unarchive { session } => {
 SessionCmd::Resume { session } => {
     c.request(m::SESSION_RESUME, json!({"session_id": session}))
         .await?;
+}
+SessionCmd::Handoff { session, agent } => {
+    let (kind, profile) = resolve_agent(c, &agent).await?;
+    let s: Session = c
+        .call(
+            m::SESSION_HANDOFF,
+            serde_json::to_value(SessionHandoffParams { session_id: session, agent: kind, profile_id: profile })?,
+        )
+        .await?;
+    let s = wait_ready(c, notes, &s.session_id, json_out).await?;
+    if json_out {
+        print_json(&serde_json::to_value(&s)?);
+    } else {
+        println!("{} now runs with {}", s.session_id, s.agent.display_name());
+    }
 }
 SessionCmd::Fork {
     session,

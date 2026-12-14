@@ -46,6 +46,15 @@ pub const SESSION_UNARCHIVE: &str = "session.unarchive";
 /// conversation to pick up) or its workspace is gone; a session that is
 /// already live is returned as it is.
 pub const SESSION_RESUME: &str = "session.resume";
+/// Carry a session on with another agent, or another login of its agent
+/// (protocol 35): `SessionHandoffParams`, returns the session, now
+/// `starting`. The session keeps its files, branch, waiting messages and
+/// approval mode; the new agent starts a conversation of its own, and the
+/// host tells it what came before with its first message. Refused while a
+/// turn is running (stop it first) and when the new agent is not installed
+/// or not signed in. Works for an ended or failed session too, which it
+/// starts again.
+pub const SESSION_HANDOFF: &str = "session.handoff";
 /// Give a session a title of its own (or clear it, back to the host's).
 pub const SESSION_RENAME: &str = "session.rename";
 /// Pin or unpin a session (protocol 8): `SessionPinParams`, returns the session.
@@ -402,7 +411,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET | USAGE_GET | USAGE_SESSION
         | USAGE_QUOTAS => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_EDIT_PREVIEW | SESSION_EDIT_PROMPT | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
-        | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
+        | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_HANDOFF | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
         // What the session's agent can already read out in the conversation.
         | SESSION_CHANGES | SESSION_FILES | SESSION_FILE_READ
@@ -526,6 +535,7 @@ mod tests {
             SESSION_ARCHIVE,
             SESSION_UNARCHIVE,
             SESSION_RESUME,
+            SESSION_HANDOFF,
             WORKSPACE_SET_DEFAULT_AGENT,
             SESSION_SET_CONFIG,
             SESSION_SIDE_ASK,

@@ -429,6 +429,18 @@ pub struct SessionForkParams {
     pub files: ForkFilesMode,
 }
 
+/// `session.handoff` (protocol 35).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionHandoffParams {
+    pub session_id: String,
+    /// The agent that carries the session on.
+    pub agent: AgentKind,
+    /// Its [`AgentProfile`], as in `session.create`: omitted, or the agent's
+    /// own name, for the default login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct SessionListParams {
     #[serde(default)]

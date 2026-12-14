@@ -317,4 +317,9 @@ pub(super) const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("session_checkpoints", "acp_session_id", "TEXT"),
     // Harness-aware MCP schema delivery mode (`auto`, `force_lazy`, `always_eager`, protocol 31).
     ("connectors", "delivery_mode", "TEXT"),
+    // The agent's conversation lacks what the log says up to this seq: the
+    // session was handed to it (`session.handoff`, protocol 35), or an edit
+    // rewound to a message another agent answered. Its next turn starts with
+    // a brief of it (`crate::handoff`); null once a turn has got through.
+    ("sessions", "brief_seq", "INTEGER"),
 ];

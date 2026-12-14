@@ -242,6 +242,7 @@ final class ProtocolContractTests: XCTestCase {
             "session_archive": RPC.sessionArchive,
             "session_unarchive": RPC.sessionUnarchive,
             "session_resume": RPC.sessionResume,
+            "session_handoff": RPC.sessionHandoff,
             "session_rename": RPC.sessionRename,
             "session_set_config": RPC.sessionSetConfig,
             "session_side_ask": RPC.sessionSideAsk,
@@ -327,6 +328,7 @@ final class ProtocolContractTests: XCTestCase {
             "prompt_dropped": EventKind.promptDropped,
             "session_cursor": EventKind.sessionCursor,
             "session_rewound": EventKind.sessionRewound,
+            "agent_changed": EventKind.agentChanged,
         ]
         XCTAssertEqual(expectedEvents, c.eventTypes)
 

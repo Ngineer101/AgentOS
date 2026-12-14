@@ -297,6 +297,13 @@ impl Renderer {
                 return true;
             }
             EventType::SessionCursor => {}
+            EventType::AgentChanged => {
+                println!(
+                    "\x1b[2m[handed from {} to {}]\x1b[0m",
+                    p["from"]["name"].as_str().unwrap_or("one agent"),
+                    p["to"]["name"].as_str().unwrap_or("another")
+                );
+            }
             EventType::SessionRewound => {
                 let files = if p["restored_files"] == true {
                     " (files restored)"

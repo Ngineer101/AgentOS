@@ -27,6 +27,7 @@ Useful session actions, from the apps or the CLI:
 
 ```sh
 agenthost session resume <id>                 # start an ended, failed or archived session again with its conversation
+agenthost session handoff <id> <agent>        # carry it on with another agent (or agent:profile); the new one is told what came before
 agenthost session fork <id>                   # branch into a new standalone session (--cursor <id>, --clean or --checkpoint)
 agenthost session btw <id> "Quick question"   # side question (/btw) without interrupting the turn
 agenthost session config <id>                 # show or change model, effort, fast mode

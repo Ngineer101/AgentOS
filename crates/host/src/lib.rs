@@ -16,6 +16,7 @@ pub mod browser;
 pub mod cron;
 pub mod ctx;
 pub mod files;
+pub mod handoff;
 pub mod host;
 pub mod gitremote;
 pub mod hostcmd;
