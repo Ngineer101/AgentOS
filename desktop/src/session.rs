@@ -219,6 +219,11 @@ fn editable_sent_prompts(s: &App, sess: &Session, events: &[Event], rewound: &[b
     let mut dropped: HashSet<i64> = HashSet::new();
     let mut started_at: HashMap<i64, i64> = HashMap::new();
     let mut cursors: Vec<i64> = Vec::new();
+    // The newest handoff to another agent (`agent.changed`): what is older was said to an
+    // agent whose conversation this one cannot rewind, so its cursors don't count, and a
+    // message from before it (or the first after it) is answered afresh, with the host's
+    // brief of what came before. As the host decides (`resolve_edit_plan`).
+    let seam = events.iter().enumerate().filter(|(i, e)| !rewound[*i] && e.kind == EventType::AgentChanged).map(|(_, e)| e.seq).max().unwrap_or(0);
     for (i, e) in events.iter().enumerate() {
         if rewound[i] {
             continue;
@@ -234,7 +239,7 @@ fn editable_sent_prompts(s: &App, sess: &Session, events: &[Event], rewound: &[b
                     started_at.insert(p, e.seq);
                 }
             }
-            EventType::SessionCursor if e.payload["can_fork"] == true => {
+            EventType::SessionCursor if e.payload["can_fork"] == true && e.seq >= seam => {
                 if e.payload["cursor_id"].as_str().is_some_and(|c| !c.is_empty()) {
                     cursors.push(e.payload["cutoff_seq"].as_i64().unwrap_or(e.seq));
                 }
@@ -258,6 +263,10 @@ fn editable_sent_prompts(s: &App, sess: &Session, events: &[Event], rewound: &[b
     for &(pseq, turn_start) in &started_prompts {
         let has_earlier = started_prompts.iter().any(|&(o, os)| o != pseq && os < turn_start);
         if !has_earlier && sess.forked_from.is_none() {
+            out.insert(pseq);
+            continue;
+        }
+        if seam > 0 && !started_prompts.iter().any(|&(o, os)| o != pseq && os > seam && os < turn_start) {
             out.insert(pseq);
             continue;
         }
@@ -2298,6 +2307,34 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
         // A subagent's words are in its panel, never in the main reply.
         // Drawn by `screen`, with the message it is about.
         EventType::SubagentMessage | EventType::PromptDropped | EventType::SessionCursor | EventType::SessionRewound => return None,
+        // The session went on with another agent here: a line across, as where a fork began.
+        EventType::AgentChanged => {
+            let to = p["to"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("another agent");
+            let from = p["from"]["name"].as_str().filter(|n| !n.is_empty());
+            let by = agenthost_proto::device_display_name(&str_of(&p["device"])).to_string();
+            let line = el().grow(1.0).h(1.0).fill(t.sep);
+            let mut badge = row()
+                .key(format!("agent-changed-{}", e.seq))
+                .gap(5.0)
+                .px(10.0)
+                .py(3.0)
+                .center_y()
+                .radius(10.0)
+                .fill(Color::WHITE.alpha(0.05))
+                .label(format!("Continued with {to}"))
+                .child(icon(&ic::HANDOFF, 11.0).color(t.text2))
+                .child(text(format!("Continued with {}", clip(to, 60))).font(TextStyle::new(t.fs_small, 400.0)).color(t.text2));
+            let mut help = match from {
+                Some(f) => format!("Handed over from {f}"),
+                None => "Handed over from another agent".to_string(),
+            };
+            if !by.is_empty() && by != "local" {
+                help.push_str(&format!(", from {by}"));
+            }
+            help.push_str(". It was told what came before, and has no memory of its own of it.");
+            badge = badge.help(help);
+            row().w_full().gap(10.0).center_y().py(4.0).child(line.clone()).child(badge).child(line)
+        }
         // Its own item, wrapped so it keeps its key under the row's.
         EventType::AgentFile => col().w_full().child(crate::agentfile::item(s, &sess.session_id, &crate::agentfile::parse(e)?, t, k)),
         EventType::NetDenied => {

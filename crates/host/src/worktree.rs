@@ -524,6 +524,12 @@ async fn git_bytes(
     Ok(out.stdout)
 }
 
+/// `git status --short` of a folder: what is uncommitted there, a line each.
+pub async fn status_short(dir: &Path) -> Result<String> {
+    let raw = git_bytes(dir, &["status", "--short"], &[], None).await?;
+    Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
 /// Count uncommitted (staged/unstaged tracked) and non-ignored untracked files.
 pub async fn dirty_counts(dir: &Path) -> Result<DirtyCounts> {
     let raw = git_bytes(dir, &["status", "--porcelain", "-z", "-uall"], &[], None).await?;

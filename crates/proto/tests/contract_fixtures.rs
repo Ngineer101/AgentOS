@@ -574,6 +574,7 @@ fn build_contract() -> Value {
         ("session_archive", m::SESSION_ARCHIVE),
         ("session_unarchive", m::SESSION_UNARCHIVE),
         ("session_resume", m::SESSION_RESUME),
+        ("session_handoff", m::SESSION_HANDOFF),
         ("session_rename", m::SESSION_RENAME),
         ("session_set_config", m::SESSION_SET_CONFIG),
         ("session_side_ask", m::SESSION_SIDE_ASK),
@@ -659,6 +660,7 @@ fn build_contract() -> Value {
         "prompt_dropped": EventType::PromptDropped.as_str(),
         "session_cursor": EventType::SessionCursor.as_str(),
         "session_rewound": EventType::SessionRewound.as_str(),
+        "agent_changed": EventType::AgentChanged.as_str(),
     });
 
     let session_states = json!({

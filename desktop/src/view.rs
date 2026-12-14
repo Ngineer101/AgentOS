@@ -1224,6 +1224,10 @@ fn session_menu(s: &mut App, tx: &mut Tx) {
             }
             menu = menu.item(fork);
         }
+        if s.host_can_handoff() {
+            let can = s.current().is_some_and(|x| s.can_handoff(x));
+            menu = menu.item(rune::PopupItem::new("handoff", "Continue With Another Agent…").enabled(can));
+        }
         if branch {
             menu = menu.item(rune::PopupItem::new("copy-branch", "Copy Branch Name"));
         }
@@ -1231,6 +1235,7 @@ fn session_menu(s: &mut App, tx: &mut Tx) {
         tx.popup_menu(menu, "session-menu", |s: &mut App, picked, tx| match picked {
             Some("rename") => run(s, Cmd::RenameSession, tx),
             Some("fork") => run(s, Cmd::ForkSession, tx),
+            Some("handoff") => run(s, Cmd::HandoffSession, tx),
             Some("copy-branch") => run(s, Cmd::CopyBranch, tx),
             Some("folder") => run(s, Cmd::ShowFolder, tx),
             Some("archive") => run(s, Cmd::Archive, tx),
@@ -1419,6 +1424,10 @@ fn menu_layer(s: &App, t: &Theme) -> El {
             if s.host_can_fork() {
                 items.push(Some(Item::new("Fork Session", keys(look, Cmd::ForkSession), |s, tx| run(s, Cmd::ForkSession, tx)).enabled(forkable)));
             }
+            if s.host_can_handoff() {
+                let can = s.current().is_some_and(|x| s.can_handoff(x));
+                items.push(Some(Item::new("Continue With Another Agent…", String::new(), |s, tx| run(s, Cmd::HandoffSession, tx)).enabled(can)));
+            }
             if s.current().is_some_and(|x| x.worktree.is_some()) {
                 items.push(Some(Item::new("Copy Branch Name", String::new(), |s, tx| run(s, Cmd::CopyBranch, tx))));
             }
@@ -1431,6 +1440,20 @@ fn menu_layer(s: &App, t: &Theme) -> El {
             ]);
             let right = if t.mac() { 14.0 } else { 80.0 };
             layer = layer.child(menu_box(t, items, 260.0).pin(None, Some(t.toolbar_h - 2.0), Some(right), None));
+        }
+        // The logins the open session can be carried on with: where the session menu was.
+        Some(Menu::Handoff) => {
+            if let Some(sess) = s.current() {
+                let id = sess.session_id.clone();
+                let mut items = vec![Some(Item::new("Continue This Session With", String::new(), |_, _| {}).enabled(false)), None];
+                for a in s.handoff_logins(sess) {
+                    let note = if a.available { String::new() } else { a.problem.clone().map(|p| crate::sheet::capitalize(&p)).unwrap_or_else(|| "Not available".into()) };
+                    let (id, login, on) = (id.clone(), a.clone(), a.available);
+                    items.push(Some(Item::new(&a.label(), note, move |s, _| s.handoff_session(&id, &login)).enabled(on)));
+                }
+                let right = if t.mac() { 14.0 } else { 80.0 };
+                layer = layer.child(menu_box(t, items, 320.0).key("handoff-menu").pin(None, Some(t.toolbar_h - 2.0), Some(right), None));
+            }
         }
         Some(Menu::Main) => {
             let items = vec![

@@ -992,6 +992,18 @@ fn session(s: &mut App) {
     s.screen = Screen::Session("ses_1".into());
 }
 
+/// ses_1 between turns on a host that can hand a session to another agent (protocol 35).
+fn handoff(s: &mut App) {
+    session(s);
+    s.approvals.clear();
+    if let Some(i) = s.info.as_mut() {
+        i.protocol_version = 35;
+    }
+    if let Some(x) = s.sessions.iter_mut().find(|x| x.session_id == "ses_1") {
+        x.state = SessionState::Idle;
+    }
+}
+
 /// The right panel on its Terminal tab in ses_1: two of the host's terminals, the first
 /// with a little work in it.
 fn terminal(s: &mut App) {
@@ -1519,6 +1531,29 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("session-menu", |s| {
         session(s);
         s.menu = Some(Menu::Session);
+    }),
+    // The session after a handoff: where the old agent's turns end and the new one's begin.
+    ("session-handoff", |s| {
+        handoff(s);
+        let t = s.transcripts.get_mut("ses_1").unwrap();
+        let seq = t.last_seq + 1;
+        t.events.push(ev(
+            "ses_1",
+            seq,
+            119_000,
+            EventType::AgentChanged,
+            json!({"from": {"agent": "claude", "profile_id": "prof_work", "name": "Claude Code · Work"}, "to": {"agent": "codex", "name": "Codex"}, "device": "Nico's iPhone"}),
+        ));
+        t.last_seq = seq;
+        if let Some(x) = s.sessions.iter_mut().find(|x| x.session_id == "ses_1") {
+            x.agent = AgentKind::Codex;
+            x.profile_id = None;
+        }
+    }),
+    // The logins the session can be carried on with.
+    ("session-handoff-menu", |s| {
+        handoff(s);
+        s.menu = Some(Menu::Handoff);
     }),
     ("main-menu", |s| {
         session(s);

@@ -88,6 +88,9 @@ enum TranscriptRow: Identifiable {
     case forkedFrom(seq: Int64, origin: SessionForkOrigin)
     /// A forkable point in the conversation (ACP `cursor_update`, protocol 28).
     case forkPoint(seq: Int64, cursorId: String, hasCheckpoint: Bool)
+    /// The session went on with another agent here (`agent.changed`,
+    /// protocol 35): `to` and `from` are the logins' names.
+    case agentChanged(seq: Int64, to: String, from: String?)
 
     var id: String {
         switch self {
@@ -105,6 +108,7 @@ enum TranscriptRow: Identifiable {
         case let .turnEnd(seq, _, _, _): return "e\(seq)"
         case let .forkedFrom(seq, _): return "ff\(seq)"
         case let .forkPoint(_, cursorId, _): return "fp-\(cursorId)"
+        case let .agentChanged(seq, _, _): return "e\(seq)"
         }
     }
 
@@ -124,6 +128,7 @@ enum TranscriptRow: Identifiable {
         case let .turnEnd(seq, _, _, _): return seq
         case let .forkedFrom(seq, _): return seq
         case let .forkPoint(seq, _, _): return seq
+        case let .agentChanged(seq, _, _): return seq
         }
     }
 }
@@ -285,6 +290,12 @@ func editablePromptSeqs(session: SessionInfo, events: [HostEvent]) -> Set<Int64>
     var dropped: Set<Int64> = []
     var startedAt: [Int64: Int64] = [:]
     var cursors: [Int64] = []
+    // The newest handoff to another agent: what is older was said to an
+    // agent whose conversation this one cannot rewind. Its cursors don't
+    // count, and a message from before it (or the first after it) is
+    // answered afresh, with the host's brief of what came before. As the
+    // host decides.
+    let seam = active.last(where: { $0.type == EventKind.agentChanged })?.seq ?? 0
     for e in active {
         let p = e.payload
         switch e.type {
@@ -295,7 +306,7 @@ func editablePromptSeqs(session: SessionInfo, events: [HostEvent]) -> Set<Int64>
                 startedAt[seq] = e.seq
             }
         case EventKind.sessionCursor:
-            if p["can_fork"].bool == true,
+            if p["can_fork"].bool == true, e.seq >= seam,
                let cid = p["cursor_id"].string, !cid.isEmpty {
                 cursors.append(p["cutoff_seq"].int ?? e.seq)
             }
@@ -317,6 +328,10 @@ func editablePromptSeqs(session: SessionInfo, events: [HostEvent]) -> Set<Int64>
     for item in startedPrompts {
         let hasEarlier = startedPrompts.contains { $0.seq != item.seq && $0.start < item.start }
         if !hasEarlier && session.forkedFrom == nil {
+            editable.insert(item.seq)
+            continue
+        }
+        if seam > 0, !startedPrompts.contains(where: { $0.seq != item.seq && $0.start > seam && $0.start < item.start }) {
             editable.insert(item.seq)
             continue
         }
@@ -553,6 +568,12 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
                 host: p["host"].string ?? "?",
                 port: p["port"].int,
                 reason: p["reason"].string ?? ""
+            ))
+        case EventKind.agentChanged:
+            rows.append(.agentChanged(
+                seq: e.seq,
+                to: p["to"]["name"].string ?? "another agent",
+                from: p["from"]["name"].string
             ))
         case EventKind.sessionState:
             if let origin = p["forked_from"].decode(SessionForkOrigin.self) {

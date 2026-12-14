@@ -115,6 +115,8 @@ pub enum Menu {
     Row(String, f32, f32),
     /// A sidebar section's context menu (its workspace), at a window point.
     Section(String, f32, f32),
+    /// The logins the open session can be carried on with (`session.handoff`).
+    Handoff,
     /// The composer's model popover: model, effort and fast mode.
     Model,
     /// The composer's approval-mode menu: Ask, Ask less, Run everything.
@@ -1512,6 +1514,46 @@ impl App {
     }
 
     /// The host can fork sessions (protocol 28).
+    /// `session.handoff` (protocol 35).
+    pub fn host_can_handoff(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 35)
+    }
+
+    /// The logins `x` could be carried on with: every one but its own. Those that are not
+    /// installed or signed in are listed too, saying so.
+    pub fn handoff_logins(&self, x: &Session) -> Vec<AgentStatus> {
+        let own = x.profile_id.clone().unwrap_or_else(|| x.agent.as_str().to_string());
+        let agents = self.info.as_ref().map(|i| i.agents.clone()).unwrap_or_default();
+        agents.into_iter().filter(|a| login_key(a) != own).collect()
+    }
+
+    /// Whether `x` can be handed to another agent now: no turn is running (the host
+    /// refuses to cut one short), and there is a login to hand it to. An ended or failed
+    /// session can: the handoff starts it again.
+    pub fn can_handoff(&self, x: &Session) -> bool {
+        self.host_can_handoff()
+            && matches!(x.state, SessionState::Idle | SessionState::Ended | SessionState::Failed)
+            && x.archived_at.is_none()
+            && !self.archiving.contains(&x.session_id)
+            && self.handoff_logins(x).iter().any(|a| a.available)
+    }
+
+    /// Carry session `id` on with `login`: the same session, files and waiting messages,
+    /// with that agent in a conversation of its own. The host's `session.changed` shows it
+    /// starting; its first message goes out behind the host's brief of what came before.
+    pub fn handoff_session(&mut self, id: &str, login: &AgentStatus) {
+        let Some(x) = self.session(id) else { return };
+        if !self.can_handoff(x) || !login.available {
+            return;
+        }
+        self.act(
+            &format!("Continue with {}", login.label()),
+            m::SESSION_HANDOFF,
+            json!({"session_id": id, "agent": login.agent, "profile_id": login.profile_id}),
+            Refresh::None,
+        );
+    }
+
     pub fn host_can_fork(&self) -> bool {
         self.info.as_ref().is_some_and(|i| i.protocol_version >= 28)
     }

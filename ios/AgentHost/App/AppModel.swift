@@ -1315,6 +1315,55 @@ final class AppModel: ObservableObject {
         await subscribe(sessionId)
     }
 
+    /// The logins a session could be carried on with: every one of the
+    /// host's but its own. Those that cannot take over (not installed, not
+    /// signed in) are among them, to be shown greyed.
+    func handoffLogins(_ s: SessionInfo) -> [AgentStatusInfo] {
+        let own = s.profileId ?? s.agent
+        return (hostInfo?.agents ?? []).filter { $0.id != own }
+    }
+
+    /// Whether a session can be handed to another agent now (protocol 35):
+    /// no turn is running (the host refuses to cut one short) and a login
+    /// is there to take it. An ended or failed session can: the handoff
+    /// starts it again.
+    func canHandoff(_ s: SessionInfo) -> Bool {
+        guard !s.isArchived,
+              s.state == SessionStateName.idle || SessionStateName.isTerminal(s.state),
+              handoffLogins(s).contains(where: { $0.available })
+        else { return false }
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.handoffProtocolVersion
+    }
+
+    /// Carry a session on with another login: the same session, files and
+    /// waiting messages, with that agent in a conversation of its own. The
+    /// host tells it what came before with its first message.
+    func handoff(_ sessionId: String, to login: AgentStatusInfo) async throws {
+        #if DEBUG
+        if isDemo, var s = session(sessionId) {
+            s.agent = login.agent
+            s.profileId = login.profileName == nil ? nil : login.profileId
+            s.state = SessionStateName.idle
+            s.stateReason = nil
+            upsert(s)
+            return
+        }
+        #endif
+        var params: [String: Any] = ["session_id": sessionId, "agent": login.agent]
+        if let pid = login.profileId { params["profile_id"] = pid }
+        let s: SessionInfo = try await call(RPC.sessionHandoff, params)
+        upsert(s)
+        // An ended session that was only read is followed again, as on resume.
+        watched.insert(sessionId)
+        if transcripts[sessionId] == nil {
+            transcripts[sessionId] = Transcript(sessionId: sessionId)
+        }
+        await subscribe(sessionId)
+    }
+
     /// Whether a session can be forked into a new standalone session (protocol 28):
     /// its agent supports `session/fork`, it has a conversation, and no turn is running.
     func canFork(_ s: SessionInfo) -> Bool {
@@ -1665,7 +1714,7 @@ final class AppModel: ObservableObject {
         }
         dirtyTranscripts.insert(e.sessionId)
         switch e.type {
-        case EventKind.agentMessage, EventKind.agentThought, EventKind.toolCall, EventKind.turnEnd, EventKind.sessionRewound:
+        case EventKind.agentMessage, EventKind.agentThought, EventKind.toolCall, EventKind.turnEnd, EventKind.sessionRewound, EventKind.agentChanged:
             streaming[e.sessionId] = nil
         case EventKind.sideMessage, EventKind.sideEnd:
             if let sid = e.payload["side_id"].string { sideStreaming[sid] = nil }

@@ -144,6 +144,15 @@ struct EditPlan {
     cutoff_seq: i64,
     rewind: RewindKind,
     file_checkpoint: Option<(String, String)>,
+    /// The rewound conversation is a new one that lacks what the log says
+    /// up to this seq (it was said to another agent, before a handoff): the
+    /// agent is told of it with the edited message (see [`crate::handoff`]).
+    brief_upto: Option<i64>,
+    /// The handoff the rewind hides (`agent.changed` events after the
+    /// cutoff), as one from the first of those agents to the one the session
+    /// has now: said again after the rewind, so the log still shows whose
+    /// answers follow.
+    hidden_handoff: Option<Value>,
 }
 
 /// Determine whether `prompt_seq` in `session` can be edited in-place and how
@@ -260,11 +269,45 @@ fn resolve_edit_plan(
         .iter()
         .any(|&(p, start)| p != prompt_seq && start < target_turn_start);
 
+    // The newest handoff (`agent.changed`): what is older was said to
+    // another agent, whose conversation this one cannot rewind into.
+    let seam = crate::handoff::seam(&active).unwrap_or(0);
+    let hidden: Vec<&&Event> = active
+        .iter()
+        .filter(|e| e.kind == EventType::AgentChanged && e.seq > cutoff_seq)
+        .collect();
+    let hidden_handoff = match (hidden.first(), hidden.last()) {
+        (Some(first), Some(last)) => Some(json!({
+            "from": first.payload["from"],
+            "to": last.payload["to"],
+            "device": last.payload["device"],
+        })),
+        _ => None,
+    };
+    // A message this agent answered after an earlier one of its own.
+    let earlier_with_this_agent = started_prompts
+        .iter()
+        .any(|&(p, start)| p != prompt_seq && start > seam && start < target_turn_start);
+
     if !has_earlier_prompt && session.forked_from.is_none() {
         return Ok(Ok(EditPlan {
             cutoff_seq,
             rewind: RewindKind::FreshSession,
             file_checkpoint: turn_file_cp,
+            brief_upto: None,
+            hidden_handoff,
+        }));
+    }
+    if seam > 0 && !earlier_with_this_agent {
+        // The message is from before the handoff, or the first after it:
+        // what precedes it is not in a conversation of this agent's (its own
+        // began with the brief). It starts afresh, told what came before.
+        return Ok(Ok(EditPlan {
+            cutoff_seq,
+            rewind: RewindKind::FreshSession,
+            file_checkpoint: turn_file_cp,
+            brief_upto: Some(cutoff_seq),
+            hidden_handoff,
         }));
     }
 
@@ -280,6 +323,10 @@ fn resolve_edit_plan(
     let mut best: Option<(i64, crate::store::SessionCheckpoint)> = None;
     for e in active.iter().rev() {
         if e.kind != EventType::SessionCursor || e.payload["can_fork"] != true {
+            continue;
+        }
+        // Another agent's cursor: not one this agent can fork from.
+        if e.seq < seam {
             continue;
         }
         let Some(cid) = e.payload["cursor_id"].as_str().filter(|s| !s.is_empty()) else {
@@ -322,6 +369,8 @@ fn resolve_edit_plan(
             source_acp_id,
         },
         file_checkpoint,
+        brief_upto: None,
+        hidden_handoff,
     }))
 }
 
@@ -343,7 +392,12 @@ pub struct SessionManager {
     started_at: std::time::SystemTime,
     /// Folders several sessions' sandboxes share.
     folders: Arc<sandbox::SharedFolders>,
+    /// Sessions being handed to another agent right now: one at a time each.
+    handing_over: Mutex<std::collections::HashSet<String>>,
 }
+
+/// How long `session.handoff` waits for the session's agent to stop.
+const HANDOFF_STOP_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long `session.set_config` and `session.side_ask` wait for the actor.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -353,6 +407,10 @@ enum StartMode {
     New,
     Resume,
     Fork(Box<ForkStart>),
+    /// A session that was handed to another agent (`session.handoff`): a
+    /// new conversation in a session that has its files and waiting
+    /// messages already.
+    Handoff,
 }
 
 struct ForkStart {
@@ -373,6 +431,7 @@ impl SessionManager {
             live: Mutex::new(HashMap::new()),
             started_at: std::time::SystemTime::now(),
             folders: Arc::new(sandbox::SharedFolders::default()),
+            handing_over: Mutex::new(Default::default()),
         })
     }
 
@@ -425,6 +484,32 @@ impl SessionManager {
         self.create_inner(p, Some("automation"), Some(automation_id)).await
     }
 
+    /// The profile a client names for `agent`. The agent's own name (or
+    /// none) stands for its default login: `None`.
+    fn profile_of(&self, agent: AgentKind, profile_id: Option<&str>) -> Result<Option<AgentProfile>, RpcError> {
+        match profile_id {
+            None => Ok(None),
+            Some(id) if id == agent.as_str() => Ok(None),
+            Some(id) => {
+                let prof = self
+                    .ctx
+                    .store
+                    .profile_get(id)
+                    .map_err(|e| RpcError::internal(e.to_string()))?
+                    .ok_or_else(|| RpcError::not_found(format!("no agent profile {id}")))?;
+                if prof.agent != agent {
+                    return Err(RpcError::invalid_params(format!(
+                        "profile {} ({}) is not a {} profile",
+                        prof.name,
+                        prof.agent.display_name(),
+                        agent.display_name()
+                    )));
+                }
+                Ok(Some(prof))
+            }
+        }
+    }
+
     async fn create_inner(
         self: &Arc<Self>,
         p: SessionCreateParams,
@@ -446,28 +531,7 @@ impl SessionManager {
                 "the fake agent is not enabled on this host",
             ));
         }
-        // The agent's own name stands for its default login.
-        let profile_id = match p.profile_id.as_deref() {
-            None => None,
-            Some(id) if id == p.agent.as_str() => None,
-            Some(id) => {
-                let prof = self
-                    .ctx
-                    .store
-                    .profile_get(id)
-                    .map_err(|e| RpcError::internal(e.to_string()))?
-                    .ok_or_else(|| RpcError::not_found(format!("no agent profile {id}")))?;
-                if prof.agent != p.agent {
-                    return Err(RpcError::invalid_params(format!(
-                        "profile {} ({}) is not a {} profile",
-                        prof.name,
-                        prof.agent.display_name(),
-                        p.agent.display_name()
-                    )));
-                }
-                Some(prof.profile_id)
-            }
-        };
+        let profile_id = self.profile_of(p.agent, p.profile_id.as_deref())?.map(|prof| prof.profile_id);
         let session_id = crate::util::new_id("ses");
         // Quick tasks each have a folder of their own already.
         let worktree = if ws.kind == WorkspaceKind::Scratch {
@@ -633,6 +697,23 @@ impl SessionManager {
             .map_err(|e| RpcError::internal(e.to_string()))?
             .ok_or_else(|| RpcError::invalid_state("the session's workspace was removed"))?;
 
+        // After a handoff the conversation to fork is the new agent's: it
+        // has to exist, and it does not reach back past the handoff.
+        if self.ctx.store.session_brief_seq(&parent.session_id).ok().flatten().is_some() {
+            return Err(RpcError::invalid_state(format!(
+                "{} has not answered in this session yet; send it a message before forking",
+                parent.agent.display_name()
+            )));
+        }
+        let seam = {
+            let events = self
+                .ctx
+                .store
+                .events_after(&parent.session_id, 0, usize::MAX)
+                .map_err(|e| RpcError::internal(e.to_string()))?;
+            crate::handoff::seam(&agenthost_proto::active_events(&events)).unwrap_or(0)
+        };
+
         let (cutoff_seq, checkpoint_pair, fork_parent_acp_id) = match p.cursor_id.as_deref() {
             Some(cid) => {
                 let cp = self
@@ -645,6 +726,11 @@ impl SessionManager {
                 if p.files == ForkFilesMode::Checkpoint && pair.is_none() {
                     return Err(RpcError::invalid_state(
                         "no file checkpoint is available for that message",
+                    ));
+                }
+                if cp.cutoff_seq < seam {
+                    return Err(RpcError::invalid_state(
+                        "that message was answered by another agent, before the session was handed over; fork from a later message",
                     ));
                 }
                 let src_acp = cp.acp_session_id.unwrap_or(parent_acp_id);
@@ -900,7 +986,12 @@ impl SessionManager {
                 "the session is still finishing; try again in a moment",
             ));
         }
-        if s.acp_session_id.is_none() {
+        // Handed to an agent that then could not start (it was signed out,
+        // say): there is no conversation of its own to load, but the host
+        // still owes it the brief of the old one, so it starts as it would have.
+        let owed_brief = s.acp_session_id.is_none()
+            && self.ctx.store.session_brief_seq(session_id).ok().flatten().is_some();
+        if s.acp_session_id.is_none() && !owed_brief {
             return Err(RpcError::invalid_state(
                 "the session stopped before its agent started, so there is no conversation to resume; start a new session",
             ));
@@ -920,7 +1011,141 @@ impl SessionManager {
             .ctx
             .set_state(session_id, SessionState::Starting, Some("resuming"), None)
             .map_err(|e| RpcError::invalid_state(e.to_string()))?;
-        self.spawn_actor(s.clone(), ws, StartMode::Resume);
+        let mode = if owed_brief { StartMode::Handoff } else { StartMode::Resume };
+        self.spawn_actor(s.clone(), ws, mode);
+        Ok(s)
+    }
+
+    /// How a login is named to people: "Claude Code", "Claude Code · Work".
+    fn login_name(agent: AgentKind, profile: Option<&AgentProfile>) -> String {
+        match profile {
+            Some(p) => format!("{} · {}", agent.display_name(), p.name),
+            None => agent.display_name().to_string(),
+        }
+    }
+
+    /// `session.handoff`: carry the session on with another agent, or
+    /// another login of its agent. The session stays what it is (its files,
+    /// branch, waiting messages, approval mode and log); its agent is
+    /// stopped and the new one starts a conversation of its own, which the
+    /// host opens with a brief of what came before (see [`crate::handoff`]).
+    ///
+    /// Not while a turn runs: stopping it is the user's to do, since what it
+    /// was changing is left half done. An ended or failed session is started
+    /// again by this, which is the way out for one whose agent can no longer
+    /// run (signed out, out of quota).
+    pub async fn handoff(self: &Arc<Self>, p: SessionHandoffParams, origin: &str) -> Result<Session, RpcError> {
+        let internal = |e: anyhow::Error| RpcError::internal(e.to_string());
+        let sid = p.session_id.as_str();
+        let s = self.get(sid)?;
+        if p.agent == AgentKind::Fake && !self.ctx.cfg.enable_fake_agent {
+            return Err(RpcError::new(jsonrpc::codes::UNAVAILABLE, "the fake agent is not enabled on this host"));
+        }
+        let profile = self.profile_of(p.agent, p.profile_id.as_deref())?;
+        let profile_id = profile.as_ref().map(|x| x.profile_id.clone());
+        let to_name = Self::login_name(p.agent, profile.as_ref());
+        if s.agent == p.agent && s.profile_id == profile_id {
+            return Err(RpcError::invalid_state(format!("the session already runs with {to_name}")));
+        }
+        match s.state {
+            SessionState::Created | SessionState::Starting => {
+                return Err(RpcError::invalid_state("the session is still starting; try again in a moment"))
+            }
+            SessionState::Running | SessionState::WaitingApproval => {
+                return Err(RpcError::invalid_state(
+                    "stop the current turn before handing the session to another agent",
+                ))
+            }
+            SessionState::Idle | SessionState::Ended | SessionState::Failed => {}
+        }
+        // The agent to be: one that cannot start would only fail the session.
+        let mut status = agents::status_for(p.agent, profile.as_ref(), &self.ctx.cfg);
+        self.ctx.models.adjust_status(&mut status);
+        if !status.installed || (status.problem.is_some() && status.logged_in) {
+            let why = status.problem.clone().unwrap_or_else(|| "it is not installed".into());
+            return Err(RpcError::new(jsonrpc::codes::UNAVAILABLE, format!("{to_name} cannot take over: {why}")));
+        }
+        if !status.logged_in {
+            return Err(RpcError::new(
+                jsonrpc::codes::UNAVAILABLE,
+                format!("{to_name} is not signed in; sign it in, then hand the session over"),
+            ));
+        }
+        let ws = self
+            .ctx
+            .store
+            .workspace_get(&s.workspace_id)
+            .map_err(internal)?
+            .ok_or_else(|| RpcError::invalid_state("the session's workspace was removed"))?;
+
+        // One handoff of a session at a time.
+        struct Handing<'a>(&'a SessionManager, &'a str);
+        impl Drop for Handing<'_> {
+            fn drop(&mut self) {
+                self.0.handing_over.lock().unwrap().remove(self.1);
+            }
+        }
+        if !self.handing_over.lock().unwrap().insert(sid.to_string()) {
+            return Err(RpcError::invalid_state("the session is being handed over already"));
+        }
+        let _handing = Handing(self, sid);
+
+        if s.archived_at.is_some() {
+            self.set_archived(sid, false).await?;
+        }
+        // Stop the agent it has. The actor leaves the session's state alone,
+        // as when the host stops.
+        if let Some(h) = self.handle(sid) {
+            if s.state.is_terminal() {
+                return Err(RpcError::invalid_state("the session is still finishing; try again in a moment"));
+            }
+            h.send(Cmd::Shutdown);
+            let deadline = Instant::now() + HANDOFF_STOP_TIMEOUT;
+            while self.handle(sid).is_some() {
+                if Instant::now() >= deadline {
+                    return Err(RpcError::new(
+                        jsonrpc::codes::UNAVAILABLE,
+                        format!("{} did not stop in time; try again", s.agent.display_name()),
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        // As it is now: a waiting message may have started a turn just as
+        // the agent was told to stop, and that turn went with it.
+        let s = self.get(sid)?;
+        if matches!(s.state, SessionState::Running | SessionState::WaitingApproval) {
+            let _ = self.ctx.append(
+                sid,
+                EventType::TurnEnd,
+                json!({"stop_reason": "interrupted", "host_reason": "the session was handed to another agent during the turn"}),
+            );
+        }
+        let old_profile = match s.profile_id.as_deref() {
+            Some(id) => self.ctx.store.profile_get(id).ok().flatten(),
+            None => None,
+        };
+        let from = json!({
+            "agent": s.agent,
+            "profile_id": s.profile_id,
+            "name": Self::login_name(s.agent, old_profile.as_ref()),
+        });
+        let to = json!({"agent": p.agent, "profile_id": profile_id, "name": to_name});
+        self.ctx.store.session_handoff(sid, p.agent, profile_id.as_deref()).map_err(internal)?;
+        let ev = self
+            .ctx
+            .append(sid, EventType::AgentChanged, json!({"from": from, "to": to, "device": origin}))
+            .map_err(internal)?;
+        // Everything up to here was said to another agent: the new one is
+        // told of it with its first message.
+        self.ctx.store.session_set_brief_seq(sid, Some(ev.seq)).map_err(internal)?;
+        self.ctx.audit.log("session.handoff", json!({"session_id": sid, "from": from, "to": to, "by": origin}));
+        // `starting` here, as for a resume: whoever asked sees it at once.
+        let s = self
+            .ctx
+            .set_state(sid, SessionState::Starting, Some("handing over"), None)
+            .map_err(|e| RpcError::invalid_state(e.to_string()))?;
+        self.spawn_actor(s.clone(), ws, StartMode::Handoff);
         Ok(s)
     }
 
@@ -1808,6 +2033,9 @@ struct Actor {
     turn_cost_usd: Option<f64>,
     /// An in-place prompt edit waiting for an active turn to cancel before rewinding.
     pending_edit: Option<PendingEdit>,
+    /// The active turn began with the brief of a conversation this agent
+    /// did not have (`sessions.brief_seq`); owed until the turn gets through.
+    brief_sent: bool,
 }
 
 /// Asking the agent for a title, in a conversation of its own that no client
@@ -1944,6 +2172,7 @@ impl Actor {
             turn_context_size: None,
             turn_cost_usd: None,
             pending_edit: None,
+            brief_sent: false,
         }
     }
 
@@ -1982,8 +2211,9 @@ impl Actor {
     }
 
     /// After a restart: the prompts that were waiting wait again, held back
-    /// until the user says to send them (what they follow did not finish).
-    fn load_queue(&mut self) {
+    /// (`hold`) until the user says to send them (what they follow did not
+    /// finish). Without `hold` they are held back only if they already were.
+    fn load_queue(&mut self, hold: bool) {
         let waiting = match self.ctx.store.queued_prompts(&self.session.session_id) {
             Ok(w) => w,
             Err(e) => {
@@ -2002,7 +2232,9 @@ impl Actor {
             });
         }
         self.paused = self.session.queue_paused;
-        self.set_paused(!self.queue.is_empty());
+        if hold || self.queue.is_empty() {
+            self.set_paused(!self.queue.is_empty());
+        }
     }
 
     fn set_paused(&mut self, paused: bool) {
@@ -2082,8 +2314,13 @@ impl Actor {
 
     async fn run(mut self, mode: StartMode) {
         let resume = matches!(mode, StartMode::Resume);
+        if matches!(mode, StartMode::Handoff) {
+            // What waited for the old agent waits for the new one, held back
+            // or not as it was.
+            self.load_queue(false);
+        }
         if resume {
-            self.load_queue();
+            self.load_queue(true);
             // A log an older host left with a message whose fate a rewind hid.
             if self.ctx.store.has_event(&self.session.session_id, EventType::SessionRewound).unwrap_or(false) {
                 self.close_hidden_fates();
@@ -2238,6 +2475,7 @@ impl Actor {
             StartMode::New => "starting",
             StartMode::Resume => "resuming",
             StartMode::Fork(_) => "forking",
+            StartMode::Handoff => "handing over",
         };
         self.set_state(SessionState::Starting, Some(start_reason), None);
 
@@ -2307,6 +2545,16 @@ impl Actor {
                     crate::worktree::ensure(&self.repo_path, &wt)
                         .await
                         .map_err(|e| StartFailure::new(format!("{e:#}"), Value::Null))?;
+                }
+                StartMode::Handoff => {
+                    // As for a resume. A session whose first agent never
+                    // started has no worktree yet, nor a branch to bring one
+                    // back from: it gets the one it was promised.
+                    if let Err(gone) = crate::worktree::ensure(&self.repo_path, &wt).await {
+                        crate::worktree::add(&self.repo_path, &wt)
+                            .await
+                            .map_err(|e| StartFailure::new(format!("{gone:#}; and making it anew: {e:#}"), Value::Null))?;
+                    }
                 }
                 StartMode::Fork(f) => {
                     let parent_wt = f
@@ -2611,7 +2859,7 @@ impl Actor {
                     self.set_config_options(opts);
                 }
             }
-            StartMode::New => {
+            StartMode::New | StartMode::Handoff => {
                 let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
                 if let Some(m) = &self.spec.session_meta {
                     params["_meta"] = m.clone();
@@ -2633,7 +2881,7 @@ impl Actor {
             }
         }
         self.apply_session_mode().await?;
-        if matches!(mode, StartMode::New) {
+        if matches!(mode, StartMode::New | StartMode::Handoff) {
             self.apply_remembered_config().await;
         }
         self.set_state(
@@ -3533,9 +3781,19 @@ impl Actor {
         }
         if is_fresh {
             self.memory_due = true;
-            self.title_asked = false;
-            self.title_ask = None;
-            let _ = self.ctx.store.session_clear_auto_title(&sid);
+            // A session that begins again is named again; one that only
+            // lost a conversation another agent had keeps its name.
+            if plan.brief_upto.is_none() {
+                self.title_asked = false;
+                self.title_ask = None;
+                let _ = self.ctx.store.session_clear_auto_title(&sid);
+            }
+            // What the new conversation is owed of the log, if anything
+            // (a brief owed since a handoff is replaced by this one).
+            self.brief_sent = false;
+            if let Err(e) = self.ctx.store.session_set_brief_seq(&sid, plan.brief_upto) {
+                tracing::warn!(session = %sid, "note the brief owed after the rewind: {e:#}");
+            }
         }
 
         let mut restored_files = false;
@@ -3573,6 +3831,10 @@ impl Actor {
                 "restored_files": restored_files,
             }),
         );
+        // The rewind hid the handoff: the log says again whose answers follow.
+        if let Some(h) = &plan.hidden_handoff {
+            self.append(EventType::AgentChanged, h.clone());
+        }
         // Editing stops what was going on, as Stop does: nothing that waited
         // is sent. That includes a message recorded while the agent was being
         // rewound, which this actor has not been handed yet (it is skipped
@@ -3626,7 +3888,7 @@ impl Actor {
             }
         }
         self.ctx.bus.publish(BusMsg::Event(ev));
-        if is_fresh {
+        if is_fresh && plan.brief_upto.is_none() {
             let t = title::from_prompt(&edit.text).or_else(|| {
                 edit.attachments
                     .first()
@@ -3704,11 +3966,18 @@ impl Actor {
         let acp_id = self.session.acp_session_id.clone().unwrap_or_default();
         let conn = self.agent.as_ref().unwrap().conn.clone();
         let memory = if std::mem::take(&mut self.memory_due) { self.memory_block() } else { None };
+        let brief = self.handoff_brief().await;
         let mut prompt = self.prompt_blocks(q)?;
         let mut state_extra = json!({"prompt_seq": seq});
         if let Some((block, used)) = memory {
             prompt.insert(0, json!({"type": "text", "text": block}));
             state_extra["memory"] = serde_json::to_value(used).unwrap();
+        }
+        // First of all: what the session was about before this agent had it.
+        self.brief_sent = brief.is_some();
+        if let Some(block) = brief {
+            prompt.insert(0, json!({"type": "text", "text": block}));
+            state_extra["handoff_brief"] = json!(true);
         }
         let rx = conn
             .request(
@@ -3729,6 +3998,67 @@ impl Actor {
         self.host_cancel_reason = None;
         self.set_state(SessionState::Running, None, Some(state_extra));
         Ok(())
+    }
+
+    /// The brief of the conversation this agent did not have, when it is
+    /// owed one (see [`crate::handoff`]): the session was handed to it, or an
+    /// edit rewound to a message another agent answered. The whole of that
+    /// conversation is written beside the session's attachments for it.
+    async fn handoff_brief(&mut self) -> Option<String> {
+        let sid = self.session.session_id.clone();
+        let upto = self.ctx.store.session_brief_seq(&sid).ok().flatten()?;
+        let events = match self.ctx.store.events_after(&sid, 0, usize::MAX) {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::error!(session = %sid, "read events for the handoff brief: {e:#}");
+                return None;
+            }
+        };
+        let dir = Path::new(&self.workspace.path);
+        let changes = match &self.session.worktree {
+            Some(_) => crate::worktree::status_short(dir).await.ok(),
+            None => None,
+        };
+        let file = attach_dir(&self.temp_dir).join(crate::handoff::TRANSCRIPT_FILE);
+        let Some(brief) = crate::handoff::build(&events, upto, changes.as_deref(), Some(&file.to_string_lossy())) else {
+            // Nothing had been said: there is nothing to owe.
+            let _ = self.ctx.store.session_set_brief_seq(&sid, None);
+            return None;
+        };
+        let written = std::fs::create_dir_all(attach_dir(&self.temp_dir))
+            .and_then(|()| {
+                // The folder is the host's (see [`stage_attachment`]); a file
+                // from an earlier brief is replaced, not written through.
+                let _ = std::fs::remove_file(&file);
+                use std::os::unix::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .mode(0o600)
+                    .open(&file)
+            })
+            .and_then(|mut f| std::io::Write::write_all(&mut f, brief.transcript.as_bytes()));
+        let text = match written {
+            Ok(()) => brief.text,
+            Err(e) => {
+                tracing::warn!(session = %sid, "write the earlier conversation for the new agent: {e}");
+                // The brief without the file it would point to.
+                crate::handoff::build(&events, upto, changes.as_deref(), None)?.text
+            }
+        };
+        tracing::info!(session = %sid, upto, bytes = text.len(), "the turn starts with a brief of the earlier conversation");
+        Some(text)
+    }
+
+    /// The agent has the brief its turn began with: it answered, or at
+    /// least began to. (A turn that failed before that is briefed again.)
+    fn brief_got_through(&mut self) {
+        if std::mem::take(&mut self.brief_sent) {
+            if let Err(e) = self.ctx.store.session_set_brief_seq(&self.session.session_id, None) {
+                tracing::warn!(session = %self.session.session_id, "note that the brief was given: {e:#}");
+            }
+        }
     }
 
     /// The workspace's memory brief and topic index for the first turn, when
@@ -3842,6 +4172,11 @@ impl Actor {
         self.record_pending_calls();
         self.flush_all();
         self.cancel_deadline = None;
+        if r.is_ok() {
+            self.brief_got_through();
+        }
+        // A turn that failed with nothing said: the next one is briefed again.
+        self.brief_sent = false;
         let mut payload = match &r {
             Ok(v) => json!({
                 "stop_reason": v["stopReason"].as_str().unwrap_or("end_turn"),
@@ -4036,6 +4371,7 @@ impl Actor {
         match kind {
             "agent_message_chunk" => {
                 self.turn_had_output = true;
+                self.brief_got_through();
                 match parent {
                     Some(p) => self.stream_subagent(&p, &acp::content_text(&u["content"])),
                     None => self.stream(EventType::AgentMessage, &acp::content_text(&u["content"])),
@@ -4045,10 +4381,12 @@ impl Actor {
             "agent_thought_chunk" if parent.is_some() => {}
             "agent_thought_chunk" => {
                 self.turn_had_output = true;
+                self.brief_got_through();
                 self.stream(EventType::AgentThought, &acp::content_text(&u["content"]))
             }
             "tool_call" | "tool_call_update" => {
                 self.turn_had_output = true;
+                self.brief_got_through();
                 self.on_tool(kind == "tool_call", u).await
             }
             "cursor_update" => self.on_cursor_update(u).await,

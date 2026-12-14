@@ -110,7 +110,10 @@ pub use usage::*;
 /// 34: `usage.quotas` answers at once when asked with `progressive` and
 /// sends each login's limits as `usage.quota_changed` when they arrive;
 /// `ProviderQuota::refreshing` and `ProviderQuota::needs_sign_in`.
-pub const PROTOCOL_VERSION: u32 = 34;
+/// 35: a session can be handed to another agent or login in place
+/// (`session.handoff`, `agent.changed` events): same files, branch and
+/// queue, a new conversation that starts with the host's brief of the old one.
+pub const PROTOCOL_VERSION: u32 = 35;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

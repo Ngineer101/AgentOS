@@ -4,6 +4,7 @@
     "consolidate_threshold": 5,
     "error_confirmation_required": -32007,
     "event_types": {
+      "agent_changed": "agent.changed",
       "agent_file": "agent.file",
       "agent_message": "agent.message",
       "agent_thought": "agent.thought",
@@ -85,6 +86,7 @@
       "session_fork": "session.fork",
       "session_fork_preview": "session.fork_preview",
       "session_get": "session.get",
+      "session_handoff": "session.handoff",
       "session_list": "session.list",
       "session_prompt": "session.prompt",
       "session_prompt_remove": "session.prompt_remove",
@@ -111,7 +113,7 @@
       "session_delta": "session.delta",
       "usage_quota_changed": "usage.quota_changed"
     },
-    "protocol_version": 34,
+    "protocol_version": 35,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -406,7 +408,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 34,
+      "protocol_version": 35,
       "relay": {
         "configured": true,
         "connected": true,

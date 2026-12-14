@@ -543,6 +543,10 @@ impl Conn {
                 let r: SessionRef = params(p)?;
                 to_value(h.sessions.resume(&r.session_id).await?)
             }
+            m::SESSION_HANDOFF => {
+                let hp: SessionHandoffParams = params(p)?;
+                to_value(h.sessions.handoff(hp, &self.principal.label).await?)
+            }
             m::WORKSPACE_SET_DEFAULT_AGENT => {
                 let dp: WorkspaceDefaultAgentParams = params(p)?;
                 to_value(workspace_set_default_agent(&h, dp)?)

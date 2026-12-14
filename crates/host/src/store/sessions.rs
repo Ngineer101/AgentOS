@@ -353,6 +353,32 @@ impl Store {
         Ok(())
     }
 
+    /// Hand the session to another login (`session.handoff`): it has no
+    /// conversation with that agent yet, and what the old agent said of
+    /// itself (settings, commands, side questions) no longer holds.
+    pub fn session_handoff(&self, id: &str, agent: AgentKind, profile_id: Option<&str>) -> Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE sessions SET agent = ?2, profile_id = ?3, acp_session_id = NULL, config_options = '[]', commands = NULL, side_questions = 0
+             WHERE session_id = ?1",
+            params![id, enum_str(&agent), profile_id],
+        )? > 0)
+    }
+
+    /// The seq up to which the session's agent is owed a brief of the log
+    /// (see [`crate::handoff`]), if it is.
+    pub fn session_brief_seq(&self, id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .db()
+            .query_row("SELECT brief_seq FROM sessions WHERE session_id = ?1", params![id], |r| r.get::<_, Option<i64>>(0))
+            .optional()?
+            .flatten())
+    }
+
+    pub fn session_set_brief_seq(&self, id: &str, seq: Option<i64>) -> Result<()> {
+        self.db().execute("UPDATE sessions SET brief_seq = ?2 WHERE session_id = ?1", params![id, seq])?;
+        Ok(())
+    }
+
     /// Whether the session's waiting prompts are held back. Returns whether
     /// that changed.
     pub fn session_set_queue_paused(&self, session_id: &str, paused: bool) -> Result<bool> {

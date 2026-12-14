@@ -80,6 +80,8 @@ private struct SessionScreen: View {
     /// Over (ended, failed or archived) and able to start again where it stopped.
     private var canResume: Bool { session.map { model.canResume($0) } ?? false }
     private var canFork: Bool { session.map { model.canFork($0) } ?? false }
+    /// Between turns (or over), with another login to carry it on (protocol 35).
+    private var canHandoff: Bool { session.map { model.canHandoff($0) } ?? false }
     private var editablePrompts: Set<Int64> {
         guard model.hostSupportsPromptEdit, model.link.isOnline, let s = session else { return [] }
         return editablePromptSeqs(session: s, events: model.transcripts[sessionId]?.events ?? [])
@@ -265,6 +267,26 @@ private struct SessionScreen: View {
                             forkRequest = ForkRequest(sessionId: sessionId)
                         } label: {
                             Label("Fork Session", systemImage: "arrow.triangle.branch")
+                        }
+                        .disabled(!model.link.isOnline)
+                    }
+                    if canHandoff, let s = session {
+                        Menu {
+                            ForEach(model.handoffLogins(s)) { login in
+                                Button {
+                                    Task { await run { try await model.handoff(sessionId, to: login) } }
+                                } label: {
+                                    if login.available {
+                                        Text(login.label)
+                                    } else {
+                                        Text(login.label)
+                                        Text(login.problem.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "Not available")
+                                    }
+                                }
+                                .disabled(!login.available)
+                            }
+                        } label: {
+                            Label("Continue With", systemImage: "arrow.left.arrow.right")
                         }
                         .disabled(!model.link.isOnline)
                     }

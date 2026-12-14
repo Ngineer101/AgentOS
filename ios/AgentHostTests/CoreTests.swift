@@ -226,6 +226,36 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(replyTexts, ["reply 1", "good reply"])
     }
 
+    /// Where a session was handed to another agent (`agent.changed`,
+    /// protocol 35) the transcript has a row saying who carries it on.
+    func testHandoffShowsWhoCarriesTheSessionOn() {
+        let events: [HostEvent] = [
+            HostEvent(sessionId: "s", seq: 1, type: EventKind.prompt, payload: .object(["text": .string("turn 1"), "tracked": .bool(true)]), ts: 10),
+            HostEvent(sessionId: "s", seq: 2, type: EventKind.sessionState, payload: .object(["state": .string("running"), "prompt_seq": .number(1)]), ts: 15),
+            HostEvent(sessionId: "s", seq: 3, type: EventKind.agentMessage, payload: .object(["text": .string("reply 1")]), ts: 20),
+            HostEvent(sessionId: "s", seq: 4, type: EventKind.agentChanged, payload: .object([
+                "from": .object(["agent": .string("antigravity"), "name": .string("Antigravity CLI")]),
+                "to": .object(["agent": .string("claude"), "name": .string("Claude Code")]),
+                "device": .string("phone"),
+            ]), ts: 25),
+            HostEvent(sessionId: "s", seq: 5, type: EventKind.prompt, payload: .object(["text": .string("turn 2"), "tracked": .bool(true)]), ts: 30),
+            HostEvent(sessionId: "s", seq: 6, type: EventKind.sessionState, payload: .object(["state": .string("running"), "prompt_seq": .number(5)]), ts: 35),
+            HostEvent(sessionId: "s", seq: 7, type: EventKind.agentMessage, payload: .object(["text": .string("reply 2")]), ts: 40),
+        ]
+        let rows = buildRows(events)
+        let seams = rows.compactMap { row -> (Int64, String, String?)? in
+            if case let .agentChanged(seq, to, from) = row { return (seq, to, from) }
+            return nil
+        }
+        XCTAssertEqual(seams.count, 1)
+        XCTAssertEqual(seams.first?.0, 4)
+        XCTAssertEqual(seams.first?.1, "Claude Code")
+        XCTAssertEqual(seams.first?.2, "Antigravity CLI")
+        // It sits between the old agent's reply and the next message.
+        let ids = rows.map(\.eventSeq)
+        XCTAssertEqual(ids, ids.sorted())
+    }
+
     func testQuotaFormattingHelpers() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let shortWin = QuotaWindowModel(

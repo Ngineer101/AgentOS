@@ -26,6 +26,13 @@ enum RPC {
     /// conversation (protocol 20); an archived one is unarchived first.
     static let sessionResume = "session.resume"
     static let resumeProtocolVersion: UInt32 = 20
+    /// Carry a session on with another agent or login (protocol 35):
+    /// `{session_id, agent, profile_id?}`, returns the session, starting.
+    /// Same files, branch and waiting messages; the new agent has a
+    /// conversation of its own and is told what came before. Refused while
+    /// a turn runs.
+    static let sessionHandoff = "session.handoff"
+    static let handoffProtocolVersion: UInt32 = 35
     /// Give a session a title of its own (`title` nil or blank clears it).
     static let sessionRename = "session.rename"
     /// `MAX_SESSION_TITLE` in `crates/proto`: the longest title, in characters.
@@ -127,6 +134,10 @@ enum EventKind {
     /// `{cutoff_seq, replaced_prompt_seq, restored_files}`: the session was
     /// rewound in-place to edit an earlier prompt (protocol 30).
     static let sessionRewound = "session.rewound"
+    /// `{from: {agent, profile_id?, name}, to: {agent, profile_id?, name},
+    /// device}`: the session was handed to another agent or login
+    /// (`session.handoff`, protocol 35). What follows is the new agent's.
+    static let agentChanged = "agent.changed"
 }
 
 /// `SessionState` values.
