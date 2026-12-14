@@ -175,7 +175,7 @@ section { padding: 84px 0; }
 .checks strong { color: var(--text-strong); font-weight: 600; }
 
 /* Setup steps */
-.steps { list-style: none; margin: 0; padding: 0; counter-reset: step; display: grid; gap: 16px; }
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: step; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .steps > li { counter-increment: step; padding: 26px 28px 28px; }
 
 .steps h3 { font-size: 21px; font-weight: 650; }
