@@ -15,5 +15,8 @@
   {"id": "huggingface", "name": "Hugging Face", "url": "https://huggingface.co/mcp"},
   {"id": "exa", "name": "Exa", "url": "https://mcp.exa.ai/mcp"},
   {"id": "microsoft-learn", "name": "Microsoft Learn", "icon": "microsoft", "url": "https://learn.microsoft.com/api/mcp"},
-  {"id": "aws-knowledge", "name": "AWS Knowledge", "icon": "aws", "url": "https://knowledge-mcp.global.api.aws"}
+  {"id": "aws-knowledge", "name": "AWS Knowledge", "icon": "aws", "url": "https://knowledge-mcp.global.api.aws"},
+  {"id": "bigquery", "name": "Google Cloud BigQuery", "url": "https://bigquery.googleapis.com/mcp"},
+  {"id": "excalidraw", "name": "Excalidraw", "url": "https://mcp.excalidraw.com/mcp"},
+  {"id": "mermaid", "name": "Mermaid Chart", "url": "https://chatgpt.mermaid.ai/anthropic/mcp"}
 ]

@@ -2591,6 +2591,91 @@
         }
       ]
     },
+    "bigquery": {
+      "name": "Google Cloud BigQuery",
+      "fetched": "2026-12-14",
+      "source": "http",
+      "url": "https://bigquery.googleapis.com/mcp",
+      "auth": false,
+      "note": null,
+      "instructions_known": true,
+      "tool_count": 9,
+      "bytes": 15247,
+      "tokens": 3596,
+      "description_bytes": 7649,
+      "schema_bytes": 6925,
+      "instructions_bytes": 60,
+      "instructions_tokens": 11,
+      "description_tokens": 1842,
+      "schema_prose_tokens": 952,
+      "schema_structure_tokens": 544,
+      "names_tokens": 87,
+      "tools": [
+        {
+          "name": "execute_sql_readonly",
+          "bytes": 5385,
+          "tokens": 1279,
+          "description_bytes": 3600,
+          "schema_bytes": 1646
+        },
+        {
+          "name": "execute_sql",
+          "bytes": 4349,
+          "tokens": 1072,
+          "description_bytes": 2586,
+          "schema_bytes": 1646
+        },
+        {
+          "name": "get_query_results",
+          "bytes": 1735,
+          "tokens": 413,
+          "description_bytes": 642,
+          "schema_bytes": 1022
+        },
+        {
+          "name": "list_table_ids",
+          "bytes": 839,
+          "tokens": 187,
+          "description_bytes": 151,
+          "schema_bytes": 629
+        },
+        {
+          "name": "list_dataset_ids",
+          "bytes": 761,
+          "tokens": 167,
+          "description_bytes": 168,
+          "schema_bytes": 532
+        },
+        {
+          "name": "cancel_job",
+          "bytes": 664,
+          "tokens": 156,
+          "description_bytes": 224,
+          "schema_bytes": 383
+        },
+        {
+          "name": "get_job",
+          "bytes": 593,
+          "tokens": 130,
+          "description_bytes": 142,
+          "schema_bytes": 398
+        },
+        {
+          "name": "get_table_info",
+          "bytes": 501,
+          "tokens": 107,
+          "description_bytes": 65,
+          "schema_bytes": 379
+        },
+        {
+          "name": "get_dataset_info",
+          "bytes": 420,
+          "tokens": 85,
+          "description_bytes": 71,
+          "schema_bytes": 290
+        }
+      ]
+    },
     "cloudflare": {
       "name": "Cloudflare",
       "fetched": "2026-12-13",
@@ -2906,6 +2991,63 @@
         }
       ]
     },
+    "excalidraw": {
+      "name": "Excalidraw",
+      "fetched": "2026-12-14",
+      "source": "http",
+      "url": "https://mcp.excalidraw.com/mcp",
+      "auth": false,
+      "note": null,
+      "instructions_known": true,
+      "tool_count": 5,
+      "bytes": 1512,
+      "tokens": 347,
+      "description_bytes": 434,
+      "schema_bytes": 793,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "description_tokens": 91,
+      "schema_prose_tokens": 45,
+      "schema_structure_tokens": 154,
+      "names_tokens": 58,
+      "tools": [
+        {
+          "name": "create_view",
+          "bytes": 520,
+          "tokens": 117,
+          "description_bytes": 158,
+          "schema_bytes": 306
+        },
+        {
+          "name": "export_to_excalidraw",
+          "bytes": 293,
+          "tokens": 70,
+          "description_bytes": 58,
+          "schema_bytes": 172
+        },
+        {
+          "name": "save_checkpoint",
+          "bytes": 256,
+          "tokens": 61,
+          "description_bytes": 41,
+          "schema_bytes": 157
+        },
+        {
+          "name": "read_me",
+          "bytes": 226,
+          "tokens": 49,
+          "description_bytes": 143,
+          "schema_bytes": 33
+        },
+        {
+          "name": "read_checkpoint",
+          "bytes": 217,
+          "tokens": 50,
+          "description_bytes": 34,
+          "schema_bytes": 125
+        }
+      ]
+    },
     "deepwiki": {
       "name": "DeepWiki",
       "fetched": "2026-12-13",
@@ -2982,6 +3124,35 @@
           "tokens": 54,
           "description_bytes": 66,
           "schema_bytes": 90
+        }
+      ]
+    },
+    "mermaid": {
+      "name": "Mermaid Chart",
+      "fetched": "2026-12-14",
+      "source": "http",
+      "url": "https://chatgpt.mermaid.ai/anthropic/mcp",
+      "auth": false,
+      "note": null,
+      "instructions_known": true,
+      "tool_count": 1,
+      "bytes": 674,
+      "tokens": 153,
+      "description_bytes": 304,
+      "schema_bytes": 285,
+      "instructions_bytes": 0,
+      "instructions_tokens": 0,
+      "description_tokens": 68,
+      "schema_prose_tokens": 19,
+      "schema_structure_tokens": 45,
+      "names_tokens": 13,
+      "tools": [
+        {
+          "name": "validate_and_render_mermaid_diagram",
+          "bytes": 674,
+          "tokens": 153,
+          "description_bytes": 304,
+          "schema_bytes": 285
         }
       ]
     }

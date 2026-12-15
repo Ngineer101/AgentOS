@@ -1,0 +1,49 @@
+{
+  "id": "mermaid",
+  "name": "Mermaid Chart",
+  "fetched": "2026-12-14",
+  "source": "http",
+  "url": "https://chatgpt.mermaid.ai/anthropic/mcp",
+  "server_info": {
+    "name": "mermaid-claude-app",
+    "version": "1.0.0"
+  },
+  "protocol_version": "2025-06-18",
+  "instructions": null,
+  "tools": [
+    {
+      "name": "validate_and_render_mermaid_diagram",
+      "title": "Render Mermaid diagram to UI Widget",
+      "description": "\nUse this tool to output a Mermaid diagram:\n- The tool will validate the diagram syntax and render it to a UI widget.\n- The widget will contain the diagram code, a \"Copy Code\" button, and a rendered diagram.\n- If the diagram is invalid, the widget will give user a link to repair the diagram in Mermaid.\n",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "diagramCode": {
+            "type": "string",
+            "description": "The Mermaid diagram code to validate and render"
+          },
+          "title": {
+            "description": "Optional title for the diagram",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagramCode"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "idempotentHint": true,
+        "destructiveHint": false
+      },
+      "_meta": {
+        "ui": {
+          "resourceUri": "ui://widget/claude-e9f9.html"
+        },
+        "ui/resourceUri": "ui://widget/claude-e9f9.html"
+      }
+    }
+  ]
+}
