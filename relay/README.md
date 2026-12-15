@@ -48,18 +48,28 @@ hook ids, keys or tokens. Workers observability is turned off in
 
 ## Deploy to your own Cloudflare account
 
+The fastest way (from any installed host, including headless servers over SSH — no repo clone needed):
+
+```sh
+agenthost relay setup
+```
+
+`agenthost relay setup` downloads the pre-bundled Worker from GitHub Releases (or uses `./relay` when run inside a checkout), signs in via Wrangler v4's OAuth device flow (or uses `CLOUDFLARE_API_TOKEN` when set), deploys the Worker, points the running host at it via `relay.set` without restarting, and prints a pairing QR code and link. You can also manage the relay URL anytime with `agenthost relay set <url>`, `agenthost relay status`, `agenthost relay off`, or Settings → Devices → Relay on the host's desktop app.
+
+To deploy directly from this folder instead:
+
 ```sh
 cd relay
 npm ci
-npx wrangler login        # once, in a browser
+npx wrangler login        # once (add --device --browser=false over SSH)
 npx wrangler deploy
 ```
 
 Wrangler prints the URL, for example `https://agenthost-relay.<subdomain>.workers.dev`.
-The host's relay URL is the WebSocket form of it:
+Point the running host at it (the `https://` form is converted to `wss://` automatically):
 
-```
-wss://agenthost-relay.<subdomain>.workers.dev
+```sh
+agenthost relay set wss://agenthost-relay.<subdomain>.workers.dev
 ```
 
 (`wss://<name>.<subdomain>.workers.dev`, where `<name>` is `name` in

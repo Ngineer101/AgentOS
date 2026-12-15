@@ -66,6 +66,7 @@ dependencies = [
  "qrcode",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
 ]

@@ -16,6 +16,7 @@ use cmd::devices::DeviceCmd;
 use cmd::memory::MemoryCmd;
 use cmd::notes::NoteCmd;
 use cmd::push::PushCmd;
+use cmd::relay::RelayCmd;
 use cmd::screen::ScreenCmd;
 use cmd::sessions::SessionCmd;
 use cmd::skills::SkillCmd;
@@ -105,6 +106,9 @@ enum Cmd {
     /// Paired devices.
     #[command(subcommand, alias = "dev")]
     Device(DeviceCmd),
+    /// Remote-access relay: deploy on Cloudflare, set URL, or turn off.
+    #[command(subcommand)]
+    Relay(RelayCmd),
     /// Voice input: the local speech model.
     #[command(subcommand)]
     Voice(VoiceCmd),
@@ -303,6 +307,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Connector(cc) => cmd::connectors::run(&c, cc, json_out).await?,
         Cmd::Skill(sc) => cmd::skills::run(&c, sc, json_out).await?,
         Cmd::Device(d) => cmd::devices::run(&c, &mut notes, d, json_out).await?,
+        Cmd::Relay(r) => cmd::relay::run(&c, &mut notes, r, json_out).await?,
         Cmd::Raw { method, params } => {
             let p: Value = match params {
                 Some(s) => serde_json::from_str(&s)?,

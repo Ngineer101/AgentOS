@@ -177,14 +177,10 @@ it).
 
 ## Remote access
 
-Deploy `relay/` to your own Cloudflare account (see
-[relay/README.md](../relay/README.md)), start the host with
-`--relay-url wss://<your-relay>` (or install it with
-`scripts/install.sh --relay wss://<your-relay>`), then `agenthost device pair`
-shows a QR code.
+Run `agenthost relay setup` on the host to deploy the Cloudflare Worker relay to your own Cloudflare account (Workers Free plan is enough; uses OAuth device login so it works over headless SSH as well) and connect the host immediately. You can also set, change or clear the relay URL anytime without restarting the host (`agenthost relay set wss://<your-relay>`, `agenthost relay off`, or Settings → Devices → Relay on the host's desktop app), then run `agenthost device pair` to show a QR code and pairing link.
 
 To try it without Cloudflare: `agenthostd dev-relay` and
-`--relay-url ws://127.0.0.1:8787`; `agenthost remote pair '<qr payload>' --state phone.json`
+`agenthost relay set ws://127.0.0.1:8787` (or `--relay-url ws://127.0.0.1:8787`); `agenthost remote pair '<qr payload>' --state phone.json`
 pairs the CLI as a device, and `agenthost --remote phone.json …` runs any
 command through the relay. The desktop app pairs too: Settings → General →
 Connection → "Pair with a Remote Host…" (or the button on its offline
@@ -193,9 +189,9 @@ then on the laptop starts sessions and answers approvals through the relay —
 pairing once, reconnecting on its own, keeping its keys in `remote.json`
 (`$AGENTHOST_REMOTE` to choose the file, the same one the CLI's `--state`
 writes). A paired app gets no policy rights by design: workspaces,
-connectors, devices and webhook automations are read-only over the tunnel
-and stay managed from the host's own desktop. On a computer that only
-connects, `scripts/install.sh --desktop-only` installs the app without a host,
+connectors, skills, devices, relay settings and webhook automations are read-only over the tunnel
+and stay managed from the host's own desktop (or CLI over SSH). On a computer that only
+connects, install with `curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --desktop-only` (or `scripts/install.sh --desktop-only` from source) to get the app without a host,
 CLI or background service.
 
 ## Notifications

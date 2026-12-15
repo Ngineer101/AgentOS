@@ -72,7 +72,7 @@ pub(super) fn general(s: &App, t: &Theme) -> El {
                 t.status(if r.connected { t.ok } else { t.warn }, if r.connected { "Connected" } else { "Disconnected" }, !r.connected)
             },
         ),
-        form_row(t, "Address", None, t.mono(r.url.clone().unwrap_or_else(|| "Not configured: start the host with --relay-url to pair phones".into())).font(TextStyle::new(t.fs_mono, 400.0).mono()).color(t.text2)),
+        form_row(t, "Address", None, t.mono(r.url.clone().unwrap_or_else(|| "Not configured: set a relay under Devices or run agenthost relay setup".into())).font(TextStyle::new(t.fs_mono, 400.0).mono()).color(t.text2)),
     ];
     let relay_note = if s.link_remote {
         "This app is paired with the host through it"

@@ -8,6 +8,7 @@ there is no Worker code.
 | Path | What |
 | --- | --- |
 | `public/index.html` | Landing page: what it is, how it works, setup steps |
+| `public/install.sh` | One-command installer served at `/install.sh` (`--full`, `--server`, `--desktop-only`) |
 | `public/docs/` | Getting started, usage, remote access and iOS, security model |
 | `public/benchmarks/mcp-overhead/` | MCP tool-list benchmark. `index.html` is written by `benchmarks/mcp-overhead/build_page.py` from `results.json`; edit the script, not the page |
 | `public/styles.css` | The one stylesheet; colours follow the apps (see its first lines) |

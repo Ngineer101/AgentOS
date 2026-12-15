@@ -113,7 +113,9 @@ pub use usage::*;
 /// 35: a session can be handed to another agent or login in place
 /// (`session.handoff`, `agent.changed` events): same files, branch and
 /// queue, a new conversation that starts with the host's brief of the old one.
-pub const PROTOCOL_VERSION: u32 = 35;
+/// 36: runtime relay configuration (`relay.set`, admin only), persisted on the
+/// host so setting or changing the relay needs no restart or reinstall.
+pub const PROTOCOL_VERSION: u32 = 36;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

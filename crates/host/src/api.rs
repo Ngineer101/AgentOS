@@ -873,7 +873,8 @@ impl Conn {
             | m::DEVICE_PAIR_START
             | m::DEVICE_PAIR_CONFIRM
             | m::DEVICE_RENAME
-            | m::DEVICE_REVOKE => h.device_call(method, p).await,
+            | m::DEVICE_REVOKE
+            | m::RELAY_SET => h.device_call(method, p).await,
 
             _ => Err(RpcError::new(
                 codes::METHOD_NOT_FOUND,

@@ -91,6 +91,7 @@
 <h2 id="remote">Remote access and the relay</h2>
 <p>The host listens on no network port. Local clients use a Unix socket, and the host dials out to the relay. Phones and the host talk through the relay over end-to-end Noise tunnels (<code>XXpsk3</code> to pair, <code>IK</code> afterwards), so the relay forwards ciphertext it cannot read.</p>
 <p>The one exception is webhook ingress, which the relay seals to the host in memory as it arrives. So the owner of the Cloudflare account the relay runs on, which is you, could see webhook contents and nothing else.</p>
+<p>Configuring or disabling the relay (<code>relay.set</code>), like pairing and revoking devices, requires the local admin capability: paired phones and remote desktops cannot redirect or turn off the host's relay. Release archives installed by <code>install.sh</code> are built locally (never in GitHub Actions) and checked against <code>SHA256SUMS.txt</code> before extraction.</p>
 
 <h2 id="push">Push notifications</h2>
 <p>Notifications go from the host to the relay, which passes them to Apple. Their content is sealed with a key each phone gives the host (ChaCha20-Poly1305) and opened on the phone, so Apple and the relay see only a generic alert. The phone's notification token goes to the relay, never to the host.</p>

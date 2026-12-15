@@ -896,6 +896,9 @@ pub struct App {
     pub open_queue: Vec<String>,
     pub rename: TextEdit,
     pub renaming: Option<String>,
+    /// Inline editor for the host's relay URL in Settings → Devices (admin only).
+    pub relay_editing: bool,
+    pub relay_input: TextEdit,
     pub new_ws: Option<String>,
     /// The chosen login for a new session ([`login_key`]).
     pub new_agent: Option<String>,
@@ -1244,6 +1247,8 @@ pub fn init() -> App {
         open_queue: vec![],
         rename: TextEdit::new(""),
         renaming: None,
+        relay_editing: false,
+        relay_input: TextEdit::new(""),
         new_ws: None,
         new_agent: None,
         profile_agent: None,
@@ -2509,6 +2514,7 @@ impl App {
         self.pick_added = None;
         self.host_for = None;
         self.renaming = None;
+        self.relay_editing = false;
         self.session_rename = None;
         self.agent_open = None;
         self.confirm_delete_auto = None;
@@ -2531,6 +2537,41 @@ impl App {
         if select {
             self.pick_added = Some(path.to_string());
         }
+    }
+
+    /// Open the inline relay URL editor (admin only).
+    pub fn start_relay_edit(&mut self) {
+        if !self.admin {
+            return;
+        }
+        let current = self
+            .info
+            .as_ref()
+            .and_then(|i| i.relay.url.clone())
+            .unwrap_or_default();
+        self.relay_input = TextEdit::new(current);
+        self.relay_input.focused = true;
+        self.relay_editing = true;
+    }
+
+    /// Save the edited relay URL to the host (admin only).
+    pub fn save_relay(&mut self) {
+        if !self.admin {
+            return;
+        }
+        let trimmed = self.relay_input.text.trim().to_string();
+        let url = if trimmed.is_empty() { None } else { Some(trimmed) };
+        self.act("Update relay", m::RELAY_SET, json!({"url": url}), Refresh::HostInfo);
+        self.relay_editing = false;
+    }
+
+    /// Turn remote access off by clearing the relay URL (admin only).
+    pub fn clear_relay(&mut self) {
+        if !self.admin {
+            return;
+        }
+        self.act("Turn off relay", m::RELAY_SET, json!({"url": null}), Refresh::HostInfo);
+        self.relay_editing = false;
     }
 
     /// Add the profile from the host screen's form.
