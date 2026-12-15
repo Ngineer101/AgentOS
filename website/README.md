@@ -7,11 +7,11 @@ there is no Worker code.
 
 | Path | What |
 | --- | --- |
-| `public/index.html` | Landing page: what it is, how it works, setup steps |
+| `public/index.html` | Landing page: what it is, how it works, setup steps. The hero diagram is an inline copy of `assets/architecture.svg` without its title and background; change both together |
 | `public/docs/` | Getting started, usage, remote access and iOS, security model |
 | `public/benchmarks/mcp-overhead/` | MCP tool-list benchmark. `index.html` is written by `benchmarks/mcp-overhead/build_page.py` from `results.json`; edit the script, not the page |
 | `public/styles.css` | The one stylesheet; colours follow the apps (see its first lines) |
-| `public/site.js` | Copy buttons on code blocks |
+| `public/site.js` | Copy buttons on code blocks, scroll reveals, pausing the hero diagram off screen |
 | `public/img/` | Logo, agent marks and screenshots, copied from `assets/` and `docs/` |
 
 The docs pages are a shorter version of `README.md` and `docs/*.md`; when
