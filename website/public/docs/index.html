@@ -45,23 +45,27 @@
 <p class="note info">The commands and folders keep the project's earlier name: the CLI is <code>agenthost</code>, the host daemon is <code>agenthostd</code>, and settings start with <code>AGENTHOST_</code>.</p>
 <h2 id="prerequisites">Prerequisites</h2>
 <ul>
-  <li><a href="https://rustup.rs">Rust</a> 1.85 or newer, and Node 22 or newer.</li>
-  <li>The agent CLIs you want to use (Claude Code, Codex, OpenCode, Cursor, Antigravity), installed and logged in. AgentOS uses your existing logins and subscriptions.</li>
-  <li>On Linux: <code>bubblewrap</code>, <code>socat</code> and <code>ripgrep</code>.</li>
+  <li>For a host (<code>--full</code> or <code>--server</code>): Node 22 or newer, and the agent CLIs you want to use (Claude Code, Codex, OpenCode, Cursor, Antigravity), installed and logged in. AgentOS uses your existing logins and subscriptions.</li>
+  <li>On Linux: <code>bubblewrap</code>, <code>socat</code> and <code>ripgrep</code> (the installer checks for them and offers to install them, plus a persistent Ubuntu 24.04+ AppArmor user-namespace setting).</li>
+  <li>For a client laptop (<code>--desktop-only</code>): no Node, host daemon, or Rust toolchain needed for release installs.</li>
+  <li>Building from source instead of release binaries: <a href="https://rustup.rs">Rust</a> 1.85 or newer.</li>
 </ul>
-<p>On Ubuntu 24.04, unprivileged user namespaces must be allowed for bubblewrap:</p>
-<pre><code><span class="p">$ </span>sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0</code></pre>
 
 <h2 id="install">Install</h2>
+<p>Choose your mode explicitly (or run without a mode flag in an interactive terminal to choose from a prompt):</p>
+<pre><code><span class="c"># This computer (host daemon, CLI and desktop app)</span>
+<span class="p">$ </span>curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --full
+
+<span class="c"># Remote server (headless host daemon and CLI only; skips desktop &amp; screen-relay, enables systemd linger)</span>
+<span class="p">$ </span>curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --server
+
+<span class="c"># Client laptop (desktop app only, to pair with a remote host)</span>
+<span class="p">$ </span>curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --desktop-only</code></pre>
+<p>The installer verifies checksums from GitHub Releases, puts <code>agenthostd</code> and <code>agenthost</code> in <code>~/.local/bin</code>, installs the desktop app when requested, downloads the pinned agent adapters and sandbox runtime, starts the host at login (systemd user service on Linux or launch agent on macOS), and offers to deploy your Cloudflare relay right away.</p>
+<p>Prefer to build from source? Pass <code>--from-source</code>, or clone the repo directly:</p>
 <pre><code><span class="p">$ </span>git clone https://github.com/Ngineer101/AgentOS.git &amp;&amp; cd AgentOS
-<span class="p">$ </span>scripts/install.sh<span class="c">    # build and install the host, the CLI and the desktop app</span>
-<span class="p">$ </span>agenthost status<span class="c">    # sandbox health, agents, login state</span></code></pre>
-<p><code>scripts/install.sh</code> does three things:</p>
-<ul>
-  <li>puts <code>agenthostd</code> and <code>agenthost</code> in <code>~/.local/bin</code>, and installs the desktop app (<code>~/Applications/AgentOS.app</code> on macOS, a launcher entry on Linux);</li>
-  <li>downloads the pinned agent adapters and the sandbox runtime;</li>
-  <li>starts the host at login, as a systemd user service on Linux or a launch agent on macOS.</li>
-</ul>
+<span class="p">$ </span>scripts/install.sh<span class="c">            # --server for headless, --desktop-only for app only</span>
+<span class="p">$ </span>agenthost status<span class="c">              # sandbox health, agents, login state</span></code></pre>
 <p>If <code>~/.local/bin</code> is not on your <code>PATH</code>, add it to use the CLI.</p>
 
 <h3 id="antigravity">Antigravity</h3>
@@ -78,11 +82,15 @@
 <pre><code><span class="p">$ </span>agenthost run quick claude "What changed in the latest Rust release?"</code></pre>
 
 <h2 id="update">Update, restart, uninstall</h2>
-<pre><code><span class="p">$ </span>git pull &amp;&amp; scripts/install.sh<span class="c">    # rebuild, replace the binaries, restart the host</span>
-<span class="p">$ </span>scripts/install.sh --restart<span class="c">    # restart the host service only</span>
-<span class="p">$ </span>scripts/install.sh --desktop-only<span class="c">    # just the app, for a laptop that pairs with your host</span>
-<span class="p">$ </span>scripts/install.sh --uninstall<span class="c">    # remove the service, binaries and app; keeps your data</span></code></pre>
-<p class="note">Restarting the host stops running agent sessions. They resume where they can.</p>
+<p>Re-run the installer with your mode to upgrade to the latest release, or pass <code>--uninstall</code> to remove binaries, the app and the background service while keeping your data:</p>
+<pre><code><span class="p">$ </span>curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --full<span class="c">        # or --server / --desktop-only</span>
+<span class="p">$ </span>curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --uninstall<span class="c">   # keeps your data</span></code></pre>
+<p>If you installed from source:</p>
+<pre><code><span class="p">$ </span>git pull &amp;&amp; scripts/install.sh<span class="c">          # rebuild, replace the binaries, restart the host (--server for headless)</span>
+<span class="p">$ </span>scripts/install.sh --restart<span class="c">            # restart the host service only</span>
+<span class="p">$ </span>scripts/install.sh --desktop-only<span class="c">       # just the app, for a laptop that pairs with your host</span>
+<span class="p">$ </span>scripts/install.sh --uninstall<span class="c">          # remove the service, binaries and app; keeps your data</span></code></pre>
+<p class="note">Restarting the host stops running agent sessions. They resume where they can. Changing the relay URL (<code>agenthost relay set</code> / <code>off</code> or Settings → Devices) takes effect live without restarting.</p>
 
 <h2 id="try">Try it without installing</h2>
 <p><code>scripts/dev.sh</code> builds and runs the host and the desktop app together. Closing the window stops the host.</p>
@@ -92,11 +100,12 @@
 <h2 id="where">Where things live</h2>
 <table>
   <tr><th>What</th><th>Linux</th><th>macOS</th></tr>
-  <tr><td>Data (sessions, workspaces, pairings, tools)</td><td><code>~/.local/share/agenthost</code></td><td><code>~/Library/Application Support/agenthost</code></td></tr>
+  <tr><td>Binaries</td><td><code>~/.local/bin/agenthostd</code>, <code>agenthost</code>, <code>agenthost-desktop</code></td><td><code>~/.local/bin/agenthostd</code>, <code>agenthost</code>; <code>~/Applications/AgentOS.app</code></td></tr>
+  <tr><td>Data (sessions, workspaces, pairings, relay URL, tools)</td><td><code>~/.local/share/agenthost</code></td><td><code>~/Library/Application Support/agenthost</code></td></tr>
   <tr><td>Host log</td><td colspan="2"><code>&lt;data folder&gt;/logs/host.log</code></td></tr>
-  <tr><td>Service</td><td><code>agenthost.service</code> (systemd user)</td><td><code>dev.agenthost.host</code> (launch agent)</td></tr>
+  <tr><td>Service</td><td><code>agenthost.service</code> (systemd user; linger enabled in <code>--server</code> mode)</td><td><code>dev.agenthost.host</code> (launch agent)</td></tr>
 </table>
-<p>Something not working? Start with <code>agenthost status</code>, then the host log. To log the raw traffic between the host and an agent:</p>
+<p>In <code>--server</code> mode the installer runs <code>agenthostd install-tools --no-screen</code> so headless boxes skip building <code>screen-relay</code>'s C++ engine. Something not working? Start with <code>agenthost status</code>, then the host log. To log the raw traffic between the host and an agent:</p>
 <pre><code><span class="p">$ </span>AGENTHOST_ACP_TRACE=1 agenthostd run</code></pre>
 
     <div class="pager"><span></span><a class="btn" href="/docs/usage/">Using AgentOS →</a></div>

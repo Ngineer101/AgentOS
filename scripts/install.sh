@@ -2,7 +2,8 @@
 # Install (or update) the host daemon, the CLI and the desktop app as release builds.
 #
 #   scripts/install.sh                     build, install and (re)start everything
-#   scripts/install.sh --relay wss://…     also set the relay for phone pairing (remembered)
+#   scripts/install.sh --server            headless host + CLI only (skips desktop and screen-relay, enables linger)
+#   scripts/install.sh --relay wss://…     also set the relay for phone pairing (saved in host DB)
 #   scripts/install.sh --desktop-only      only the desktop app, to pair with a host on another machine
 #   scripts/install.sh --restart           restart the host service only (e.g. after scripts/dev.sh)
 #   scripts/install.sh --uninstall         remove the service, binaries and app; keeps your data
@@ -32,6 +33,7 @@ while (( $# )); do
   case "$a" in
     --relay) relay="${1:?--relay needs a URL}"; shift ;;
     --relay=*) relay="${a#--relay=}" ;;
+    --server|--host-only) mode=server ;;
     --desktop-only) mode=desktop ;;
     --restart) mode=restart ;;
     --uninstall) mode=uninstall ;;
@@ -260,12 +262,16 @@ fi
 
 echo "==> building host and CLI (release)"
 cargo build --release --manifest-path "$root/Cargo.toml" -p agenthost-host -p agenthost-cli
-echo "==> building desktop (release)"
-cargo build --release --manifest-path "$root/desktop/Cargo.toml"
+if [[ "$mode" != server ]]; then
+  echo "==> building desktop (release)"
+  cargo build --release --manifest-path "$root/desktop/Cargo.toml"
+fi
 
 was_running=0
-desktop_running && was_running=1
-stop_desktop
+if [[ "$mode" != server ]]; then
+  desktop_running && was_running=1
+  stop_desktop
+fi
 stop_service
 
 echo "==> installing binaries into $bin_dir"
@@ -274,16 +280,21 @@ put "$root/target/release/agenthost" "$bin_dir/agenthost"
 
 # Pinned adapters and sandbox runtime; quick when nothing changed.
 echo "==> installing agent adapters and sandbox runtime"
-"$bin_dir/agenthostd" install-tools
+if [[ "$mode" == server ]]; then
+  "$bin_dir/agenthostd" install-tools --no-screen
+else
+  "$bin_dir/agenthostd" install-tools
+fi
 mkdir -p "$data/logs"
 
 # Services start with a bare PATH; give the host this shell's, so it finds node and agent CLIs.
+# Relay URL is persisted in SQLite via `agenthost relay set`, not hardcoded here, so runtime
+# changes from the CLI or desktop survive service restarts.
 host_path="$bin_dir:$PATH"
 run_args=("$bin_dir/agenthostd" run)
-[[ -n "$relay" ]] && run_args+=(--relay-url "$relay")
 
 if [[ "$os" == Darwin ]]; then
-  install_app
+  [[ "$mode" != server ]] && install_app
 
   echo "==> installing launch agent $plist"
   mkdir -p "$(dirname "$plist")"
@@ -313,7 +324,7 @@ $args_xml  </array>
 </plist>
 EOF
 else
-  install_app
+  [[ "$mode" != server ]] && install_app
 
   echo "==> installing systemd user service $unit"
   mkdir -p "$unit_dir"
@@ -348,13 +359,26 @@ fi
 
 start_service
 
+if [[ "$mode" == server && "$os" == Linux ]] && command -v loginctl >/dev/null 2>&1; then
+  if loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER" 2>/dev/null; then
+    echo "==> enabled systemd linger for $USER (host stays running after SSH logout)"
+  else
+    echo "note: could not enable systemd linger automatically; run 'sudo loginctl enable-linger $USER'" >&2
+  fi
+fi
+
 if [[ -n "$relay" ]]; then
-  echo "==> relay: $relay"
+  echo "==> configuring relay: $relay"
+  "$bin_dir/agenthost" relay set "$relay"
 else
-  echo "==> no relay set: phone pairing is off (run again with --relay wss://your-relay.workers.dev)"
+  echo "==> tip: run 'agenthost relay setup' to deploy the Cloudflare relay, or 'agenthost relay set <url>'"
 fi
 if [[ ":$PATH:" != *":$bin_dir:"* ]]; then
   echo "note: $bin_dir is not on your PATH; add it to use the AgentOS CLI (agenthost)"
 fi
 
-reopen_or_say_done
+if [[ "$mode" == server ]]; then
+  echo "==> done. Run 'agenthost status' or 'agenthost relay setup' to finish server setup."
+else
+  reopen_or_say_done
+fi

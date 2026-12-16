@@ -40,7 +40,11 @@ enum Cmd {
         screen_engine_token_file: Option<PathBuf>,
     },
     /// Install the pinned agent adapters and sandbox runtime.
-    InstallTools,
+    InstallTools {
+        /// Skip building screen-relay's native C++ engine (useful on headless servers).
+        #[arg(long)]
+        no_screen: bool,
+    },
     /// Check prerequisites and agents, then exit.
     Check,
     /// Run a local development relay (same protocol as the Cloudflare relay).
@@ -74,7 +78,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let mut cfg = config(&cli)?;
     match cli.cmd {
-        Some(Cmd::InstallTools) => install_tools(&cfg),
+        Some(Cmd::InstallTools { no_screen }) => install_tools(&cfg, no_screen),
         Some(Cmd::DevRelay { listen }) => {
             let r = agenthost_host::relay_dev::DevRelay::start(&listen).await?;
             println!("dev relay on {}", r.url());
@@ -159,21 +163,23 @@ async fn sigterm() {
     s.recv().await;
 }
 
-fn install_tools(cfg: &HostConfig) -> Result<()> {
+fn install_tools(cfg: &HostConfig, no_screen: bool) -> Result<()> {
     agenthost_host::config::create_private_dir(&cfg.data_dir)?;
     std::fs::create_dir_all(&cfg.tools_dir)?;
     let pkg = cfg.tools_dir.join("package.json");
     if !pkg.exists() {
         std::fs::write(&pkg, r#"{"name":"agenthost-tools","private":true}"#)?;
     }
-    let packages = [
+    let mut packages = vec![
         agents::CODEX_ACP_PACKAGE,
         agents::CLAUDE_ACP_PACKAGE,
         agents::SANDBOX_RUNTIME_PACKAGE,
-        agenthost_host::screen::SCREEN_RELAY_PACKAGE,
     ];
+    if !no_screen {
+        packages.push(agenthost_host::screen::SCREEN_RELAY_PACKAGE);
+    }
     println!("Installing into {}:", cfg.tools_dir.display());
-    for p in packages {
+    for p in &packages {
         println!("  {p}");
     }
     let status = std::process::Command::new("npm")
@@ -183,13 +189,15 @@ fn install_tools(cfg: &HostConfig) -> Result<()> {
         .arg("--no-audit")
         .arg("--prefix")
         .arg(&cfg.tools_dir)
-        .args(packages)
+        .args(&packages)
         .status()
         .context("run npm (is Node.js installed?)")?;
     if !status.success() {
         bail!("npm install failed");
     }
-    build_screen_engine(cfg);
+    if !no_screen {
+        build_screen_engine(cfg);
+    }
     println!("Done.");
     Ok(())
 }

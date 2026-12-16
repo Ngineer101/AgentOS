@@ -358,15 +358,20 @@
   <div class="wrap">
     <div class="section-head">
       <h2>Set it up</h2>
-      <p>You build it from source. The host and desktop app take one script; remote access and the iPhone app are optional.</p>
+      <p>One command installs prebuilt binaries for your computer, a remote server, or a client laptop—and can deploy your Cloudflare relay in the same pass.</p>
     </div>
     <ol class="steps">
       <li><div>
-        <h3>Install the host</h3>
-        <p>You need <a href="https://rustup.rs">Rust</a> 1.85+, Node 22+ and the agent CLIs you want, installed and logged in. On Linux also <code>bubblewrap</code>, <code>socat</code> and <code>ripgrep</code>.</p>
-        <pre><code><span class="p">$ </span>git clone https://github.com/Ngineer101/AgentOS.git &amp;&amp; cd AgentOS
-<span class="p">$ </span>scripts/install.sh<span class="c">    # builds and installs the host, the CLI and the desktop app</span>
-<span class="p">$ </span>agenthost status<span class="c">    # sandbox health, agents, login state</span></code></pre>
+        <h3>Install AgentOS</h3>
+        <p>Pick your mode explicitly (needs Node 22+ on a host; pass <code>--from-source</code> to compile with Rust instead). On Linux, the installer checks and offers to install <code>bubblewrap</code>, <code>socat</code> and <code>ripgrep</code>.</p>
+        <pre><code><span class="c"># This computer (host daemon, CLI and desktop app)</span>
+<span class="p">$ </span>curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --full
+
+<span class="c"># Remote server (headless host + CLI only, skips desktop, enables systemd linger)</span>
+<span class="p">$ </span>curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --server
+
+<span class="c"># Client laptop (desktop app only, to pair with a remote host)</span>
+<span class="p">$ </span>curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --desktop-only</code></pre>
       </div></li>
       <li><div>
         <h3>Start your first session</h3>
@@ -377,10 +382,9 @@
       </div></li>
       <li><div>
         <h3>Add remote access <span class="opt">optional</span></h3>
-        <p>Deploy the relay to your own Cloudflare account (the Workers Free plan is enough), point the host at it and pair a device.</p>
-        <pre><code><span class="p">$ </span>cd relay &amp;&amp; npm ci &amp;&amp; npx wrangler login &amp;&amp; npx wrangler deploy
-<span class="p">$ </span>cd .. &amp;&amp; scripts/install.sh --relay wss://agenthost-relay.&lt;your-subdomain&gt;.workers.dev
-<span class="p">$ </span>agenthost device pair<span class="c">    # shows a QR code</span></code></pre>
+        <p>If you skipped relay setup during install, deploy the relay to your own Cloudflare account (Workers Free plan is enough; works over SSH via device login) and pair a device—no rebuild or restart needed.</p>
+        <pre><code><span class="p">$ </span>agenthost relay setup<span class="c">    # signs in, deploys Worker, connects host, shows QR/link</span>
+<span class="p">$ </span>agenthost device pair<span class="c">    # pair another laptop or iPhone anytime</span></code></pre>
       </div></li>
       <li><div>
         <h3>Build the iPhone app <span class="opt">optional</span></h3>

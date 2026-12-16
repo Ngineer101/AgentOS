@@ -47,26 +47,32 @@ More detail: [using AgentOS](docs/usage.md),
 
 ## Setup
 
-### 1. The host (Linux or macOS)
+### 1. Install (Linux or macOS)
 
-Prerequisites: [Rust](https://rustup.rs) 1.85+, Node 22+, and the agent CLIs
-you want to use, installed and logged in. On Linux also `bubblewrap`,
-`socat` and `ripgrep` (on Ubuntu 24.04, unprivileged user namespaces must be
-allowed for bubblewrap: `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`).
+Pick your install mode explicitly (no Rust toolchain or repo clone needed for release builds; pass `--from-source` to compile from source):
+
+```sh
+# This computer (host daemon, CLI and desktop app)
+curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --full
+
+# Remote server (headless host daemon and CLI only; skips desktop and screen-relay, enables systemd linger)
+curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --server
+
+# Client laptop (desktop app only, to pair with a remote host)
+curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --desktop-only
+```
+
+Prerequisites for a host (`--full` or `--server`): Node 22+ and the agent CLIs you want to use, installed and logged in. On Linux, the installer checks for `bubblewrap`, `socat` and `ripgrep` (and offers to install them and persistently allow unprivileged user namespaces on Ubuntu 24.04+). After starting `agenthostd`, it offers to deploy your Cloudflare Worker relay and pair your first device right away.
+
+To build from source instead (needs [Rust](https://rustup.rs) 1.85+):
 
 ```sh
 git clone https://github.com/Ngineer101/AgentOS.git && cd AgentOS
-scripts/install.sh            # build and install the host, the CLI and the desktop app
+scripts/install.sh            # build and install the host, CLI and desktop app (--server for headless)
 agenthost status              # sandbox health, agents, login state
 ```
 
-`scripts/install.sh` puts `agenthostd` and `agenthost` in `~/.local/bin`,
-downloads the pinned ACP adapters and sandbox runtime (`agenthostd
-install-tools`), and starts the host at login (systemd user service on Linux,
-launch agent on macOS). Run it again after pulling to rebuild and restart; `--uninstall`
-removes it and keeps your data. To try things without installing, use
-`scripts/dev.sh` (builds and runs the host and desktop together; `--fresh`
-for a throwaway data folder).
+Both installers put `agenthostd` and `agenthost` in `~/.local/bin`, download the pinned ACP adapters and sandbox runtime (`agenthostd install-tools`), and start the host at login (systemd user service on Linux, launch agent on macOS). Re-run to update; `--uninstall` removes binaries and services while keeping your data. To try things without installing, use `scripts/dev.sh` (`--fresh` for a throwaway data folder).
 
 ### 2. Your first session
 
@@ -81,37 +87,33 @@ Applications on macOS) and press ⌘N / Ctrl+N.
 
 ### 3. Remote access (optional)
 
-Deploy the relay to your own Cloudflare account (the Workers Free plan is
-enough):
+If you didn't deploy the relay during install, run one command on the host (uses Cloudflare's OAuth device login so it works over headless SSH too, on the Workers Free plan):
 
 ```sh
-cd relay && npm ci && npx wrangler login && npx wrangler deploy
+agenthost relay setup         # signs in, deploys the Worker, connects the host, and shows a pairing QR/link
 ```
 
-Then point the host at it and pair a device:
+You can also point the host at an existing relay (or turn it off) anytime without restarting or rebuilding:
 
 ```sh
-scripts/install.sh --relay wss://agenthost-relay.<your-subdomain>.workers.dev
-agenthost device pair         # shows a QR code (or use Settings → Devices on the desktop)
+agenthost relay set wss://agenthost-relay.<your-subdomain>.workers.dev
+agenthost relay status
+agenthost relay off
+agenthost device pair         # shows a QR code and pairing link (or use Settings → Devices on the desktop)
 ```
 
 Any paired device — the iPhone app, the CLI (`agenthost remote pair`), or the
 desktop app on another computer (Settings → General → Connection) — gets
 sessions and approvals through the relay, never policy: management stays on
-the host's own screen.
+the host's own screen (or via SSH CLI on a server).
 
-For a laptop that only connects to your host, install the app alone (needs
-only Rust: no host, CLI or background service), then choose "Pair with a
-Remote Host…" when it opens and paste the link `agenthost device pair` prints:
-
-```sh
-scripts/install.sh --desktop-only
-```
 See [docs/usage.md](docs/usage.md#remote-access) for
-the CLI and desktop pairing in one place.
-
-See [relay/README.md](relay/README.md) for what the relay stores and logs. No
+the CLI and desktop pairing in one place, and [relay/README.md](relay/README.md) for what the relay stores and logs. No
 Cloudflare account? `agenthostd dev-relay` runs one locally for testing.
+
+### Local releases
+
+Release binaries (`agentos-host-*`, `agentos-desktop-*`, `AgentOS-*.dmg`, and the pre-bundled `agentos-relay.tar.gz`) are built locally — never in GitHub Actions — and published to GitHub Releases via `scripts/release.sh` (using `packaging/Dockerfile.linux-release` for portable Ubuntu 22.04 glibc Linux builds and native macOS builds).
 
 ### 4. The iOS app (optional)
 

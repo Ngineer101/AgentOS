@@ -527,3 +527,53 @@ fn compact_sidebar_lays_out_and_clicks_through() {
     }
 }
 
+/// Editing or clearing the relay URL is local-admin only: visible on the host's
+/// own desktop (`admin == true`), hidden and refused on a paired remote desktop
+/// (`admin == false`).
+#[test]
+fn relay_editor_is_admin_only() {
+    use crate::look::Look;
+    let open_devices = |look: Look, admin: bool| {
+        let mut ui = crate::app_offline().headless_runtime((1280.0, 1000.0), rune::Env::default());
+        let scene = if admin { "settings-devices" } else { "settings-devices-remote" };
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            s.admin = admin;
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+        ui
+    };
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    for look in [Look::Mac, Look::Gnome] {
+        // Local admin desktop: edit and clear controls are present and toggle the editor.
+        let mut ui = open_devices(look, true);
+        assert!(ui.find("relay-edit").is_some(), "{look:?}: admin sees Change/Set button");
+        assert!(ui.find("relay-clear").is_some(), "{look:?}: admin sees Turn Off button when configured");
+        assert!(ui.find("relay-save").is_none(), "{look:?}: editor starts closed");
+        click(&mut ui, "relay-edit");
+        assert!(ui.find("relay-save").is_some(), "{look:?}: Save appears while editing");
+        assert!(ui.find("relay-cancel").is_some(), "{look:?}: Cancel appears while editing");
+        click(&mut ui, "relay-cancel");
+        assert!(ui.find("relay-save").is_none(), "{look:?}: Cancel closes editor");
+
+        // Paired remote desktop (`admin == false`): no relay mutation controls at all.
+        let mut remote_ui = open_devices(look, false);
+        assert!(remote_ui.find("relay-edit").is_none(), "{look:?}: remote desktop must not show relay-edit");
+        assert!(remote_ui.find("relay-clear").is_none(), "{look:?}: remote desktop must not show relay-clear");
+        assert!(remote_ui.find("relay-save").is_none(), "{look:?}: remote desktop must not show relay-save");
+        remote_ui.update(|s, _| {
+            s.start_relay_edit();
+            assert!(!s.relay_editing, "start_relay_edit must be a no-op when !admin");
+        });
+    }
+}
+

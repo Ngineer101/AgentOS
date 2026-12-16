@@ -218,7 +218,14 @@ the host dials out to the relay. Phones and the host talk through the relay
 over end-to-end Noise tunnels (`XXpsk3` to pair, `IK` afterwards), so the
 relay forwards ciphertext it cannot read. The one exception is webhook
 ingress, which the relay seals to the host in memory as it arrives (see
-[relay-protocol.md](relay-protocol.md)).
+[relay-protocol.md](relay-protocol.md)). Configuring or disabling the relay
+(`relay.set`), like pairing and revoking devices, requires the local `Admin`
+capability — a paired phone or remote desktop can never redirect or turn off
+the host's relay.
+
+Release archives installed by `install.sh` are built locally via
+`scripts/release.sh` (not in GitHub Actions) and verified against
+`SHA256SUMS.txt` before extraction.
 
 ## Push notifications
 

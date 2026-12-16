@@ -180,7 +180,8 @@ installed family (the look's own font fills in what it lacks).
   defaults, built-in tool policies, Run Everything Still-Ask guards, and
   per-tool policy), Skills (inspect `SKILL.md`, warnings and files, approve,
   enable per workspace or everywhere, revoke), Devices (pair with QR and code,
-  screen sharing policy, rename, revoke), Archived (search, Open read-only,
+  relay status and admin-only relay address editor, screen sharing policy,
+  rename, revoke), Archived (search, Open read-only,
   Resume, Unarchive; archived sessions can't be deleted). They fill the window
   while open (nano pages "Desktop settings (full window)" and "Desktop
   settings v2"): the pages are rows in a sidebar where the sessions were (with
@@ -203,11 +204,12 @@ The keys land in `remote.json` in the config folder (`$AGENTHOST_REMOTE` picks
 the file, the same one `agenthost remote pair --state` writes), and a laptop
 with no host of its own connects there at every launch — a tiny `desktop.json`
 in the same folder remembers that choice, and "Use this computer" in the same
-place undoes it. `scripts/install.sh --desktop-only` installs just the app for
-such a laptop (no host, CLI or service); `--uninstall` removes it again.
+place undoes it. Install just the app on a client laptop with
+`curl -fsSL https://agentos.minimalizt.dev/install.sh | sh -s -- --desktop-only`
+(or `scripts/install.sh --desktop-only` from source); `--uninstall` removes it again.
 
 A paired connection gets sessions and approvals, never policy: workspaces,
-connectors, devices, webhook automations and built-in tool policies render
+connectors, devices, relay settings, webhook automations and built-in tool policies render
 dimmed with a note saying where to change them, and the host would refuse
 them anyway. The offline screen says "the host may be asleep or the relay
 unreachable" instead of asking after agenthostd, and offers pairing again.

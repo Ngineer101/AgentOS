@@ -28,6 +28,38 @@ use tokio_tungstenite::tungstenite::Message as WsMsg;
 
 const NOISE_SECRET: &str = "host-noise-key";
 const RELAY_SECRET: &str = "host-relay-key";
+const RELAY_URL_SETTING: &str = "relay_url";
+
+/// Normalize and validate a relay URL. Accepts `wss://`, `ws://`, `https://`,
+/// or `http://`, converting HTTP schemes to their WebSocket equivalent and
+/// stripping any trailing slash.
+pub fn normalize_relay_url(raw: &str) -> Result<String, RpcError> {
+    let trimmed = raw.trim();
+    let converted = if let Some(rest) = trimmed.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        trimmed.to_string()
+    };
+    let parsed = url::Url::parse(&converted).map_err(|e| {
+        RpcError::invalid_params(format!("invalid relay URL (expected wss://...): {e}"))
+    })?;
+    if !matches!(parsed.scheme(), "wss" | "ws") {
+        return Err(RpcError::invalid_params(
+            "relay URL must start with wss://, ws://, or https://",
+        ));
+    }
+    if parsed.host_str().is_none_or(|h| h.is_empty()) {
+        return Err(RpcError::invalid_params("relay URL must include a host"));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(RpcError::invalid_params(
+            "relay URL must not include a query string or fragment",
+        ));
+    }
+    Ok(converted.trim_end_matches('/').to_string())
+}
 
 enum ControlOut {
     Text(String),
@@ -191,11 +223,12 @@ const RELAY_SILENCE: Duration = Duration::from_secs(50);
 
 pub struct Remote {
     host: Weak<Host>,
+    self_ref: std::sync::OnceLock<Weak<Remote>>,
     ctx: Arc<Ctx>,
     noise: StaticKey,
     relay: RelayKey,
     pub relay_id: String,
-    url: Option<String>,
+    url: Mutex<Option<String>>,
     status: Mutex<RelayStatus>,
     out: Arc<Mutex<Option<RelayOut>>>,
     conns: Mutex<HashMap<String, mpsc::Sender<Vec<u8>>>>,
@@ -245,9 +278,14 @@ impl Remote {
         host.ctx
             .store
             .host_set("public_key", &hex::encode(noise.public))?;
-        let url = host.ctx.cfg.relay_url.clone();
-        Ok(Arc::new(Remote {
+        let stored_url: Option<String> = host.ctx.store.setting_get(RELAY_URL_SETTING)?;
+        let url = match host.ctx.cfg.relay_url.clone() {
+            Some(u) => Some(normalize_relay_url(&u).unwrap_or(u)),
+            None => stored_url,
+        };
+        let remote = Arc::new(Remote {
             host: Arc::downgrade(host),
+            self_ref: std::sync::OnceLock::new(),
             ctx: host.ctx.clone(),
             noise,
             relay,
@@ -258,13 +296,20 @@ impl Remote {
                 url: url.clone(),
                 error: None,
             }),
-            url,
+            url: Mutex::new(url),
             out: Arc::new(Mutex::new(None)),
             conns: Mutex::new(HashMap::new()),
             pairing: Mutex::new(None),
             task: Mutex::new(None),
             hooks_sent: Mutex::new(None),
-        }))
+        });
+        let _ = remote.self_ref.set(Arc::downgrade(&remote));
+        Ok(remote)
+    }
+
+    /// Currently configured relay URL, if any.
+    pub fn current_url(&self) -> Option<String> {
+        self.url.lock().unwrap().clone()
     }
 
     /// The host's relay key (push notifications through a relay are signed with it).
@@ -274,7 +319,11 @@ impl Remote {
 
     /// Keep a connection to the relay, reconnecting with backoff.
     pub fn spawn(self: &Arc<Self>) {
-        let Some(url) = self.url.clone() else { return };
+        let Some(url) = self.current_url() else { return };
+        self.spawn_url(url);
+    }
+
+    fn spawn_url(self: &Arc<Self>, url: String) {
         let me = self.clone();
         let task = tokio::spawn(async move {
             let mut backoff = Duration::from_secs(1);
@@ -298,6 +347,57 @@ impl Remote {
             }
         });
         *self.task.lock().unwrap() = Some(task);
+    }
+
+    /// Set or clear the relay URL at runtime, persisting it in SQLite and
+    /// immediately reconnecting (or disconnecting) without restarting the host.
+    pub fn set_url(&self, raw: Option<String>) -> Result<RelayStatus, RpcError> {
+        let next = match raw.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(s) => Some(normalize_relay_url(s)?),
+        };
+        match &next {
+            Some(u) => self
+                .ctx
+                .store
+                .setting_set(RELAY_URL_SETTING, u)
+                .map_err(|e| RpcError::internal(e.to_string()))?,
+            None => self
+                .ctx
+                .store
+                .setting_delete(RELAY_URL_SETTING)
+                .map_err(|e| RpcError::internal(e.to_string()))?,
+        }
+        // Stop any existing relay task and drop active tunnel state.
+        if let Some(t) = self.task.lock().unwrap().take() {
+            t.abort();
+        }
+        *self.out.lock().unwrap() = None;
+        self.conns.lock().unwrap().clear();
+        *self.hooks_sent.lock().unwrap() = None;
+        if let Some(mut p) = self.pairing.lock().unwrap().take() {
+            if let Some(tx) = p.decision.take() {
+                let _ = tx.send(false);
+            }
+        }
+        *self.url.lock().unwrap() = next.clone();
+        let status = RelayStatus {
+            configured: next.is_some(),
+            connected: false,
+            url: next.clone(),
+            error: None,
+        };
+        *self.status.lock().unwrap() = status.clone();
+        if let Some(host) = self.host.upgrade() {
+            host.automations.set_relay_url(next.clone());
+        }
+        if let Some(url) = next.clone() {
+            if let Some(me) = self.self_ref.get().and_then(|w| w.upgrade()) {
+                me.spawn_url(url);
+            }
+        }
+        self.ctx.audit.log("relay.set", json!({"url": next}));
+        Ok(status)
     }
 
     fn control(&self, v: Value) {
@@ -878,10 +978,10 @@ impl Remote {
     }
 
     async fn pair_start(&self) -> Result<PairStartResult, RpcError> {
-        let url = self.url.clone().ok_or_else(|| {
+        let url = self.current_url().ok_or_else(|| {
             RpcError::new(
                 codes::UNAVAILABLE,
-                "no relay configured; start the host with --relay-url",
+                "no relay configured; run `agenthost relay setup` or `agenthost relay set <url>`",
             )
         })?;
         if !self.status.lock().unwrap().connected {
@@ -1025,6 +1125,11 @@ impl DeviceAdmin for Remote {
                     .log("device.revoked", json!({"device_id": id.id}));
                 Ok(json!({"ok": true}))
             }
+            m::RELAY_SET => {
+                let req: RelaySetParams = serde_json::from_value(p).map_err(bad)?;
+                let status = self.set_url(req.url)?;
+                Ok(serde_json::to_value(status).unwrap())
+            }
             _ => Err(RpcError::new(codes::METHOD_NOT_FOUND, method.to_string())),
         }
     }
@@ -1128,5 +1233,66 @@ mod tests {
             assert_eq!(m, WsMsg::Binary(frame_bytes("c1", &i.to_be_bytes()).unwrap()));
         }
         producer.await.unwrap();
+    }
+
+    #[test]
+    fn normalize_relay_url_accepts_ws_wss_http_https() {
+        assert_eq!(
+            normalize_relay_url("https://agenthost-relay.me.workers.dev/").unwrap(),
+            "wss://agenthost-relay.me.workers.dev"
+        );
+        assert_eq!(
+            normalize_relay_url("  wss://relay.example.com///  ").unwrap(),
+            "wss://relay.example.com"
+        );
+        assert_eq!(
+            normalize_relay_url("http://127.0.0.1:8787/").unwrap(),
+            "ws://127.0.0.1:8787"
+        );
+        assert!(normalize_relay_url("ftp://relay.example.com").is_err());
+        assert!(normalize_relay_url("not a url").is_err());
+        assert!(normalize_relay_url("wss://relay.example.com/?foo=bar").is_err());
+    }
+
+    #[tokio::test]
+    async fn relay_set_hot_connects_persists_and_disconnects() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::HostConfig::in_dir(dir.path());
+        cfg.file_secrets = true;
+        let host = Host::open(cfg.clone()).unwrap();
+        let remote = Remote::new(&host).unwrap();
+        assert!(!remote.relay_status().configured);
+        assert!(remote.current_url().is_none());
+
+        // Start a local DevRelay and set it at runtime (no restart).
+        let dev = crate::relay_dev::DevRelay::start("127.0.0.1:0").await.unwrap();
+        let st = remote.set_url(Some(dev.url())).unwrap();
+        assert!(st.configured);
+        assert_eq!(st.url.as_deref(), Some(dev.url().as_str()));
+
+        // Wait briefly for the hot-spawned connector to reach `connected: true`.
+        let mut connected = false;
+        for _ in 0..50 {
+            if remote.relay_status().connected {
+                connected = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(connected, "expected hot-configured relay to connect");
+
+        // Persisted in SQLite so a fresh Remote without cfg.relay_url loads it.
+        let stored: Option<String> = host.ctx.store.setting_get(RELAY_URL_SETTING).unwrap();
+        assert_eq!(stored.as_deref(), Some(dev.url().as_str()));
+
+        // Clearing disconnects and deletes the stored setting.
+        let cleared = remote.set_url(None).unwrap();
+        assert!(!cleared.configured);
+        assert!(!cleared.connected);
+        assert!(cleared.url.is_none());
+        let stored_after: Option<String> = host.ctx.store.setting_get(RELAY_URL_SETTING).unwrap();
+        assert!(stored_after.is_none());
+
+        remote.shutdown();
     }
 }

@@ -59,3 +59,11 @@ pub struct DeviceRenameParams {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RelaySetParams {
+    /// New relay URL (`wss://...`, `ws://...`, or `https://...`), or `None` /
+    /// empty string to disconnect and turn remote access off.
+    #[serde(default)]
+    pub url: Option<String>,
+}
+

@@ -156,6 +156,9 @@ pub const DEVICE_PAIR_START: &str = "device.pair_start";
 pub const DEVICE_PAIR_CONFIRM: &str = "device.pair_confirm";
 pub const DEVICE_RENAME: &str = "device.rename";
 pub const DEVICE_REVOKE: &str = "device.revoke";
+/// Configure or clear the host's relay URL at runtime (`RelaySetParams`,
+/// protocol 36, admin only); returns the new `RelayStatus`.
+pub const RELAY_SET: &str = "relay.set";
 
 /// Send a file to the host in pieces: `upload.begin`, then `upload.append`
 /// until all bytes are sent, then `upload.finish`, which returns an
@@ -437,7 +440,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         HOST_CHECK | WORKSPACE_ADD | WORKSPACE_UPDATE | WORKSPACE_REMOVE | CONNECTOR_ADD
         | CONNECTOR_UPDATE | CONNECTOR_REMOVE | CONNECTOR_SIGN_IN | CONNECTOR_REFRESH
         | CONNECTOR_SEARCH | BUILTIN_SET_POLICY | APPROVAL_SET_STILL_ASK | USAGE_SET_DEFERRAL
-        | DEVICE_PAIR_START | DEVICE_PAIR_CONFIRM | DEVICE_RENAME | DEVICE_REVOKE
+        | DEVICE_PAIR_START | DEVICE_PAIR_CONFIRM | DEVICE_RENAME | DEVICE_REVOKE | RELAY_SET
         // A profile's folder becomes writable inside every session that uses it.
         | AGENT_PROFILE_ADD | AGENT_PROFILE_REMOVE
         // A key that bills you, used by every session of the agents it serves.
@@ -475,6 +478,7 @@ mod tests {
             CONNECTOR_REMOVE,
             DEVICE_PAIR_START,
             DEVICE_REVOKE,
+            RELAY_SET,
             AGENT_PROFILE_ADD,
             AGENT_PROFILE_REMOVE,
             MODEL_GATEWAY_SET,

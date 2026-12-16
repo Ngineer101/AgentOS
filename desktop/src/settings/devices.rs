@@ -66,6 +66,38 @@ pub(super) fn devices(s: &App, t: &Theme) -> El {
     };
     let pair = row().w_full().pt(6.0).child(el().grow(1.0)).child(pair_button.key("pair"));
     let r = s.info.as_ref().map(|i| i.relay.clone()).unwrap_or_default();
+    let address_row = if s.admin && s.relay_editing {
+        let editor = row()
+            .gap(6.0)
+            .center_y()
+            .child(row().w(260.0).child(t.field_submit(
+                &s.relay_input,
+                "wss://agenthost-relay.….workers.dev",
+                |s| &mut s.relay_input,
+                |s: &mut App, _: &mut Tx| s.save_relay(),
+            )))
+            .child(t.small_button("Save", |s| s.save_relay()).key("relay-save"))
+            .child(t.small_button("Cancel", |s| s.relay_editing = false).key("relay-cancel"));
+        form_row(t, "Address", Some("Or run `agenthost relay setup` to deploy to Cloudflare".into()), editor)
+    } else {
+        let addr_label = t
+            .mono(r.url.clone().unwrap_or_else(|| "Not configured".into()))
+            .font(TextStyle::new(t.fs_mono, 400.0).mono())
+            .color(t.text2);
+        let trailing = if s.admin {
+            let mut tr = row().gap(8.0).center_y().child(addr_label).child(
+                t.small_button(if r.configured { "Change…" } else { "Set…" }, |s| s.start_relay_edit())
+                    .key("relay-edit"),
+            );
+            if r.configured {
+                tr = tr.child(t.small_button("Turn Off", |s| s.clear_relay()).key("relay-clear"));
+            }
+            tr
+        } else {
+            addr_label
+        };
+        form_row(t, "Address", None, trailing)
+    };
     let relay = vec![
         form_row(
             t,
@@ -77,7 +109,7 @@ pub(super) fn devices(s: &App, t: &Theme) -> El {
                 t.status(if r.connected { t.ok } else { t.warn }, if r.connected { "Connected" } else { "Disconnected" }, false)
             },
         ),
-        form_row(t, "Address", None, t.mono(r.url.clone().unwrap_or_else(|| "Not configured".into())).font(TextStyle::new(t.fs_mono, 400.0).mono()).color(t.text2)),
+        address_row,
     ];
     let here = if cfg!(target_os = "macos") && mac { "this Mac" } else { "this computer" };
     let mut c = col()

@@ -168,6 +168,12 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub fn setting_delete(&self, key: &str) -> Result<()> {
+        self.db()
+            .execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ pub mod devices;
 pub mod memory;
 pub mod notes;
 pub mod push;
+pub mod relay;
 pub mod screen;
 pub mod sessions;
 pub mod skills;

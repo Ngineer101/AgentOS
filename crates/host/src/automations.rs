@@ -85,6 +85,7 @@ pub struct Automations {
     secrets: Arc<dyn SecretStore>,
     hook_key: x25519_dalek::StaticSecret,
     relay_id: OnceLock<String>,
+    relay_url: Mutex<Option<String>>,
     wake: Notify,
     tz: Box<dyn LocalTime + Send + Sync>,
     /// Held while deciding whether a run starts and recording it, so a burst
@@ -145,12 +146,14 @@ impl Automations {
             }
         };
         let key: [u8; 32] = key.try_into().expect("32 bytes");
+        let initial_relay_url = ctx.cfg.relay_url.clone();
         Ok(Arc::new(Self {
             ctx,
             sessions,
             secrets,
             hook_key: x25519_dalek::StaticSecret::from(key),
             relay_id: OnceLock::new(),
+            relay_url: Mutex::new(initial_relay_url),
             wake: Notify::new(),
             tz,
             starting: tokio::sync::Mutex::new(()),
@@ -163,13 +166,20 @@ impl Automations {
         let _ = self.relay_id.set(id.to_string());
     }
 
+    /// Update the relay URL used to build webhook URLs (on startup and when
+    /// changed at runtime via `relay.set`).
+    pub fn set_relay_url(&self, url: Option<String>) {
+        *self.relay_url.lock().unwrap() = url;
+    }
+
     /// The public half of the key the relay seals deliveries to.
     pub fn seal_key(&self) -> [u8; 32] {
         x25519_dalek::PublicKey::from(&self.hook_key).to_bytes()
     }
 
     fn webhook_url(&self, hook_id: &str) -> Option<String> {
-        let base = self.ctx.cfg.relay_url.as_deref()?.trim_end_matches('/');
+        let guard = self.relay_url.lock().unwrap();
+        let base = guard.as_deref()?.trim_end_matches('/');
         let relay_id = self.relay_id.get()?;
         let base = if let Some(rest) = base.strip_prefix("wss://") {
             format!("https://{rest}")
