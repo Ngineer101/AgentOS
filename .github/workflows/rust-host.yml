@@ -37,6 +37,21 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Test failures don't spoil the build cache, so keep it either way.
           cache-on-failure: true
+      # sherpa-onnx-sys extracts static libs into target/sherpa-onnx-prebuilt, which
+      # Swatinem/rust-cache does not cache. Cache it alongside rust-cache, and if it
+      # is missing, drop the cached build-script fingerprint so Cargo re-downloads it.
+      - uses: actions/cache@v4
+        with:
+          path: target/sherpa-onnx-prebuilt
+          key: sherpa-onnx-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            sherpa-onnx-${{ runner.os }}-${{ runner.arch }}-
+      - name: Ensure sherpa-onnx prebuilt libs match cache
+        shell: bash
+        run: |
+          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+            rm -rf target/debug/build/sherpa-onnx-sys-* target/debug/.fingerprint/sherpa-onnx-sys-*
+          fi
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest

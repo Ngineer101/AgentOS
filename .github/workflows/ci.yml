@@ -98,6 +98,18 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Test failures don't spoil the build cache, so keep it either way.
           cache-on-failure: true
+      - uses: actions/cache@v4
+        with:
+          path: desktop/target/sherpa-onnx-prebuilt
+          key: sherpa-onnx-desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: |
+            sherpa-onnx-desktop-${{ runner.os }}-${{ runner.arch }}-
+      - name: Ensure sherpa-onnx prebuilt libs match cache
+        shell: bash
+        run: |
+          if [ ! -d desktop/target/sherpa-onnx-prebuilt ]; then
+            rm -rf desktop/target/debug/build/sherpa-onnx-sys-* desktop/target/debug/.fingerprint/sherpa-onnx-sys-*
+          fi
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
