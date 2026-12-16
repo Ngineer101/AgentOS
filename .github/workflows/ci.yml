@@ -107,8 +107,8 @@ jobs:
       - name: Ensure sherpa-onnx prebuilt libs match cache
         shell: bash
         run: |
-          if [ ! -d desktop/target/sherpa-onnx-prebuilt ]; then
-            rm -rf desktop/target/debug/build/sherpa-onnx-sys-* desktop/target/debug/.fingerprint/sherpa-onnx-sys-*
+          if ! find desktop/target/sherpa-onnx-prebuilt -name 'libsherpa-onnx-c-api.*' 2>/dev/null | grep -q .; then
+            rm -rf desktop/target/sherpa-onnx-prebuilt desktop/target/debug/build/sherpa-onnx-sys* desktop/target/debug/.fingerprint/sherpa-onnx-sys*
           fi
       - uses: taiki-e/install-action@v2
         with:
