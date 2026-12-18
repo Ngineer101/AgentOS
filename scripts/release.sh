@@ -23,6 +23,7 @@
 #                               (default: current OS target + relay)
 #   --repo <owner/name>         GitHub repo (default: Ngineer101/AgentOS)
 #   --skip-desktop              Skip building desktop artifacts (host + CLI + relay only)
+#   --jobs <N>                  Cargo build parallelism inside Docker (default: 2 host, 1 desktop)
 #   --native-linux              Build Linux target directly on this host instead of Ubuntu 22.04 Docker
 #   --docker-cmd <cmd>          Container engine: docker or podman (default: auto-detect)
 #   --sign-identity <id>        macOS Developer ID Application identity (default: ad-hoc "-")
@@ -38,6 +39,7 @@ version=""
 targets=""
 repo="${AGENTHOST_REPO:-Ngineer101/AgentOS}"
 skip_desktop=0
+jobs=""
 native_linux=0
 docker_cmd=""
 sign_identity="-"
@@ -55,6 +57,8 @@ while (( $# )); do
     --repo) repo="${1:?--repo needs owner/name}"; shift ;;
     --repo=*) repo="${a#--repo=}" ;;
     --skip-desktop) skip_desktop=1 ;;
+    --jobs) jobs="${1:?--jobs needs a positive integer}"; shift ;;
+    --jobs=*) jobs="${a#--jobs=}" ;;
     --native-linux) native_linux=1 ;;
     --docker-cmd) docker_cmd="${1:?--docker-cmd needs docker or podman}"; shift ;;
     --docker-cmd=*) docker_cmd="${a#--docker-cmd=}" ;;
@@ -64,7 +68,7 @@ while (( $# )); do
     --notarize-profile=*) notarize_profile="${a#--notarize-profile=}" ;;
     --dry-run) dry_run=1 ;;
     --publish) publish=1 ;;
-    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -143,22 +147,25 @@ build_linux_target() {
       -t "$image" \
       "$root/packaging"
 
+    local host_jobs="${jobs:-2}"
+    local desktop_jobs="${jobs:-1}"
     local cache_vol="agentos-cargo-cache-${target}"
     local target_vol="agentos-target-cache-${target}"
     local desktop_cmd=""
     if (( ! skip_desktop )); then
-      desktop_cmd="cargo build --release --manifest-path /src/desktop/Cargo.toml --target-dir /cache/desktop-target && cp /cache/desktop-target/release/agenthost-desktop /out/"
+      desktop_cmd="cargo build --release -j ${desktop_jobs} --manifest-path /src/desktop/Cargo.toml --bin agenthost-desktop --target-dir /cache/desktop-target && cp /cache/desktop-target/release/agenthost-desktop /out/"
     fi
 
-    echo "==> compiling $target inside Ubuntu 22.04 container"
+    echo "==> compiling $target inside Ubuntu 22.04 container (host -j${host_jobs}, desktop -j${desktop_jobs})"
     "$docker_cmd" run --rm --platform "$docker_platform" \
+      -e CARGO_INCREMENTAL=0 \
       -v "$root:/src:ro" \
       -v "$out_dir:/out" \
       -v "$cache_vol:/usr/local/cargo/registry" \
       -v "$target_vol:/cache" \
       "$image" \
       bash -euo pipefail -c "
-        cargo build --release --manifest-path /src/Cargo.toml --target-dir /cache/host-target -p agenthost-host -p agenthost-cli
+        cargo build --release -j ${host_jobs} --manifest-path /src/Cargo.toml --target-dir /cache/host-target -p agenthost-host -p agenthost-cli
         cp /cache/host-target/release/agenthostd /cache/host-target/release/agenthost /out/
         ${desktop_cmd}
       "
