@@ -338,6 +338,14 @@ impl ConnectorAdmin for Arc<Gateway> {
         }
     }
 
+    fn pending_decisions(&self, session_id: Option<&str>) -> Vec<AgentDecision> {
+        Gateway::pending_decisions(self, session_id)
+    }
+
+    fn answer_decision(&self, p: &DecisionAnswerParams, who: &Principal) -> Result<(), RpcError> {
+        Gateway::answer_decision(self, p, who)
+    }
+
     fn builtin_tool_defs(&self) -> Vec<Value> {
         self.builtin_tool_defs_for_usage()
     }

@@ -85,10 +85,12 @@ pub enum Cmd {
     /// Walk the transcript's messages with the keyboard (see `session::message_key`).
     PrevMessage,
     NextMessage,
+    /// Switch between Classic chat layout and Unified Hybrid (L0/L1/L2) workspace.
+    ToggleHybridMode,
 }
 
 /// Every command the palette lists, in the order it shows them with nothing typed.
-pub const ALL: [Cmd; 44] = [
+pub const ALL: [Cmd; 45] = [
     Cmd::NewSession,
     Cmd::QuickTask,
     Cmd::Search,
@@ -122,6 +124,7 @@ pub const ALL: [Cmd; 44] = [
     Cmd::HidePanel,
     Cmd::FocusComposer,
     Cmd::ToggleSidebar,
+    Cmd::ToggleHybridMode,
     Cmd::Home,
     Cmd::Automations,
     Cmd::NewAutomation,
@@ -191,6 +194,7 @@ pub fn title(s: &App, cmd: Cmd) -> String {
         Cmd::FocusComposer => "Go to the Message Box",
         Cmd::PrevMessage => "Select Messages with the Keyboard",
         Cmd::NextMessage => "Select the Next Message",
+        Cmd::ToggleHybridMode => if s.hybrid_mode { "Switch to Classic Workspace" } else { "Switch to Hybrid Workspace (L0/L1/L2)" },
     }
     .to_string()
 }
@@ -226,6 +230,7 @@ pub fn words(cmd: Cmd) -> &'static str {
         Cmd::HidePanel => "close inspector",
         Cmd::FocusComposer => "prompt input type leave terminal",
         Cmd::ToggleSidebar => "sessions list",
+        Cmd::ToggleHybridMode => "hybrid decision stack spatial pins semantic zoom l0 l1 l2",
         Cmd::Home => "dashboard overview stats numbers needs you",
         Cmd::Automations => "schedule webhook cron",
         Cmd::NewAutomation => "schedule webhook cron create",
@@ -316,8 +321,9 @@ pub fn available(s: &App, cmd: Cmd) -> bool {
     }
 }
 
-const KEYED: [Cmd; 43] = [
+const KEYED: [Cmd; 44] = [
     Cmd::Archive,
+    Cmd::ToggleHybridMode,
     Cmd::ForkSession,
     Cmd::NewSession,
     Cmd::QuickTask,
@@ -379,6 +385,7 @@ pub fn chord(look: Look, cmd: Cmd) -> Option<String> {
         Cmd::Jump(n) => format!("{}+{n}", if mac { "super" } else { "alt" }),
         Cmd::Search => if mac { "super+f" } else { "ctrl+f" }.into(),
         Cmd::ToggleSidebar => if mac { "ctrl+super+s" } else { "f9" }.into(),
+        Cmd::ToggleHybridMode => if mac { "super+shift+h" } else { "ctrl+shift+h" }.into(),
         Cmd::Settings => if mac { "super+," } else { "ctrl+," }.into(),
         // Pages, Keynote and Numbers show their inspector with ⌥⌘I; GNOME pairs it with F9.
         Cmd::ToggleSide => if mac { "super+alt+i" } else { "shift+f9" }.into(),
@@ -436,6 +443,7 @@ pub fn label(look: Look, cmd: Cmd) -> String {
         Cmd::Jump(n) => return if mac { format!("⌘{n}") } else { format!("Alt+{n}") },
         Cmd::Search => if mac { "⌘F" } else { "Ctrl+F" },
         Cmd::ToggleSidebar => if mac { "⌃⌘S" } else { "F9" },
+        Cmd::ToggleHybridMode => if mac { "⇧⌘H" } else { "Ctrl+Shift+H" },
         Cmd::Settings => if mac { "⌘," } else { "Ctrl+," },
         Cmd::ToggleSide => if mac { "⌥⌘I" } else { "Shift+F9" },
         Cmd::ToggleTerminal => if mac { "⌃`" } else { "Ctrl+`" },
@@ -654,6 +662,15 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         // In the New Session sheet the numbers are its workspaces'.
         Cmd::Jump(n) if s.new_open => s.start_in_workspace_at(n),
+        Cmd::Jump(n) if s.hybrid_mode && matches!(n, 1..=3) => {
+            let alt = match n {
+                1 => crate::model::HybridAltitude::L0Decisions,
+                2 => crate::model::HybridAltitude::L1Canvas,
+                _ => crate::model::HybridAltitude::L2Trace,
+            };
+            s.set_hybrid_altitude(alt);
+            tx.settle();
+        }
         Cmd::Jump(n) => {
             if let Some(id) = s.numbered().get(n as usize - 1).cloned() {
                 s.close_overlays();
@@ -666,6 +683,10 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.open_search();
         }
         Cmd::ToggleSidebar => s.sidebar_open = !s.sidebar_open,
+        Cmd::ToggleHybridMode => {
+            s.toggle_hybrid_mode();
+            tx.settle();
+        }
         // Their own key leaves Settings too, as it does the search field.
         Cmd::Settings if s.settings.is_some() => crate::settings::close(s),
         Cmd::Settings => s.open_settings(Tab::General),

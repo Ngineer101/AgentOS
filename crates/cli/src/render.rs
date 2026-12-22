@@ -312,6 +312,21 @@ impl Renderer {
                 };
                 println!("\x1b[2m[conversation rewound{files}]\x1b[0m");
             }
+            EventType::DecisionRequested => {
+                let title = p["title"].as_str().unwrap_or("decision");
+                println!("\x1b[36m[decision requested: {title}]\x1b[0m");
+            }
+            EventType::DecisionResolved => {
+                let label = p["option_label"]
+                    .as_str()
+                    .or(p["option_id"].as_str())
+                    .unwrap_or(if p["deferred"] == true { "deferred" } else { "answered" });
+                println!("\x1b[2m[decision resolved: {label}]\x1b[0m");
+            }
+            EventType::PinBatchApplied => {
+                let n = p["count"].as_u64().unwrap_or(0);
+                println!("\x1b[2m[applied {n} review pin{}]\x1b[0m", if n == 1 { "" } else { "s" });
+            }
         }
         false
     }

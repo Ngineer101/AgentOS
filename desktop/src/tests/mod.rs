@@ -3,6 +3,7 @@
 mod automations;
 mod handoff;
 mod host_sessions;
+mod hybrid;
 mod login_and_palette;
 mod notes_memory;
 mod panels;

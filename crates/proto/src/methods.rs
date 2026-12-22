@@ -83,6 +83,16 @@ pub const EVENTS_UNSUBSCRIBE: &str = "events.unsubscribe";
 
 pub const APPROVAL_RESPOND: &str = "approval.respond";
 pub const APPROVAL_LIST: &str = "approval.list";
+/// Spatial review pins anchored to workspace files/lines (protocol 37).
+pub const REVIEW_PIN_LIST: &str = "review_pin.list";
+pub const REVIEW_PIN_ADD: &str = "review_pin.add";
+pub const REVIEW_PIN_UPDATE: &str = "review_pin.update";
+pub const REVIEW_PIN_REMOVE: &str = "review_pin.remove";
+pub const REVIEW_PIN_APPLY: &str = "review_pin.apply";
+/// Structured choices surfaced by sandboxed agents (`agenthost__ask_decision`,
+/// protocol 37). Separate from `approval.*` — never executes host commands.
+pub const DECISION_LIST: &str = "decision.list";
+pub const DECISION_ANSWER: &str = "decision.answer";
 /// How much a session asks first (protocol 22): `SessionApprovalModeParams`,
 /// returns the session. Any device that may answer approvals may choose not
 /// to be asked; the first `run_everything` on a host needs `confirmed`.
@@ -368,6 +378,12 @@ pub const N_BROWSER_CHANGED: &str = "browser.changed";
 /// (protocol 34). Params are a [`crate::ProviderQuota`]. Sent to every
 /// connection that may read.
 pub const N_USAGE_QUOTA_CHANGED: &str = "usage.quota_changed";
+/// A spatial review pin was added, updated, applied or removed (protocol 37).
+/// Params are a [`crate::ReviewPinChanged`]. Sent to every connection.
+pub const N_REVIEW_PIN_CHANGED: &str = "review_pin.changed";
+/// An agent decision opened or resolved (protocol 37). Params are a
+/// [`crate::DecisionChanged`]. Sent to every connection.
+pub const N_DECISION_CHANGED: &str = "decision.changed";
 
 /// One permission a device holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
@@ -412,7 +428,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_PAGES
         | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET | USAGE_GET | USAGE_SESSION
-        | USAGE_QUOTAS => Read,
+        | USAGE_QUOTAS | REVIEW_PIN_LIST | DECISION_LIST => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_EDIT_PREVIEW | SESSION_EDIT_PROMPT | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_HANDOFF | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -431,6 +447,8 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         // pre-approved tools widen policy: the host requires admin for those.
         | AUTOMATION_CREATE | AUTOMATION_UPDATE | AUTOMATION_DELETE | AUTOMATION_RUN_NOW
         | NOTE_CREATE | NOTE_UPDATE | NOTE_DELETE
+        | REVIEW_PIN_ADD | REVIEW_PIN_UPDATE | REVIEW_PIN_REMOVE | REVIEW_PIN_APPLY
+        | DECISION_ANSWER
         | MEMORY_PAGE_SAVE | MEMORY_PAGE_DELETE | MEMORY_REVERT | MEMORY_CONSOLIDATE
         // Runs only the agent's own login command; the account is the one
         // you sign in to in your own browser.
@@ -573,6 +591,13 @@ mod tests {
             NOTE_CREATE,
             NOTE_UPDATE,
             NOTE_DELETE,
+            REVIEW_PIN_LIST,
+            REVIEW_PIN_ADD,
+            REVIEW_PIN_UPDATE,
+            REVIEW_PIN_REMOVE,
+            REVIEW_PIN_APPLY,
+            DECISION_LIST,
+            DECISION_ANSWER,
             MEMORY_PAGES,
             MEMORY_PAGE_SAVE,
             MEMORY_PAGE_DELETE,

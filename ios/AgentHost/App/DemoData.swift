@@ -182,7 +182,7 @@ struct DemoData {
             hostId: "host-demo",
             version: "0.1.0",
             os: "Linux",
-            protocolVersion: RPC.usageQuotasProtocolVersion,
+            protocolVersion: RPC.hybridProtocolVersion,
             agents: [
                 Self.agent("claude", "Claude Code", profile: ("claude-work", "Work"), dir: "~/.claude-work"),
                 Self.agent("claude", "Claude Code", profile: ("claude-personal", "Personal"), dir: "~/.claude-p"),

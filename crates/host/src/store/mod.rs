@@ -10,6 +10,7 @@ mod devices;
 mod events;
 mod memory;
 mod notes;
+mod review_pins;
 mod schema;
 mod sessions;
 mod workspaces;

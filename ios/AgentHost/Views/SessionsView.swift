@@ -16,6 +16,8 @@ enum Route: Hashable {
     case memory(String)
     /// Mobile Usage Limits screen (protocol 32 hosts).
     case usageLimits
+    /// Unified Hybrid workspace (L0 Decisions · L1 Canvas · L2 Trace, protocol 37).
+    case hybrid
 }
 
 /// Sessions grouped by workspace (Quick tasks first). The host's name and
@@ -210,6 +212,13 @@ struct SessionsView: View {
                 // nothing when tapped. So the rest live in this menu.
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        if model.hostSupportsHybrid {
+                            Button {
+                                path.append(.hybrid)
+                            } label: {
+                                Label("Hybrid Workspace (L0/L1/L2)", systemImage: "square.stack.3d.up")
+                            }
+                        }
                         if model.screenStatus?.policy.enabled == true {
                             Button {
                                 showScreen = true
@@ -252,6 +261,8 @@ struct SessionsView: View {
                     MemoryView(workspaceId: workspaceId)
                 case .usageLimits:
                     UsageLimitsView()
+                case .hybrid:
+                    HybridWorkspaceView()
                 }
             }
             .archiveFlow($archiving)

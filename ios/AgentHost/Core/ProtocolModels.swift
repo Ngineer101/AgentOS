@@ -138,6 +138,12 @@ enum EventKind {
     /// device}`: the session was handed to another agent or login
     /// (`session.handoff`, protocol 35). What follows is the new agent's.
     static let agentChanged = "agent.changed"
+    /// Structured untrusted agent choice requested (`agenthost__ask_decision`, protocol 37).
+    static let decisionRequested = "decision.requested"
+    /// How an agent choice ended (protocol 37).
+    static let decisionResolved = "decision.resolved"
+    /// A batch of spatial review pins was compiled and sent (protocol 37).
+    static let reviewPinApplied = "review_pin.applied"
 }
 
 /// `SessionState` values.

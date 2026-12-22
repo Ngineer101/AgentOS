@@ -1470,6 +1470,70 @@ fn sidebar(s: &mut App) {
 }
 
 pub const SCENES: &[(&str, fn(&mut App))] = &[
+    ("hybrid", |s| {
+        session(s);
+        if let Some(i) = s.info.as_mut() {
+            i.protocol_version = PROTOCOL_VERSION;
+        }
+        s.hybrid_mode = true;
+        s.hybrid_altitude = crate::model::HybridAltitude::L0Decisions;
+        s.decisions = vec![AgentDecision {
+            decision_id: "dec_demo_1".into(),
+            session_id: "ses_1".into(),
+            title: "Pick Noise key-rotation strategy".into(),
+            summary: "Rotating transport keys immediately drops iOS background sockets during Wi-Fi to 5G handoff.".into(),
+            options: vec![
+                DecisionOption {
+                    id: "dual_key".into(),
+                    label: "Dual-key 60s overlap".into(),
+                    summary: "Accept both current and next session key IDs for 60s so mobile frames never drop.".into(),
+                    impact: vec!["0ms drop".into(), "+140 LOC".into(), "Proto v14".into()],
+                    recommended: true,
+                    files: vec!["crates/relay/src/noise.rs".into(), "ios/Transport/NoiseTunnel.swift".into()],
+                },
+                DecisionOption {
+                    id: "fast_0rtt".into(),
+                    label: "Fast 0-RTT reconnect".into(),
+                    summary: "Buffer unacked frames client-side until a fresh handshake settles.".into(),
+                    impact: vec!["~180ms pause".into(), "+42 LOC".into()],
+                    recommended: false,
+                    files: vec!["crates/relay/src/noise.rs".into()],
+                },
+            ],
+            created_at: 1_700_000_000_000,
+        }];
+        s.review_pins.insert(
+            "ses_1".into(),
+            vec![
+                ReviewPin {
+                    pin_id: "pin_demo_1".into(),
+                    session_id: "ses_1".into(),
+                    path: "ios/Sync/EventStore.swift".into(),
+                    start_line: 42,
+                    end_line: 44,
+                    snippet: Some("+ current.replaceEvents(incoming.events)".into()),
+                    note: "Append delta events beyond current.lastSeq instead of replacing the array.".into(),
+                    status: ReviewPinStatus::Queued,
+                    applied_seq: None,
+                    created_at: 1_700_000_000_100,
+                    updated_at: 1_700_000_000_100,
+                },
+                ReviewPin {
+                    pin_id: "pin_demo_2".into(),
+                    session_id: "ses_1".into(),
+                    path: "ios/Sync/EventStore.swift".into(),
+                    start_line: 57,
+                    end_line: 59,
+                    snippet: Some("+ return events.filter { !$0.isSuperseded }".into()),
+                    note: "Use the existing rewoundMask helper instead of filtering inline.".into(),
+                    status: ReviewPinStatus::Queued,
+                    applied_seq: None,
+                    created_at: 1_700_000_000_200,
+                    updated_at: 1_700_000_000_200,
+                },
+            ],
+        );
+    }),
     ("sidebar", sidebar),
     ("sidebar-search", |s| {
         sidebar(s);

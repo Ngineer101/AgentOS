@@ -2337,6 +2337,49 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
         }
         // Its own item, wrapped so it keeps its key under the row's.
         EventType::AgentFile => col().w_full().child(crate::agentfile::item(s, &sess.session_id, &crate::agentfile::parse(e)?, t, k)),
+        EventType::DecisionRequested => {
+            let title = p["title"].as_str().unwrap_or("Agent asked for a choice");
+            let badge = row()
+                .key(format!("decision-req-{}", e.seq))
+                .gap(6.0)
+                .px(10.0)
+                .py(4.0)
+                .center_y()
+                .radius(t.box_radius)
+                .fill(t.accent.alpha(0.12))
+                .child(text(format!("Choice requested: {}", clip(title, 80))).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.accent_text));
+            row().w_full().py(2.0).child(badge)
+        }
+        EventType::DecisionResolved => {
+            let label = p["option_label"]
+                .as_str()
+                .or(p["option_id"].as_str())
+                .unwrap_or(if p["deferred"] == true { "Deferred" } else { "Answered" });
+            let badge = row()
+                .key(format!("decision-res-{}", e.seq))
+                .gap(6.0)
+                .px(10.0)
+                .py(3.0)
+                .center_y()
+                .radius(t.box_radius)
+                .fill(Color::WHITE.alpha(0.05))
+                .child(text(format!("Choice resolved: {}", clip(label, 80))).font(TextStyle::new(t.fs_small, 400.0)).color(t.text2));
+            row().w_full().py(2.0).child(badge)
+        }
+        EventType::PinBatchApplied => {
+            let count = p["count"].as_u64().unwrap_or(0);
+            let plural = if count == 1 { "" } else { "s" };
+            let badge = row()
+                .key(format!("pin-batch-{}", e.seq))
+                .gap(6.0)
+                .px(10.0)
+                .py(4.0)
+                .center_y()
+                .radius(t.box_radius)
+                .fill(t.ok.alpha(0.12))
+                .child(text(format!("Applied {count} spatial review pin{plural}")).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.ok));
+            row().w_full().py(2.0).child(badge)
+        }
         EventType::NetDenied => {
             let host = str_of(&p["host"]);
             let ws = sess.workspace_id.clone();

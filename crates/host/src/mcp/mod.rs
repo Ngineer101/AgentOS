@@ -39,6 +39,7 @@ mod approvals;
 mod automation_tools;
 mod browser_tools;
 mod builtin_tools;
+mod decision_tools;
 mod file_tools;
 mod memory_tools;
 mod oauth;
@@ -53,6 +54,7 @@ mod server;
 mod test_mcp_server;
 
 pub use approvals::{RUN_EVERYTHING_CONFIRMED_KEY, STILL_ASK_KEY};
+pub use decision_tools::ASK_DECISION_TOOL;
 pub use file_tools::SEND_FILE_TOOL;
 pub use memory_tools::{MEMORY_READ_TOOL, MEMORY_SEARCH_TOOL, MEMORY_TOOL_PREFIX, MEMORY_WRITE_TOOL};
 pub use overflow_tools::{deferral_policy, CALL_TOOL_TOOL, DEFERRAL_POLICY_KEY, TOOL_SCHEMA_TOOL};
@@ -60,6 +62,7 @@ pub use remote_client::NeedsSignIn;
 
 use approvals::{marked, Asked, Pending};
 use browser_tools::browser_tool_defs;
+use decision_tools::PendingDecision;
 use remote_client::RemoteSession;
 
 /// How long an `ask` call waits before it is denied.
@@ -102,6 +105,7 @@ pub struct Gateway {
     socket: PathBuf,
     regs: Mutex<HashMap<String, SessionReg>>,
     approvals: Mutex<HashMap<String, Pending>>,
+    decisions: Mutex<HashMap<String, PendingDecision>>,
     waiting: Mutex<HashMap<String, usize>>,
     remotes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<RemoteSession>>>>,
     http: reqwest::Client,
@@ -235,6 +239,7 @@ impl GatewayApi for Gateway {
                 let _ = p.tx.send((ApprovalDecision::Deny, "session ended".into()));
             }
         }
+        self.drop_session_decisions(session_id);
     }
 
     fn socket_path(&self) -> PathBuf {
@@ -326,6 +331,7 @@ mod tests {
             socket: dir.path().join("gw.sock"),
             regs: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
+            decisions: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             remotes: Mutex::new(HashMap::new()),
             http: reqwest::Client::builder()
@@ -389,6 +395,7 @@ mod tests {
             socket: dir.join("gw.sock"),
             regs: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
+            decisions: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             remotes: Mutex::new(HashMap::new()),
             http: reqwest::Client::new(),

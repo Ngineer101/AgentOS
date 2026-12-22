@@ -559,6 +559,60 @@ fn build_contract() -> Value {
         cached: false,
     };
 
+    let review_pin = ReviewPin {
+        pin_id: "pin_1".into(),
+        session_id: "ses_1".into(),
+        path: "ios/Sync/EventStore.swift".into(),
+        start_line: 42,
+        end_line: 44,
+        snippet: Some("+ current.replaceEvents(incoming.events)".into()),
+        note: "Append delta events beyond current.lastSeq".into(),
+        status: ReviewPinStatus::Queued,
+        applied_seq: None,
+        created_at: 1_700_000_000_000,
+        updated_at: 1_700_000_000_500,
+    };
+
+    let review_pin_changed = ReviewPinChanged {
+        session_id: "ses_1".into(),
+        pin_id: "pin_1".into(),
+        pin: Some(review_pin.clone()),
+        removed: false,
+    };
+
+    let agent_decision = AgentDecision {
+        decision_id: "dec_1".into(),
+        session_id: "ses_1".into(),
+        title: "Pick Noise key-rotation strategy".into(),
+        summary: "Choose how to transition transport keys during Wi-Fi to 5G handoff.".into(),
+        options: vec![
+            DecisionOption {
+                id: "dual_key".into(),
+                label: "Dual-key 60s overlap".into(),
+                summary: "Accept both current and next keys for 60s.".into(),
+                impact: vec!["0ms drop".into(), "Proto v14".into()],
+                recommended: true,
+                files: vec!["crates/relay/src/noise.rs".into()],
+            },
+            DecisionOption {
+                id: "fast_0rtt".into(),
+                label: "Fast 0-RTT reconnect".into(),
+                summary: "Buffer frames client-side during reconnect.".into(),
+                impact: vec!["~180ms pause".into(), "+42 LOC".into()],
+                recommended: false,
+                files: vec!["crates/relay/src/noise.rs".into()],
+            },
+        ],
+        created_at: 1_700_000_000_000,
+    };
+
+    let decision_changed = DecisionChanged {
+        session_id: "ses_1".into(),
+        decision_id: "dec_1".into(),
+        decision: Some(agent_decision.clone()),
+        resolved: false,
+    };
+
     let methods: std::collections::BTreeMap<&str, &str> = [
         ("host_info", m::HOST_INFO),
         ("workspace_list", m::WORKSPACE_LIST),
@@ -614,6 +668,13 @@ fn build_contract() -> Value {
         ("note_create", m::NOTE_CREATE),
         ("note_update", m::NOTE_UPDATE),
         ("note_delete", m::NOTE_DELETE),
+        ("review_pin_list", m::REVIEW_PIN_LIST),
+        ("review_pin_add", m::REVIEW_PIN_ADD),
+        ("review_pin_update", m::REVIEW_PIN_UPDATE),
+        ("review_pin_remove", m::REVIEW_PIN_REMOVE),
+        ("review_pin_apply", m::REVIEW_PIN_APPLY),
+        ("decision_list", m::DECISION_LIST),
+        ("decision_answer", m::DECISION_ANSWER),
         ("push_status", m::PUSH_STATUS),
         ("push_set_key", m::PUSH_SET_KEY),
         ("push_register", m::PUSH_REGISTER),
@@ -639,6 +700,8 @@ fn build_contract() -> Value {
         "note_changed": m::N_NOTE_CHANGED,
         "screen_changed": m::N_SCREEN_CHANGED,
         "usage_quota_changed": m::N_USAGE_QUOTA_CHANGED,
+        "review_pin_changed": m::N_REVIEW_PIN_CHANGED,
+        "decision_changed": m::N_DECISION_CHANGED,
     });
 
     let event_types = json!({
@@ -661,6 +724,9 @@ fn build_contract() -> Value {
         "session_cursor": EventType::SessionCursor.as_str(),
         "session_rewound": EventType::SessionRewound.as_str(),
         "agent_changed": EventType::AgentChanged.as_str(),
+        "decision_requested": EventType::DecisionRequested.as_str(),
+        "decision_resolved": EventType::DecisionResolved.as_str(),
+        "review_pin_applied": EventType::PinBatchApplied.as_str(),
     });
 
     let session_states = json!({
@@ -732,6 +798,10 @@ fn build_contract() -> Value {
         "screen_status": screen_status,
         "screen_start_result": screen_start_result,
         "usage_quotas_report": usage_quotas_report,
+        "review_pin": review_pin,
+        "review_pin_changed": review_pin_changed,
+        "agent_decision": agent_decision,
+        "decision_changed": decision_changed,
     });
 
     json!({

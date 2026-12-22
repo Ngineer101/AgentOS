@@ -91,6 +91,10 @@ final class ProtocolContractTests: XCTestCase {
             let screenStatus: ScreenStatusModel
             let screenStartResult: ScreenStartResultModel
             let usageQuotasReport: UsageQuotasReportModel
+            let reviewPin: ReviewPinModel
+            let reviewPinChanged: ReviewPinChangedModel
+            let agentDecision: AgentDecisionModel
+            let decisionChanged: DecisionChangedModel
 
             enum CodingKeys: String, CodingKey {
                 case hostInfo = "host_info"
@@ -127,6 +131,10 @@ final class ProtocolContractTests: XCTestCase {
                 case screenStatus = "screen_status"
                 case screenStartResult = "screen_start_result"
                 case usageQuotasReport = "usage_quotas_report"
+                case reviewPin = "review_pin"
+                case reviewPinChanged = "review_pin_changed"
+                case agentDecision = "agent_decision"
+                case decisionChanged = "decision_changed"
             }
         }
     }
@@ -207,6 +215,12 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(m.usageQuotasReport.providers.first?.windows.count, 2)
         XCTAssertEqual(m.usageQuotasReport.providers.first?.credits?.usedUsd, 12.5)
         XCTAssertEqual(m.usageQuotasReport.providers.first?.local.dailyTokens, 120_000)
+        XCTAssertEqual(m.reviewPin.pinId, "pin_1")
+        XCTAssertEqual(m.reviewPin.status, .queued)
+        XCTAssertEqual(m.reviewPinChanged.pinId, "pin_1")
+        XCTAssertEqual(m.agentDecision.decisionId, "dec_1")
+        XCTAssertEqual(m.agentDecision.options.count, 2)
+        XCTAssertEqual(m.decisionChanged.decisionId, "dec_1")
     }
 
     func testConstantsMatchRustProto() throws {
@@ -282,6 +296,13 @@ final class ProtocolContractTests: XCTestCase {
             "note_create": RPC.noteCreate,
             "note_update": RPC.noteUpdate,
             "note_delete": RPC.noteDelete,
+            "review_pin_list": RPC.reviewPinList,
+            "review_pin_add": RPC.reviewPinAdd,
+            "review_pin_update": RPC.reviewPinUpdate,
+            "review_pin_remove": RPC.reviewPinRemove,
+            "review_pin_apply": RPC.reviewPinApply,
+            "decision_list": RPC.decisionList,
+            "decision_answer": RPC.decisionAnswer,
             "push_status": RPC.pushStatus,
             "push_set_key": RPC.pushSetKey,
             "push_register": RPC.pushRegister,
@@ -306,6 +327,8 @@ final class ProtocolContractTests: XCTestCase {
             "note_changed": RPC.nNoteChanged,
             "screen_changed": RPC.nScreenChanged,
             "usage_quota_changed": RPC.nUsageQuotaChanged,
+            "review_pin_changed": RPC.nReviewPinChanged,
+            "decision_changed": RPC.nDecisionChanged,
         ]
         XCTAssertEqual(expectedNotifications, c.notifications)
 
@@ -329,6 +352,9 @@ final class ProtocolContractTests: XCTestCase {
             "session_cursor": EventKind.sessionCursor,
             "session_rewound": EventKind.sessionRewound,
             "agent_changed": EventKind.agentChanged,
+            "decision_requested": EventKind.decisionRequested,
+            "decision_resolved": EventKind.decisionResolved,
+            "review_pin_applied": EventKind.reviewPinApplied,
         ]
         XCTAssertEqual(expectedEvents, c.eventTypes)
 

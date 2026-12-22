@@ -36,6 +36,7 @@ impl Gateway {
             socket,
             regs: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
+            decisions: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             remotes: Mutex::new(HashMap::new()),
             http: reqwest::Client::builder()
@@ -402,6 +403,9 @@ impl Gateway {
         }
         if name == SEND_FILE_TOOL {
             return self.send_file(session_id, args).await;
+        }
+        if name == ASK_DECISION_TOOL {
+            return self.ask_decision_tool(session_id, args).await;
         }
         if name == GIT_PUSH_TOOL || name == GIT_FETCH_TOOL {
             return self.git_tool(session_id, name == GIT_PUSH_TOOL, args).await;

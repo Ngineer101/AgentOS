@@ -187,6 +187,7 @@ mod tests {
             socket: dir.path().join("gw.sock"),
             regs: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
+            decisions: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             remotes: Mutex::new(HashMap::new()),
             http: reqwest::Client::new(),

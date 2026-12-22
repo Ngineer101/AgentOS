@@ -125,6 +125,27 @@ pub enum Menu {
     Pick(&'static str),
 }
 
+/// Active altitude inside the Unified Hybrid workspace (`hybrid.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HybridAltitude {
+    /// Cross-session ambient glance + Decision Stack triage.
+    #[default]
+    L0Decisions,
+    /// Living Artifact-First Canvas + Spatial Review Pins.
+    L1Canvas,
+    /// L1 live pin progress + expanded L2 Raw ACP Trace & Rewind.
+    L2Trace,
+}
+
+/// Artifact sub-tab inside L1 Artifact Canvas.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HybridArtifactTab {
+    #[default]
+    Diff,
+    Files,
+    Plan,
+}
+
 /// One status vocabulary everywhere: the sidebar, the toolbar capsule, the header.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -843,6 +864,24 @@ pub struct App {
     pub builtins: Vec<BuiltinTool>,
     pub devices: Vec<Device>,
     pub approvals: Vec<PendingApproval>,
+    /// Structured untrusted agent decisions (`agenthost__ask_decision`, protocol 37).
+    pub decisions: Vec<AgentDecision>,
+    /// Spatial review pins per session (`review_pin.*`, protocol 37).
+    pub review_pins: HashMap<String, Vec<ReviewPin>>,
+    /// Unified Hybrid workspace mode (L0 Decisions / L1 Canvas / L2 Trace).
+    pub hybrid_mode: bool,
+    pub hybrid_altitude: HybridAltitude,
+    pub hybrid_artifact_tab: HybridArtifactTab,
+    /// Selected index in the L0 Decision Stack.
+    pub hybrid_decision_idx: usize,
+    /// Selected option id per `decision_id` before clicking Confirm.
+    pub hybrid_option_pick: HashMap<String, String>,
+    /// Optional steering note attached when answering an agent decision.
+    pub hybrid_decision_note: TextEdit,
+    /// Spatial pin composer inputs in L1 Artifact Canvas.
+    pub pin_path: TextEdit,
+    pub pin_lines: TextEdit,
+    pub pin_note: TextEdit,
     /// Home's numbers, as the host last counted them for `stats_range` (protocol 23).
     pub stats: Option<Stats>,
     /// The period Home's numbers cover.
@@ -1197,6 +1236,17 @@ pub fn init() -> App {
         builtins: vec![],
         devices: vec![],
         approvals: vec![],
+        decisions: vec![],
+        review_pins: HashMap::new(),
+        hybrid_mode: false,
+        hybrid_altitude: HybridAltitude::L0Decisions,
+        hybrid_artifact_tab: HybridArtifactTab::Diff,
+        hybrid_decision_idx: 0,
+        hybrid_option_pick: HashMap::new(),
+        hybrid_decision_note: TextEdit::new(""),
+        pin_path: TextEdit::new(""),
+        pin_lines: TextEdit::new(""),
+        pin_note: TextEdit::new(""),
         stats: None,
         stats_range: crate::home::Range::Week,
         stats_gen: 0,
@@ -2150,6 +2200,251 @@ impl App {
         }
     }
 
+    /// Whether the host speaks protocol 37 (`review_pin.*`, `decision.*`).
+    pub fn host_has_hybrid(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 37)
+    }
+
+    /// Toggle between Classic and Unified Hybrid workspace modes.
+    pub fn toggle_hybrid_mode(&mut self) {
+        self.set_hybrid_mode(!self.hybrid_mode);
+    }
+
+    pub fn set_hybrid_mode(&mut self, on: bool) {
+        self.hybrid_mode = on;
+        if on {
+            self.close_overlays();
+            if self.host_has_hybrid() {
+                self.refresh(Refresh::Decisions);
+                if let Screen::Session(id) = &self.screen {
+                    let sid = id.clone();
+                    self.load_review_pins(&sid);
+                    self.files_sync();
+                }
+            }
+        }
+        if self.save_prefs {
+            let mut p = crate::prefs::load();
+            p.hybrid_mode = Some(on);
+            crate::prefs::save(&p);
+        }
+    }
+
+    /// Switch semantic zoom altitude (`L0`, `L1`, `L2`) inside Hybrid mode.
+    pub fn set_hybrid_altitude(&mut self, alt: HybridAltitude) {
+        self.hybrid_altitude = alt;
+        if matches!(alt, HybridAltitude::L1Canvas | HybridAltitude::L2Trace) {
+            // Ensure a session is focused when zooming into L1/L2.
+            let target = match &self.screen {
+                Screen::Session(id) if self.session(id).is_some() => Some(id.clone()),
+                _ => self.sidebar_order().into_iter().next().or_else(|| self.sessions.first().map(|x| x.session_id.clone())),
+            };
+            if let Some(sid) = target {
+                if self.screen != Screen::Session(sid.clone()) {
+                    self.open_session(&sid);
+                } else {
+                    self.load_review_pins(&sid);
+                    self.files_sync();
+                }
+                if alt == HybridAltitude::L1Canvas && self.changes_available() {
+                    self.panel_tab = PanelTab::Changes;
+                    self.files_sync();
+                }
+            }
+        }
+    }
+
+    /// Fetch queued/applied spatial review pins for one session.
+    pub fn load_review_pins(&self, session_id: &str) {
+        if self.host_has_hybrid() {
+            self.call(
+                Tag::ReviewPins(session_id.to_string()),
+                m::REVIEW_PIN_LIST,
+                json!({"session_id": session_id}),
+            );
+        }
+    }
+
+    /// Spatial review pins for `session_id`, empty when none loaded.
+    pub fn session_review_pins(&self, session_id: &str) -> &[ReviewPin] {
+        self.review_pins.get(session_id).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+
+    /// Parse a user-typed line range like `"42"` or `"42-44"` into `(start, end)`.
+    pub fn parse_pin_lines(raw: &str) -> (u32, u32) {
+        let s = raw.trim();
+        if s.is_empty() {
+            return (0, 0);
+        }
+        let sep = if s.contains('-') { '-' } else if s.contains('–') { '–' } else { ':' };
+        if let Some((a, b)) = s.split_once(sep) {
+            let start = a.trim().parse::<u32>().unwrap_or(0);
+            let end = b.trim().parse::<u32>().unwrap_or(start).max(start);
+            (start, end)
+        } else {
+            let n = s.parse::<u32>().unwrap_or(0);
+            (n, n)
+        }
+    }
+
+    /// Add a new spatial review pin from the L1 pin composer.
+    pub fn submit_review_pin(&mut self, session_id: &str) {
+        let path = self.pin_path.text.trim().to_string();
+        let note = self.pin_note.text.trim().to_string();
+        if path.is_empty() {
+            self.error = Some("Enter a workspace-relative file path for the pin.".into());
+            return;
+        }
+        if let Err(msg) = validate_review_pin_path(&path) {
+            self.error = Some(format!("Invalid pin path: {msg}."));
+            return;
+        }
+        if note.is_empty() {
+            self.error = Some("Enter a directive for the review pin.".into());
+            return;
+        }
+        let (start_line, end_line) = Self::parse_pin_lines(&self.pin_lines.text);
+        let sid = session_id.to_string();
+        if self.bridge.is_some() && self.host_has_hybrid() {
+            self.call(
+                Tag::ReviewPinSaved(sid.clone()),
+                m::REVIEW_PIN_ADD,
+                json!({
+                    "session_id": sid,
+                    "path": path,
+                    "start_line": start_line,
+                    "end_line": end_line,
+                    "note": note,
+                }),
+            );
+        } else {
+            // Offline / demo mode updates local state directly.
+            let id = format!("pin_local_{}", self.next_local_id);
+            self.next_local_id += 1;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let pin = ReviewPin {
+                pin_id: id,
+                session_id: sid.clone(),
+                path,
+                start_line,
+                end_line,
+                snippet: None,
+                note,
+                status: ReviewPinStatus::Queued,
+                applied_seq: None,
+                created_at: now,
+                updated_at: now,
+            };
+            self.review_pins.entry(sid).or_default().push(pin);
+        }
+        self.pin_note.clear();
+        self.pin_lines.clear();
+    }
+
+    /// Remove a spatial review pin.
+    pub fn remove_review_pin(&mut self, session_id: &str, pin_id: &str) {
+        if self.bridge.is_some() && self.host_has_hybrid() {
+            self.act(
+                "Remove review pin",
+                m::REVIEW_PIN_REMOVE,
+                json!({"pin_id": pin_id}),
+                Refresh::None,
+            );
+        }
+        if let Some(list) = self.review_pins.get_mut(session_id) {
+            list.retain(|p| p.pin_id != pin_id);
+        }
+    }
+
+    /// Compile and apply all queued review pins for `session_id` in one batch.
+    pub fn apply_review_pins(&mut self, session_id: &str) {
+        let queued_ids: Vec<String> = self
+            .session_review_pins(session_id)
+            .iter()
+            .filter(|p| p.status == ReviewPinStatus::Queued)
+            .map(|p| p.pin_id.clone())
+            .collect();
+        if queued_ids.is_empty() {
+            self.notice = Some("No queued review pins to apply.".into());
+            return;
+        }
+        if self.bridge.is_some() && self.host_has_hybrid() {
+            self.call(
+                Tag::ReviewPinApplied(session_id.to_string()),
+                m::REVIEW_PIN_APPLY,
+                json!({"session_id": session_id, "pin_ids": queued_ids}),
+            );
+        } else if let Some(list) = self.review_pins.get_mut(session_id) {
+            for p in list.iter_mut() {
+                if queued_ids.contains(&p.pin_id) {
+                    p.status = ReviewPinStatus::Applying;
+                }
+            }
+            self.hybrid_altitude = HybridAltitude::L2Trace;
+        }
+    }
+
+    /// Answer or defer an untrusted structured agent decision (`agenthost__ask_decision`).
+    pub fn answer_decision(&mut self, decision_id: &str, option_id: Option<String>, defer: bool) {
+        let note = self.hybrid_decision_note.text.trim().to_string();
+        let note_opt = (!note.is_empty()).then_some(note);
+        if self.bridge.is_some() && self.host_has_hybrid() {
+            self.act(
+                "Answer choice",
+                m::DECISION_ANSWER,
+                json!({
+                    "decision_id": decision_id,
+                    "option_id": option_id,
+                    "note": note_opt,
+                    "defer": defer,
+                }),
+                Refresh::Decisions,
+            );
+        }
+        self.decisions.retain(|d| d.decision_id != decision_id);
+        self.hybrid_option_pick.remove(decision_id);
+        self.hybrid_decision_note.clear();
+        self.hybrid_decision_idx = 0;
+    }
+
+    pub fn on_review_pin_changed(&mut self, ch: ReviewPinChanged) {
+        let list = self.review_pins.entry(ch.session_id).or_default();
+        if ch.removed {
+            list.retain(|p| p.pin_id != ch.pin_id);
+        } else if let Some(pin) = ch.pin {
+            if let Some(slot) = list.iter_mut().find(|p| p.pin_id == pin.pin_id) {
+                *slot = pin;
+            } else {
+                list.push(pin);
+            }
+            list.sort_by_key(|p| {
+                let rank = match p.status {
+                    ReviewPinStatus::Queued => 0u8,
+                    ReviewPinStatus::Applying => 1,
+                    ReviewPinStatus::Applied => 2,
+                };
+                (rank, p.created_at)
+            });
+        }
+    }
+
+    pub fn on_decision_changed(&mut self, ch: DecisionChanged) {
+        if ch.resolved {
+            self.decisions.retain(|d| d.decision_id != ch.decision_id);
+            self.hybrid_option_pick.remove(&ch.decision_id);
+        } else if let Some(dec) = ch.decision {
+            if let Some(slot) = self.decisions.iter_mut().find(|d| d.decision_id == dec.decision_id) {
+                *slot = dec;
+            } else {
+                self.decisions.push(dec);
+            }
+            self.decisions.sort_by_key(|d| d.created_at);
+        }
+    }
+
     /// Drag the sidebar's edge to `w` (clamped); `save` on release keeps it between launches.
     pub fn resize_sidebar(&mut self, w: f32, save: bool) {
         self.sidebar_w = Some(w.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W));
@@ -2686,6 +2981,11 @@ impl App {
             }
             Refresh::Devices => self.call(Tag::Devices, m::DEVICE_LIST, json!({})),
             Refresh::Approvals => self.call(Tag::Approvals, m::APPROVAL_LIST, json!({})),
+            Refresh::Decisions => {
+                if self.host_has_hybrid() {
+                    self.call(Tag::Decisions, m::DECISION_LIST, json!({}));
+                }
+            }
             Refresh::HostInfo => self.call(Tag::HostInfo, m::HOST_INFO, json!({})),
             Refresh::ProjectRoots => self.call(Tag::ProjectRoots, m::PROJECT_BROWSE, json!({})),
             Refresh::Archived => self.call(Tag::Archived, m::SESSION_LIST, json!({"archived": true})),
@@ -2769,7 +3069,7 @@ impl App {
     }
 
     pub fn refresh_all(&self) {
-        for r in [Refresh::HostInfo, Refresh::Workspaces, Refresh::Connectors, Refresh::Devices, Refresh::Approvals, Refresh::ProjectRoots, Refresh::Automations, Refresh::Notes] {
+        for r in [Refresh::HostInfo, Refresh::Workspaces, Refresh::Connectors, Refresh::Devices, Refresh::Approvals, Refresh::Decisions, Refresh::ProjectRoots, Refresh::Automations, Refresh::Notes] {
             self.refresh(r);
         }
     }
@@ -2828,6 +3128,7 @@ impl App {
         }
         self.ensure_subscribed(id);
         self.files_sync();
+        self.load_review_pins(id);
         self.mark_seen(false);
     }
 
@@ -3700,6 +4001,41 @@ impl App {
                 (Tag::Approvals, Ok(v)) => {
                     self.approvals = parse(v).unwrap_or_default();
                     self.toast_approvals();
+                }
+                (Tag::Decisions, Ok(v)) => {
+                    self.decisions = parse(v).unwrap_or_default();
+                }
+                (Tag::ReviewPins(sid), Ok(v)) => {
+                    if let Some(pins) = parse::<Vec<ReviewPin>>(v) {
+                        self.review_pins.insert(sid, pins);
+                    }
+                }
+                (Tag::ReviewPinSaved(sid), Ok(v)) => {
+                    if let Some(pin) = parse::<ReviewPin>(v) {
+                        self.on_review_pin_changed(ReviewPinChanged {
+                            session_id: sid,
+                            pin_id: pin.pin_id.clone(),
+                            pin: Some(pin),
+                            removed: false,
+                        });
+                    }
+                }
+                (Tag::ReviewPinSaved(_), Err(e)) => {
+                    self.error = Some(format!("Could not save review pin: {}", e.message));
+                }
+                (Tag::ReviewPinApplied(sid), Ok(v)) => {
+                    if let Some(res) = parse::<ReviewPinApplyResult>(v) {
+                        self.notice = Some(format!(
+                            "Applying {} spatial review pin{}…",
+                            res.pin_ids.len(),
+                            if res.pin_ids.len() == 1 { "" } else { "s" }
+                        ));
+                        self.load_review_pins(&sid);
+                        self.hybrid_altitude = HybridAltitude::L2Trace;
+                    }
+                }
+                (Tag::ReviewPinApplied(_), Err(e)) => {
+                    self.error = Some(format!("Could not apply review pins: {}", e.message));
                 }
                 (Tag::SideAsked(sess), Ok(v)) => {
                     self.side_pending.remove(&sess);
@@ -4996,6 +5332,16 @@ impl App {
             m::N_NOTE_CHANGED => {
                 if let Some(ch) = parse::<NoteChanged>(n.params) {
                     self.on_note_changed(ch);
+                }
+            }
+            m::N_REVIEW_PIN_CHANGED => {
+                if let Some(ch) = parse::<ReviewPinChanged>(n.params) {
+                    self.on_review_pin_changed(ch);
+                }
+            }
+            m::N_DECISION_CHANGED => {
+                if let Some(ch) = parse::<DecisionChanged>(n.params) {
+                    self.on_decision_changed(ch);
                 }
             }
             m::N_TERMINAL_OUTPUT => {

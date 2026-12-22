@@ -94,6 +94,7 @@ pub(super) fn default_builtin_tool_defs(include_browser: bool, include_memory: b
     let mut tools = git_tools();
     tools.push(run_command_def());
     tools.push(file_tools::send_file_def());
+    tools.push(decision_tools::ask_decision_def());
     tools.push(automation_tools::create_automation_def());
     if include_browser {
         tools.extend(browser_tool_defs());
@@ -111,6 +112,7 @@ impl Gateway {
         let mut tools = git_tools();
         tools.push(run_command_def());
         tools.push(file_tools::send_file_def());
+        tools.push(decision_tools::ask_decision_def());
         if self.automations.get().is_some() {
             tools.push(automation_tools::create_automation_def());
         }
