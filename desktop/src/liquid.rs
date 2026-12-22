@@ -12,6 +12,7 @@
 
 use crate::model::App;
 use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::gpu::{DeviceType, TextureFormat};
 use rune::render::{EffectSite, Instance, KIND_EFFECT};
 use rune::El;
 use rune_fx::{rgb, FillAnchor, Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, LiquidMetalParams, Shape};
@@ -84,7 +85,7 @@ fn layer(shape: Shape, strength: f32, time: f32, still: bool) -> FxLayer {
 
 struct Gpu {
     device: DeviceKey,
-    format: wgpu::TextureFormat,
+    format: TextureFormat,
     fx: FxRenderer,
     /// Drawn on the CPU (llvmpipe, WARP): a full window repainted every frame is too much there.
     software: bool,
@@ -117,10 +118,10 @@ impl Liquid {
             self.refused = Some(device);
             return false;
         };
-        let software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+        let software = adapter.get_info().device_type == DeviceType::Cpu;
         let mut fx = FxRenderer::new(f.device, f.format, FxOptions { dither: true });
         // A slot fading in or out with its screen is drawn into an isolated layer.
-        fx.add_format(f.device, wgpu::TextureFormat::Rgba16Float);
+        fx.add_format(f.device, TextureFormat::Rgba16Float);
         self.gpu = Some(Gpu { device, format: f.format, fx, software });
         true
     }
@@ -174,14 +175,12 @@ impl Compositor<App> for Liquid {
             places.push(FxSlot::default().scale(*k).clip(cut(*rect, *clip), [0; 4]));
         }
         let (device, queue, size) = (f.device, f.queue, f.size);
-        let stops = f.rt.fade_stops();
         let fx = &mut gpu.fx;
         fx.set_srgb_blend(f.srgb_blend());
-        fx.set_fade_stops(stops);
+        fx.set_fade_stops(f.rt.fade_stops());
         fx.prepare_with_slots(device, queue, &FxFrame { viewport: [size.0, size.1], scale: 1.0, layers: &layers, backdrop: None, sources: &[] }, &places);
         let clear = f.rt.clear_color();
-        f.ui.set_fade_stops(stops);
-        f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
+        f.prepare_ui();
         f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site: &EffectSite<'_>| {
             if let Some(k) = slots.iter().position(|s| s.0 == site.index) {
                 fx.draw_layer_in(pass, site.format, site.origin, k);
