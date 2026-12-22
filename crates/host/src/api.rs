@@ -223,6 +223,12 @@ pub async fn serve_connection(
                     Ok(BusMsg::NoteChanged(n)) if conn.greeted => {
                         conn.notify(m::N_NOTE_CHANGED, serde_json::to_value(n).unwrap()).await;
                     }
+                    Ok(BusMsg::ReviewPinChanged(p)) if conn.greeted => {
+                        conn.notify(m::N_REVIEW_PIN_CHANGED, serde_json::to_value(p).unwrap()).await;
+                    }
+                    Ok(BusMsg::DecisionChanged(d)) if conn.greeted => {
+                        conn.notify(m::N_DECISION_CHANGED, serde_json::to_value(d).unwrap()).await;
+                    }
                     Ok(BusMsg::MemoryChanged(c)) if conn.greeted => {
                         conn.notify(m::N_MEMORY_CHANGED, serde_json::to_value(c).unwrap()).await;
                     }
@@ -615,6 +621,184 @@ impl Conn {
                 let ap: ApprovalRespondParams = params(p)?;
                 h.approval_respond(&ap, &self.principal)?;
                 Ok(json!({"ok": true}))
+            }
+            m::DECISION_LIST => {
+                let dp: DecisionListParams = params(p)?;
+                to_value(h.gateway_decisions(dp.session_id.as_deref()))
+            }
+            m::DECISION_ANSWER => {
+                let dp: DecisionAnswerParams = params(p)?;
+                h.decision_answer(&dp, &self.principal)?;
+                Ok(json!({"ok": true}))
+            }
+            m::REVIEW_PIN_LIST => {
+                let r: SessionRef = params(p)?;
+                if h.ctx.store.session_get(&r.session_id).map_err(internal)?.is_none() {
+                    return Err(RpcError::not_found(format!("no session {}", r.session_id)));
+                }
+                to_value(h.ctx.store.review_pin_list(&r.session_id).map_err(internal)?)
+            }
+            m::REVIEW_PIN_ADD => {
+                let ap: ReviewPinAddParams = params(p)?;
+                if h.ctx.store.session_get(&ap.session_id).map_err(internal)?.is_none() {
+                    return Err(RpcError::not_found(format!("no session {}", ap.session_id)));
+                }
+                let path = validate_review_pin_path(&ap.path).map_err(RpcError::invalid_params)?;
+                let note = ap.note.trim();
+                if note.is_empty() {
+                    return Err(RpcError::invalid_params("pin note must not be empty"));
+                }
+                if note.len() > MAX_REVIEW_PIN_NOTE {
+                    return Err(RpcError::invalid_params(format!(
+                        "pin note exceeds {MAX_REVIEW_PIN_NOTE} bytes"
+                    )));
+                }
+                if h.ctx.store.review_pin_count(&ap.session_id).map_err(internal)? >= MAX_REVIEW_PINS_PER_SESSION {
+                    return Err(RpcError::invalid_params(format!(
+                        "a session can have at most {MAX_REVIEW_PINS_PER_SESSION} review pins"
+                    )));
+                }
+                let snippet = ap
+                    .snippet
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| crate::util::truncate(s, MAX_REVIEW_PIN_SNIPPET).0);
+                let end_line = if ap.end_line < ap.start_line { ap.start_line } else { ap.end_line };
+                let now = crate::util::now_ms();
+                let pin = ReviewPin {
+                    pin_id: crate::util::new_id("pin"),
+                    session_id: ap.session_id.clone(),
+                    path,
+                    start_line: ap.start_line,
+                    end_line,
+                    snippet,
+                    note: note.to_string(),
+                    status: ReviewPinStatus::Queued,
+                    applied_seq: None,
+                    created_at: now,
+                    updated_at: now,
+                };
+                h.ctx.store.review_pin_insert(&pin).map_err(internal)?;
+                h.ctx.bus.publish(BusMsg::ReviewPinChanged(ReviewPinChanged {
+                    session_id: pin.session_id.clone(),
+                    pin_id: pin.pin_id.clone(),
+                    pin: Some(pin.clone()),
+                    removed: false,
+                }));
+                to_value(pin)
+            }
+            m::REVIEW_PIN_UPDATE => {
+                let up: ReviewPinUpdateParams = params(p)?;
+                let note = up.note.trim();
+                if note.is_empty() {
+                    return Err(RpcError::invalid_params("pin note must not be empty"));
+                }
+                if note.len() > MAX_REVIEW_PIN_NOTE {
+                    return Err(RpcError::invalid_params(format!(
+                        "pin note exceeds {MAX_REVIEW_PIN_NOTE} bytes"
+                    )));
+                }
+                let updated = h
+                    .ctx
+                    .store
+                    .review_pin_update(&up.pin_id, note, up.start_line, up.end_line)
+                    .map_err(|e| RpcError::invalid_params(e.to_string()))?
+                    .ok_or_else(|| RpcError::not_found(format!("no review pin {}", up.pin_id)))?;
+                h.ctx.bus.publish(BusMsg::ReviewPinChanged(ReviewPinChanged {
+                    session_id: updated.session_id.clone(),
+                    pin_id: updated.pin_id.clone(),
+                    pin: Some(updated.clone()),
+                    removed: false,
+                }));
+                to_value(updated)
+            }
+            m::REVIEW_PIN_REMOVE => {
+                let r: ReviewPinRef = params(p)?;
+                let removed = h.ctx.store.review_pin_remove(&r.pin_id).map_err(internal)?;
+                if let Some(pin) = removed {
+                    h.ctx.bus.publish(BusMsg::ReviewPinChanged(ReviewPinChanged {
+                        session_id: pin.session_id,
+                        pin_id: pin.pin_id,
+                        pin: None,
+                        removed: true,
+                    }));
+                    Ok(json!({"removed": true}))
+                } else {
+                    Ok(json!({"removed": false}))
+                }
+            }
+            m::REVIEW_PIN_APPLY => {
+                let ap: ReviewPinApplyParams = params(p)?;
+                if h.ctx.store.session_get(&ap.session_id).map_err(internal)?.is_none() {
+                    return Err(RpcError::not_found(format!("no session {}", ap.session_id)));
+                }
+                let all_pins = h.ctx.store.review_pin_list(&ap.session_id).map_err(internal)?;
+                let queued: Vec<ReviewPin> = match ap.pin_ids.as_ref() {
+                    Some(ids) => all_pins
+                        .into_iter()
+                        .filter(|pin| pin.status == ReviewPinStatus::Queued && ids.contains(&pin.pin_id))
+                        .collect(),
+                    None => all_pins
+                        .into_iter()
+                        .filter(|pin| pin.status == ReviewPinStatus::Queued)
+                        .collect(),
+                };
+                if queued.is_empty() {
+                    return Err(RpcError::invalid_params("no queued review pins to apply"));
+                }
+                let mut prompt_text = String::from("Apply these spatial review pins in one pass:\n");
+                for (i, pin) in queued.iter().enumerate() {
+                    let loc = match (pin.start_line, pin.end_line) {
+                        (0, _) => "file".to_string(),
+                        (s, e) if e <= s => format!("line {s}"),
+                        (s, e) => format!("lines {s}-{e}"),
+                    };
+                    prompt_text.push_str(&format!("\n{}. `{}` ({loc}) [{}]\n", i + 1, pin.path, pin.pin_id));
+                    if let Some(snip) = &pin.snippet {
+                        for line in snip.lines().take(6) {
+                            prompt_text.push_str(&format!("> {line}\n"));
+                        }
+                    }
+                    prompt_text.push_str(&format!("Directive: {}\n", pin.note));
+                }
+                if let Some(extra) = ap.extra_note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    prompt_text.push_str(&format!("\nAdditional instruction: {extra}\n"));
+                }
+                let prompt = h.sessions.prompt(
+                    SessionPromptParams {
+                        session_id: ap.session_id.clone(),
+                        text: prompt_text,
+                        prompt_id: crate::util::new_id("pinp"),
+                        attachments: vec![],
+                    },
+                    &self.principal.label,
+                )?;
+                let pin_ids: Vec<String> = queued.iter().map(|pin| pin.pin_id.clone()).collect();
+                let updated = h
+                    .ctx
+                    .store
+                    .review_pin_mark_applying(&ap.session_id, &pin_ids, prompt.seq)
+                    .map_err(internal)?;
+                let _ = h.ctx.append(
+                    &ap.session_id,
+                    EventType::PinBatchApplied,
+                    json!({
+                        "pin_ids": pin_ids,
+                        "count": updated.len(),
+                        "prompt_seq": prompt.seq,
+                        "device": self.principal.label,
+                    }),
+                );
+                for pin in updated {
+                    h.ctx.bus.publish(BusMsg::ReviewPinChanged(ReviewPinChanged {
+                        session_id: pin.session_id.clone(),
+                        pin_id: pin.pin_id.clone(),
+                        pin: Some(pin),
+                        removed: false,
+                    }));
+                }
+                to_value(ReviewPinApplyResult { prompt, pin_ids })
             }
 
             m::CONNECTOR_LIST

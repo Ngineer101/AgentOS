@@ -35,6 +35,14 @@ pub enum Tag {
     ProjectSkills(String),
     Devices,
     Approvals,
+    /// `decision.list` (protocol 37): structured untrusted agent forks.
+    Decisions,
+    /// `review_pin.list` for a session (protocol 37).
+    ReviewPins(String),
+    /// `review_pin.add` / `review_pin.update` for a session.
+    ReviewPinSaved(String),
+    /// `review_pin.apply` for a session.
+    ReviewPinApplied(String),
     PairStart,
     SessionCreated,
     /// `session.fork_preview` for this session (and optional cursor): decides whether
@@ -172,6 +180,7 @@ pub enum Refresh {
     Skills,
     Devices,
     Approvals,
+    Decisions,
     HostInfo,
     ProjectRoots,
     Archived,

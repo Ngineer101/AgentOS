@@ -19,6 +19,12 @@ pub trait ConnectorAdmin: Send + Sync {
     async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError>;
     fn pending(&self) -> Vec<PendingApproval>;
     fn respond(&self, p: &ApprovalRespondParams, who: &Principal) -> Result<(), RpcError>;
+    fn pending_decisions(&self, _session_id: Option<&str>) -> Vec<AgentDecision> {
+        vec![]
+    }
+    fn answer_decision(&self, _p: &DecisionAnswerParams, _who: &Principal) -> Result<(), RpcError> {
+        Err(RpcError::not_found("no such pending decision"))
+    }
     fn builtin_tool_defs(&self) -> Vec<Value> {
         crate::mcp::default_builtin_tool_defs(true, true)
     }
@@ -200,6 +206,24 @@ impl Host {
         match self.connectors.get() {
             Some(c) => c.respond(p, who),
             None => Err(RpcError::not_found("no such approval")),
+        }
+    }
+
+    pub fn gateway_decisions(&self, session_id: Option<&str>) -> Vec<AgentDecision> {
+        self.connectors
+            .get()
+            .map(|c| c.pending_decisions(session_id))
+            .unwrap_or_default()
+    }
+
+    pub fn decision_answer(
+        &self,
+        p: &DecisionAnswerParams,
+        who: &Principal,
+    ) -> Result<(), RpcError> {
+        match self.connectors.get() {
+            Some(c) => c.answer_decision(p, who),
+            None => Err(RpcError::not_found("no such pending decision")),
         }
     }
 

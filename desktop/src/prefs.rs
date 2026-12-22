@@ -35,6 +35,10 @@ pub struct Prefs {
     /// The liquid background behind sessions and Home (`liquid.rs`); `None` is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub liquid: Option<bool>,
+    /// Unified Hybrid workspace mode (L0 Decisions / L1 Artifact Canvas / L2 Trace);
+    /// `None` defaults to Classic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hybrid_mode: Option<bool>,
 }
 
 /// `~/Library/Application Support/AgentHost/` on macOS,
@@ -81,10 +85,10 @@ mod tests {
 
     #[test]
     fn prefs_read_back_and_tolerate_old_files() {
-        let p = Prefs { collapsed: ["ws_1".to_string()].into(), prefer_remote: true, sidebar_w: Some(320.0), panel_w: Some(600.0), side_w: Some(480.0), seen: Some([("ses_1".to_string(), 7)].into()), liquid: Some(false) };
+        let p = Prefs { collapsed: ["ws_1".to_string()].into(), prefer_remote: true, sidebar_w: Some(320.0), panel_w: Some(600.0), side_w: Some(480.0), seen: Some([("ses_1".to_string(), 7)].into()), liquid: Some(false), hybrid_mode: Some(true) };
         let back: Prefs = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
         assert_eq!(back, p);
         let empty: Prefs = serde_json::from_str("{}").unwrap();
-        assert!(empty.collapsed.is_empty() && !empty.prefer_remote && empty.sidebar_w.is_none() && empty.panel_w.is_none() && empty.side_w.is_none() && empty.liquid.is_none(), "a file from before these fields is fine");
+        assert!(empty.collapsed.is_empty() && !empty.prefer_remote && empty.sidebar_w.is_none() && empty.panel_w.is_none() && empty.side_w.is_none() && empty.liquid.is_none() && empty.hybrid_mode.is_none(), "a file from before these fields is fine");
     }
 }

@@ -170,6 +170,10 @@ final class AppModel: ObservableObject {
     /// then) and kept current by `note.changed`. Not cached. See
     /// AppModel+Notes.swift.
     @Published var notes: [NoteModel]?
+    /// Pending structured untrusted agent decisions (`decision.*`, protocol 37).
+    @Published var pendingDecisions: [AgentDecisionModel] = []
+    /// Host-synced spatial review pins per session (`review_pin.*`, protocol 37).
+    @Published var reviewPins: [String: [ReviewPinModel]] = [:]
     /// Each workspace's memory notebook (protocol 27: Brief + Topic Pages),
     /// loaded when its Memory screen is shown and kept current by
     /// `memory.changed`. Not cached. See AppModel+Memory.swift.
@@ -920,6 +924,7 @@ final class AppModel: ObservableObject {
             // The session list first: it is what the first screen shows.
             group.addTask { await self.refreshSessions() }
             group.addTask { await self.refreshApprovals() }
+            group.addTask { await self.refreshDecisions() }
             group.addTask { await self.refreshHostInfo() }
             group.addTask { await self.refreshWorkspaces() }
             group.addTask { await self.refreshDeviceName() }
@@ -1652,6 +1657,10 @@ final class AppModel: ObservableObject {
             screenStatus = try? JSONDecoder().decode(ScreenStatusModel.self, from: data)
         case RPC.nNoteChanged:
             applyNoteChanged(data)
+        case RPC.nReviewPinChanged:
+            applyReviewPinChanged(data)
+        case RPC.nDecisionChanged:
+            applyDecisionChanged(data)
         case RPC.nMemoryChanged:
             applyMemoryChanged(data)
         case RPC.nAgentLoginChanged:

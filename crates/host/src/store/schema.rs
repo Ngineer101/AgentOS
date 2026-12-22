@@ -256,6 +256,20 @@ CREATE TABLE IF NOT EXISTS gateway_requests (
 );
 CREATE INDEX IF NOT EXISTS gateway_requests_by_session ON gateway_requests(session_id, ts);
 CREATE INDEX IF NOT EXISTS gateway_requests_by_ts ON gateway_requests(ts);
+CREATE TABLE IF NOT EXISTS review_pins (
+    pin_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    start_line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    snippet TEXT,
+    note TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    applied_seq INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS review_pins_by_session ON review_pins(session_id, created_at);
 "#;
 
 /// Columns added after the first release, for databases created before them.

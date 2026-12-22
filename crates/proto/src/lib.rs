@@ -13,6 +13,7 @@ pub mod memory;
 pub mod methods;
 pub mod model_gateway;
 pub mod note;
+pub mod review;
 pub mod stats;
 pub mod skill;
 pub mod screen;
@@ -29,6 +30,7 @@ pub use login::*;
 pub use memory::*;
 pub use model_gateway::*;
 pub use note::*;
+pub use review::*;
 pub use stats::*;
 pub use skill::*;
 pub use files::*;
@@ -115,7 +117,11 @@ pub use usage::*;
 /// queue, a new conversation that starts with the host's brief of the old one.
 /// 36: runtime relay configuration (`relay.set`, admin only), persisted on the
 /// host so setting or changing the relay needs no restart or reinstall.
-pub const PROTOCOL_VERSION: u32 = 36;
+/// 37: unified hybrid collaboration primitives — spatial review pins
+/// (`review_pin.*`, `review_pin.changed`, `review_pin.applied`) and
+/// structured untrusted agent decisions (`decision.*`, `decision.changed`,
+/// `decision.requested`, `decision.resolved`, `agenthost__ask_decision`).
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

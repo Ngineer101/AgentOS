@@ -63,6 +63,20 @@ impl Ctx {
     pub fn append(&self, session_id: &str, kind: EventType, payload: Value) -> Result<Event> {
         let ev = self.store.append_event(session_id, kind, payload)?;
         self.bus.publish(BusMsg::Event(ev.clone()));
+        if kind == EventType::TurnEnd {
+            if let Ok(done) = self.store.review_pin_complete_applying(session_id) {
+                for pin in done {
+                    self.bus.publish(BusMsg::ReviewPinChanged(
+                        agenthost_proto::ReviewPinChanged {
+                            session_id: session_id.to_string(),
+                            pin_id: pin.pin_id.clone(),
+                            pin: Some(pin),
+                            removed: false,
+                        },
+                    ));
+                }
+            }
+        }
         Ok(ev)
     }
 

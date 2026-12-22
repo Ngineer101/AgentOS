@@ -23,6 +23,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         // right panel. What was open stays as it was underneath.
         let pane_w = cx.layout_with("settings", |r| r[2]);
         body = body.child(crate::settings::sidebar(s, tab, &t)).child(crate::settings::pane(s, tab, &t, pane_w));
+    } else if s.hybrid_mode {
+        body = body.child(crate::hybrid::screen(s, &t, &k));
     } else {
         if s.sidebar_open {
             body = body.child(sidebar(s, &t));
@@ -420,16 +422,47 @@ pub(crate) fn host_line(s: &App, t: &Theme) -> El {
         .hover(Color::WHITE.alpha(0.04))
         .on_press(|s: &mut App| s.open_settings(Tab::General))
         .child(t.dot(dot, if mac { 7.0 } else { 8.0 }));
+    let hybrid_pill = s.host_has_hybrid().then(|| {
+        row()
+            .key("sidebar-hybrid-toggle")
+            .h(20.0)
+            .px(7.0)
+            .center()
+            .radius(6.0)
+            .fill(t.accent.alpha(0.16))
+            .border(0.5, t.accent.alpha(0.35))
+            .role("button")
+            .label("Open Hybrid Workspace")
+            .help("Switch to Hybrid Workspace (L0/L1/L2)")
+            .hover(t.accent.alpha(0.28))
+            .on_press(|s: &mut App, tx: &mut Tx| {
+                s.set_hybrid_mode(true);
+                tx.settle();
+            })
+            .child(text("Hybrid").font(TextStyle::new(10.5, MEDIUM)).color(t.accent_text))
+    });
     host = if mac {
-        host.pt(12.0)
+        let mut h = host
+            .pt(12.0)
             .pb(14.0)
             .px(20.0)
             .border_sides([0.5, 0.0, 0.0, 0.0], t.sep)
             .child(text(name).font(TextStyle::new(fsz, 400.0)).color(t.text2).truncate().shrink())
             .child(el().grow(1.0))
-            .child(text(state.to_string()).font(TextStyle::new(fsz, 400.0)).color(t.text3))
+            .child(text(state.to_string()).font(TextStyle::new(fsz, 400.0)).color(t.text3));
+        if let Some(p) = hybrid_pill {
+            h = h.child(p);
+        }
+        h
     } else {
-        host.py(12.0).px(18.0).child(text(format!("{name} · {state}")).font(TextStyle::new(fsz, 400.0)).color(t.text2).truncate().shrink())
+        let mut h = host
+            .py(12.0)
+            .px(18.0)
+            .child(text(format!("{name} · {state}")).font(TextStyle::new(fsz, 400.0)).color(t.text2).truncate().grow(1.0).min_w(0.0));
+        if let Some(p) = hybrid_pill {
+            h = h.child(p);
+        }
+        h
     };
     host
 }

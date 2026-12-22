@@ -82,6 +82,19 @@ pub enum EventType {
     /// "Claude Code (work)"). Older clients skip it.
     #[serde(rename = "agent.changed")]
     AgentChanged,
+    /// `{decision_id, title, summary, options}`: a sandboxed agent paused to
+    /// ask the user to choose between structured approaches (`agenthost__ask_decision`,
+    /// protocol 37). Untrusted prompt-reply data only; never a host approval.
+    #[serde(rename = "decision.requested")]
+    DecisionRequested,
+    /// `{decision_id, option_id?, option_label?, note?, deferred?, timed_out?, withdrawn?, device}`:
+    /// how an agent decision ended (protocol 37).
+    #[serde(rename = "decision.resolved")]
+    DecisionResolved,
+    /// `{pin_ids, count, prompt_seq, device}`: a batch of spatial review pins
+    /// was compiled and sent as a structured prompt turn (protocol 37).
+    #[serde(rename = "review_pin.applied")]
+    PinBatchApplied,
 }
 
 
@@ -107,6 +120,9 @@ impl EventType {
             EventType::SessionCursor => "session.cursor",
             EventType::SessionRewound => "session.rewound",
             EventType::AgentChanged => "agent.changed",
+            EventType::DecisionRequested => "decision.requested",
+            EventType::DecisionResolved => "decision.resolved",
+            EventType::PinBatchApplied => "review_pin.applied",
         }
     }
 

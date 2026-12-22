@@ -9,6 +9,7 @@ mod commands;
 mod demo;
 mod files;
 mod hosts;
+mod hybrid;
 mod icons;
 mod liquid;
 mod look;
@@ -50,6 +51,7 @@ fn setup(s: &mut App, waker: Waker) {
         s.side_w = p.side_w;
         s.seen = p.seen;
         s.liquid = p.liquid.unwrap_or(true);
+        s.hybrid_mode = p.hybrid_mode.unwrap_or(false);
         s.save_prefs = true;
     }
 }

@@ -10,9 +10,12 @@
       "agent_thought": "agent.thought",
       "approval_requested": "approval.requested",
       "approval_resolved": "approval.resolved",
+      "decision_requested": "decision.requested",
+      "decision_resolved": "decision.resolved",
       "net_denied": "net.denied",
       "prompt": "prompt",
       "prompt_dropped": "prompt.dropped",
+      "review_pin_applied": "review_pin.applied",
       "session_cursor": "session.cursor",
       "session_rewound": "session.rewound",
       "session_state": "session.state",
@@ -51,6 +54,8 @@
       "automation_runs": "automation.runs",
       "automation_update": "automation.update",
       "connector_list": "connector.list",
+      "decision_answer": "decision.answer",
+      "decision_list": "decision.list",
       "device_list": "device.list",
       "events_subscribe": "events.subscribe",
       "events_unsubscribe": "events.unsubscribe",
@@ -73,6 +78,11 @@
       "push_status": "push.status",
       "push_test": "push.test",
       "push_unregister": "push.unregister",
+      "review_pin_add": "review_pin.add",
+      "review_pin_apply": "review_pin.apply",
+      "review_pin_list": "review_pin.list",
+      "review_pin_remove": "review_pin.remove",
+      "review_pin_update": "review_pin.update",
       "screen_start": "screen.start",
       "screen_status": "screen.status",
       "screen_stop": "screen.stop",
@@ -104,16 +114,18 @@
     "notifications": {
       "agent_login_changed": "agent.login_changed",
       "automation_changed": "automation.changed",
+      "decision_changed": "decision.changed",
       "device_revoked": "device.revoked",
       "event": "event",
       "memory_changed": "memory.changed",
       "note_changed": "note.changed",
+      "review_pin_changed": "review_pin.changed",
       "screen_changed": "screen.changed",
       "session_changed": "session.changed",
       "session_delta": "session.delta",
       "usage_quota_changed": "usage.quota_changed"
     },
-    "protocol_version": 36,
+    "protocol_version": 37,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -125,6 +137,40 @@
     }
   },
   "models": {
+    "agent_decision": {
+      "created_at": 1700000000000,
+      "decision_id": "dec_1",
+      "options": [
+        {
+          "files": [
+            "crates/relay/src/noise.rs"
+          ],
+          "id": "dual_key",
+          "impact": [
+            "0ms drop",
+            "Proto v14"
+          ],
+          "label": "Dual-key 60s overlap",
+          "recommended": true,
+          "summary": "Accept both current and next keys for 60s."
+        },
+        {
+          "files": [
+            "crates/relay/src/noise.rs"
+          ],
+          "id": "fast_0rtt",
+          "impact": [
+            "~180ms pause",
+            "+42 LOC"
+          ],
+          "label": "Fast 0-RTT reconnect",
+          "summary": "Buffer frames client-side during reconnect."
+        }
+      ],
+      "session_id": "ses_1",
+      "summary": "Choose how to transition transport keys during Wi-Fi to 5G handoff.",
+      "title": "Pick Noise key-rotation strategy"
+    },
     "agent_file": {
       "attachment": {
         "attachment_id": "att_2",
@@ -358,6 +404,44 @@
       "url": "https://mcp.github.example",
       "write_policy": "ask"
     },
+    "decision_changed": {
+      "decision": {
+        "created_at": 1700000000000,
+        "decision_id": "dec_1",
+        "options": [
+          {
+            "files": [
+              "crates/relay/src/noise.rs"
+            ],
+            "id": "dual_key",
+            "impact": [
+              "0ms drop",
+              "Proto v14"
+            ],
+            "label": "Dual-key 60s overlap",
+            "recommended": true,
+            "summary": "Accept both current and next keys for 60s."
+          },
+          {
+            "files": [
+              "crates/relay/src/noise.rs"
+            ],
+            "id": "fast_0rtt",
+            "impact": [
+              "~180ms pause",
+              "+42 LOC"
+            ],
+            "label": "Fast 0-RTT reconnect",
+            "summary": "Buffer frames client-side during reconnect."
+          }
+        ],
+        "session_id": "ses_1",
+        "summary": "Choose how to transition transport keys during Wi-Fi to 5G handoff.",
+        "title": "Pick Noise key-rotation strategy"
+      },
+      "decision_id": "dec_1",
+      "session_id": "ses_1"
+    },
     "device": {
       "capabilities": [
         "read",
@@ -408,7 +492,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 36,
+      "protocol_version": 37,
       "relay": {
         "configured": true,
         "connected": true,
@@ -627,6 +711,34 @@
     },
     "push_test_result": {
       "sent": 1
+    },
+    "review_pin": {
+      "created_at": 1700000000000,
+      "end_line": 44,
+      "note": "Append delta events beyond current.lastSeq",
+      "path": "ios/Sync/EventStore.swift",
+      "pin_id": "pin_1",
+      "session_id": "ses_1",
+      "snippet": "+ current.replaceEvents(incoming.events)",
+      "start_line": 42,
+      "status": "queued",
+      "updated_at": 1700000000500
+    },
+    "review_pin_changed": {
+      "pin": {
+        "created_at": 1700000000000,
+        "end_line": 44,
+        "note": "Append delta events beyond current.lastSeq",
+        "path": "ios/Sync/EventStore.swift",
+        "pin_id": "pin_1",
+        "session_id": "ses_1",
+        "snippet": "+ current.replaceEvents(incoming.events)",
+        "start_line": 42,
+        "status": "queued",
+        "updated_at": 1700000000500
+      },
+      "pin_id": "pin_1",
+      "session_id": "ses_1"
     },
     "schedule_check": {
       "next": [

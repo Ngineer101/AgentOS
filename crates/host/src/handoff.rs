@@ -294,6 +294,11 @@ fn transcript(active: &[&Event], started: &HashSet<i64>) -> String {
                     p["to"]["name"].as_str().unwrap_or("another")
                 ));
             }
+            EventType::DecisionResolved => {
+                if let Some(label) = p["option_label"].as_str().or(p["option_id"].as_str()) {
+                    t.push_str(&format!("\n(User chose option: {})\n", one_line(label, 200)));
+                }
+            }
             _ => {}
         }
     }
