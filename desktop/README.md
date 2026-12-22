@@ -1,8 +1,8 @@
 # AgentOS desktop
 
 The full control surface, built with [Rune](https://github.com/anomalyco/rune)
-(pinned to `Ngineer101/rune` rev `8e403f8`, upstream `dev` `4918969` plus the
-Wayland drop-move fix). It runs on the same machine as the host and talks
+(pinned to upstream `dev` rev `ee711cf7`). It runs on the same machine as the
+host and talks
 to it over the Unix socket; if no host is running it starts `agenthostd run`.
 It can also pair with a host on another machine and reach it through the
 relay (see [Remote access](#remote-access) below).
@@ -228,9 +228,8 @@ AGENTHOST_DESKTOP_OFFLINE=1 AGENTHOST_DESKTOP_LOOK=macos cargo run -- --snap s.p
 cargo test      # drives a real in-process host through the app's model and bridge
 ```
 
-It is a separate Cargo workspace because Rune is a large GPU stack and patches
-several crates.io dependencies (winit, wgpu-hal, parley_engine, accesskit),
-which the host and CLI should not carry.
+It is a separate Cargo workspace because Rune is a large GPU stack that the
+host and CLI should not carry.
 
 Verified headless in both looks on macOS, and the model and bridge against a
 real host (sessions, the new-session sheet, approvals through a test MCP
