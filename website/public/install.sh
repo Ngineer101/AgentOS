@@ -595,14 +595,14 @@ EOF
   log="$DATA_DIR/logs/host.log"
   i=0
   while [ "$i" -lt 100 ]; do
-    if tail -n 50 "$log" 2>/dev/null | grep -q "host listening"; then
+    if "$BIN_DIR/agenthost" --json status >/dev/null 2>&1; then
       echo "==> host is running (log: $log)"
       return 0
     fi
     sleep 0.1
     i=$((i + 1))
   done
-  echo "the host has not reported that it is listening yet; last log lines:" >&2
+  echo "the host is not accepting connections yet; last log lines:" >&2
   tail -n 20 "$log" >&2 2>/dev/null || true
 }
 
