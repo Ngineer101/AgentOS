@@ -397,7 +397,7 @@ download_verified() {
     echo "       Re-run with --from-source to build for ${TARGET}." >&2
     exit 1
   fi
-  echo "==> downloading $asset"
+  echo "==> downloading $asset" >&2
   curl -fsSL -o "$out" "${BASE_URL}/${asset}"
   actual="$(sha256_file "$out")"
   if [ "$actual" != "$expected" ]; then
@@ -609,9 +609,25 @@ EOF
 start_service
 
 # Relay setup (live via RPC, no rebuild or restart needed).
+# Migrate legacy ~/.config/agenthost/relay-url from older scripts/install.sh runs if present
+# and the host doesn't already have a relay configured in SQLite.
+already_configured=0
+if "$BIN_DIR/agenthost" --json relay status 2>/dev/null | grep -q '"configured"[[:space:]]*:[[:space:]]*true'; then
+  already_configured=1
+fi
+if [ -z "$RELAY_URL" ] && [ "$already_configured" -eq 0 ] && [ -f "$CONF_DIR/relay-url" ]; then
+  legacy_relay="$(head -n 1 "$CONF_DIR/relay-url" 2>/dev/null || true)"
+  if [ -n "$legacy_relay" ]; then
+    echo "==> migrating relay URL from $CONF_DIR/relay-url"
+    RELAY_URL="$legacy_relay"
+  fi
+fi
+
 if [ -n "$RELAY_URL" ]; then
   echo "==> configuring relay: $RELAY_URL"
   "$BIN_DIR/agenthost" relay set "$RELAY_URL"
+elif [ "$already_configured" -eq 1 ]; then
+  echo "==> keeping existing relay configuration"
 elif [ "$NO_RELAY" -eq 0 ]; then
   run_relay_setup=0
   if [ "$WITH_RELAY" -eq 1 ] || [ -n "${CLOUDFLARE_API_TOKEN:-}" ]; then
