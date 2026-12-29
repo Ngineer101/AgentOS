@@ -2246,10 +2246,6 @@ impl App {
                     self.load_review_pins(&sid);
                     self.files_sync();
                 }
-                if alt == HybridAltitude::L1Canvas && self.changes_available() {
-                    self.panel_tab = PanelTab::Changes;
-                    self.files_sync();
-                }
             }
         }
     }

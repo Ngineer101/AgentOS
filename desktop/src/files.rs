@@ -218,10 +218,27 @@ impl App {
         (self.browse.session.as_deref() == Some(id) && self.browse.changes == Load::Ready).then(|| self.browse.diff.files().len())
     }
 
+    /// Which file-backed tab is visible right now: either the Classic right panel's
+    /// Changes/Files tab or the Hybrid L1 Artifact Canvas's Diff/Files sub-tab.
+    fn active_files_tab(&self) -> Option<PanelTab> {
+        if self.hybrid_mode {
+            if self.hybrid_altitude != crate::model::HybridAltitude::L1Canvas {
+                return None;
+            }
+            match self.hybrid_artifact_tab {
+                crate::model::HybridArtifactTab::Diff => Some(PanelTab::Changes),
+                crate::model::HybridArtifactTab::Files => Some(PanelTab::Files),
+                crate::model::HybridArtifactTab::Plan => None,
+            }
+        } else {
+            self.panel_shown().filter(|t| matches!(t, PanelTab::Changes | PanelTab::Files))
+        }
+    }
+
     /// Bring the tabs' state in step with the session on screen, and load what the shown
     /// tab needs. Called when a tab is shown and when the screen changes.
     pub fn files_sync(&mut self) {
-        let Some(tab) = self.panel_shown().filter(|t| matches!(t, PanelTab::Changes | PanelTab::Files)) else { return };
+        let Some(tab) = self.active_files_tab() else { return };
         let Some(id) = self.files_session().map(|x| x.session_id.clone()) else { return };
         if self.browse.session.as_deref() != Some(&id) {
             self.browse = FilesState { session: Some(id), ..Default::default() };
@@ -358,7 +375,15 @@ impl App {
             return;
         }
         self.browse.open = Some(OpenFile::loading(path));
-        self.show_panel(PanelTab::Files);
+        if self.hybrid_mode {
+            self.hybrid_altitude = crate::model::HybridAltitude::L1Canvas;
+            self.hybrid_artifact_tab = crate::model::HybridArtifactTab::Files;
+            if self.pin_path.text.trim().is_empty() {
+                self.pin_path = TextEdit::new(path);
+            }
+        } else {
+            self.show_panel(PanelTab::Files);
+        }
         self.call(Tag::FileRead { session: id.clone(), path: path.to_string() }, m::SESSION_FILE_READ, json!({"session_id": id, "path": path}));
     }
 
@@ -381,7 +406,13 @@ impl App {
 
     /// From an open file to its part of the diff.
     pub fn show_file_changes(&mut self, path: &str, tx: &mut Tx) {
-        self.show_panel(PanelTab::Changes);
+        if self.hybrid_mode {
+            self.hybrid_altitude = crate::model::HybridAltitude::L1Canvas;
+            self.hybrid_artifact_tab = crate::model::HybridArtifactTab::Diff;
+            self.files_sync();
+        } else {
+            self.show_panel(PanelTab::Changes);
+        }
         if let Some(i) = self.browse.diff.file_index(path) {
             self.browse.diff.set_collapsed(i, false);
             self.browse.diff.scroll_to_file(i, tx);

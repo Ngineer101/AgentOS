@@ -1,10 +1,102 @@
 import Foundation
 
+/// A changed or workspace file surfaced in the iOS Hybrid L1 Artifact Canvas so
+/// users can tap a file chip to target a spatial pin instead of typing paths.
+struct HybridFileTarget: Identifiable, Hashable {
+    var path: String
+    var added: Int = 0
+    var removed: Int = 0
+    var isChanged: Bool = false
+
+    var id: String { path }
+    var shortName: String { (path as NSString).lastPathComponent }
+}
+
+private struct SessionChangesWire: Decodable {
+    var branch: String
+    var patch: String
+    var truncated: Bool?
+}
+
+private struct SessionFilesWire: Decodable {
+    var files: [String]
+    var truncated: Bool?
+}
+
 /// Unified Hybrid collaboration (protocol 37): cross-device spatial review pins
 /// (`review_pin.*`) and structured untrusted agent decisions (`decision.*`).
 extension AppModel {
     var hostSupportsHybrid: Bool {
         (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.hybridProtocolVersion
+    }
+
+    /// Fetch changed files (for worktree sessions) or top workspace files so iOS
+    /// L1 can offer tappable pin targets instead of manual path entry.
+    func fetchHybridFileTargets(sessionId: String) async -> (branch: String?, files: [HybridFileTarget]) {
+        #if DEBUG
+        if isDemo {
+            return (
+                "fix/sync-deltas",
+                [
+                    HybridFileTarget(path: "ios/Sync/EventStore.swift", added: 28, removed: 11, isChanged: true),
+                    HybridFileTarget(path: "crates/relay/src/noise.rs", added: 14, removed: 3, isChanged: true),
+                ]
+            )
+        }
+        #endif
+        let hasWorktree = session(sessionId)?.worktree != nil
+        if hasWorktree,
+           let changes: SessionChangesWire = try? await call("session.changes", ["session_id": sessionId]) {
+            let parsed = Self.parseDiffFileTargets(changes.patch)
+            if !parsed.isEmpty {
+                return (changes.branch.isEmpty ? nil : changes.branch, parsed)
+            }
+            if let listing: SessionFilesWire = try? await call("session.files", ["session_id": sessionId]) {
+                return (
+                    changes.branch.isEmpty ? nil : changes.branch,
+                    listing.files.prefix(24).map { HybridFileTarget(path: $0) }
+                )
+            }
+            return (changes.branch.isEmpty ? nil : changes.branch, [])
+        }
+        if let listing: SessionFilesWire = try? await call("session.files", ["session_id": sessionId]) {
+            return (nil, listing.files.prefix(24).map { HybridFileTarget(path: $0) })
+        }
+        return (nil, [])
+    }
+
+    private static func parseDiffFileTargets(_ patch: String) -> [HybridFileTarget] {
+        var out: [HybridFileTarget] = []
+        var currentPath: String?
+        var added = 0
+        var removed = 0
+
+        func flush() {
+            guard let p = currentPath, !p.isEmpty else { return }
+            out.append(HybridFileTarget(path: p, added: added, removed: removed, isChanged: true))
+            currentPath = nil
+            added = 0
+            removed = 0
+        }
+
+        for rawLine in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(rawLine)
+            if line.hasPrefix("diff --git ") {
+                flush()
+                // Fallback path from `diff --git a/foo b/foo` if `+++` is missing (e.g. binary).
+                if let range = line.range(of: " b/") {
+                    currentPath = String(line[range.upperBound...])
+                }
+            } else if line.hasPrefix("+++ b/") {
+                currentPath = String(line.dropFirst(6))
+            } else if line.hasPrefix("+"), !line.hasPrefix("+++ ") {
+                added += 1
+            } else if line.hasPrefix("-"), !line.hasPrefix("--- ") {
+                removed += 1
+            }
+        }
+        flush()
+        return out
     }
 
     func pins(for sessionId: String) -> [ReviewPinModel] {

@@ -160,3 +160,58 @@ fn hybrid_spatial_pins_add_remove_and_batch_apply() {
             .any(|p| p.pin_id == "pin_demo_1" && p.status == ReviewPinStatus::Applied)
     }));
 }
+
+#[test]
+fn hybrid_l1_loads_and_shows_diff_even_when_classic_panel_is_closed_and_pins_exist() {
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = ui_scene("hybrid", look, (1360.0, 860.0));
+        ui.update(|s, _| {
+            // Classic right panel is explicitly closed; Hybrid L1 must still sync & show diffs.
+            s.panel_open = false;
+            if let Some(sess) = s.sessions.iter_mut().find(|x| x.session_id == "ses_1") {
+                sess.worktree = Some(SessionWorktree {
+                    branch: "fix/sync-deltas".into(),
+                    path: "/tmp/ws".into(),
+                });
+            }
+            s.set_hybrid_altitude(HybridAltitude::L1Canvas);
+            s.hybrid_artifact_tab = HybridArtifactTab::Diff;
+            assert!(
+                s.browse.session.as_deref() == Some("ses_1"),
+                "files_sync should bind browse session in Hybrid L1 with panel_open = false"
+            );
+            assert!(
+                s.browse.changes == crate::files::Load::Loading,
+                "Hybrid L1 Diff should trigger load_changes even with Classic panel closed"
+            );
+            s.changes_loaded(
+                "ses_1",
+                Ok(SessionChanges {
+                    branch: "fix/sync-deltas".into(),
+                    base: "abc123".into(),
+                    against: Some("origin/main".into()),
+                    patch: "diff --git a/ios/Sync/EventStore.swift b/ios/Sync/EventStore.swift\n--- a/ios/Sync/EventStore.swift\n+++ b/ios/Sync/EventStore.swift\n@@ -41,2 +41,3 @@\n let x = 1\n+let y = 2\n".into(),
+                    truncated: false,
+                }),
+            );
+        });
+        // Demo scene has 2 queued pins on ses_1 — diff view MUST still be rendered!
+        assert!(
+            ui_state(&mut ui, |s| !s.session_review_pins("ses_1").is_empty()),
+            "{look:?}: pins exist on ses_1"
+        );
+        assert!(
+            has_key(&mut ui, "changes-body"),
+            "{look:?}: real diff surface must remain visible alongside review pins"
+        );
+        assert!(
+            has_key(&mut ui, "l1-changed-chips"),
+            "{look:?}: changed file target chips should appear"
+        );
+        assert!(
+            has_key(&mut ui, "hybrid-new-session"),
+            "{look:?}: New Session button should be present in Hybrid rail"
+        );
+    }
+}
+
