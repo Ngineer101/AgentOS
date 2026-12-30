@@ -33,7 +33,7 @@ pub const DEFAULT_NPM_REGISTRY: &str = "https://registry.npmjs.org";
 /// Compiled-in Ed25519 public key (32 bytes, standard base64) that signs
 /// `tools.json`. Set this after generating a release signing keypair with
 /// `agenthostd tools-keygen`, or pass `--public-key` / `AGENTHOST_TOOLS_PUBLIC_KEY`.
-pub const TOOLS_MANIFEST_PUBLIC_KEY: Option<&str> = None;
+pub const TOOLS_MANIFEST_PUBLIC_KEY: Option<&str> = Some("GfN/PTV9w0T5wzCZvpqEXFfs+k4mJF1lfSkzRgGHIso=");
 
 /// Domain-separation prefix signed alongside the raw `tools.json` bytes.
 pub const SIGNING_DOMAIN: &[u8] = b"agenthost-tools-manifest-v1\n";
