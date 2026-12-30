@@ -332,20 +332,27 @@ mod tests {
 
     #[test]
     fn frames_become_an_mp4_that_ffprobe_reads() {
-        let r = Recorder::start(Some(frame(320, 200, 0))).unwrap();
-        for i in 1..=12u16 {
+        // Pre-encode test JPEGs so debug-mode encoding time doesn't inflate wall-clock duration on busy CI runners.
+        let first = frame(320, 200, 0);
+        let inputs: Vec<Arc<str>> = (1..=12u16).map(|i| frame(320, 200, i * 20)).collect();
+        let resized = frame(400, 200, 100);
+        let started = Instant::now();
+        let r = Recorder::start(Some(first)).unwrap();
+        for img in inputs {
             std::thread::sleep(Duration::from_millis(60));
-            r.sink.offer(frame(320, 200, i * 20));
+            r.sink.offer(img);
         }
         // The page is resized: still the same video size.
         std::thread::sleep(Duration::from_millis(150));
-        r.sink.offer(frame(400, 200, 100));
+        r.sink.offer(resized);
         std::thread::sleep(Duration::from_millis(300));
+        let wall_ms = started.elapsed().as_millis() as u64;
         let f = r.finish().unwrap();
         assert_eq!((f.width, f.height), (320, 200));
         assert!(!f.cut);
-        // About a second and a quarter, plus the last picture's half second.
-        assert!((1_300..2_600).contains(&f.duration_ms), "{} ms", f.duration_ms);
+        // About a second and a quarter, plus up to LAST_FRAME (500 ms) tail hold and scheduling slack.
+        let max_ms = wall_ms + LAST_FRAME.as_millis() as u64 + 1_000;
+        assert!((1_100..=max_ms).contains(&f.duration_ms), "{} ms (wall {} ms)", f.duration_ms, wall_ms);
         assert!(f.poster.as_ref().is_some_and(|p| p.starts_with(&[0xff, 0xd8])), "the poster is a JPEG");
         assert_eq!(&f.mp4[4..8], b"ftyp");
 

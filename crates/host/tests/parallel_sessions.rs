@@ -151,8 +151,8 @@ async fn a_live_session_whose_worktree_is_gone_gets_it_back_on_resume() {
     let wt = s.worktree.unwrap();
     drop(c);
     let (dir, cfg) = th.stop().await;
-    // Removed behind the host's back while it was stopped.
-    git(&dir.path().join("work"), &["worktree", "remove", "--force", &wt.path]);
+    // Removed behind the host's back while it was stopped (twice `--force` because managed worktrees are locked).
+    git(&dir.path().join("work"), &["worktree", "remove", "--force", "--force", &wt.path]);
     let th = TestHost::start_in(dir, cfg).await;
     let (c, _n) = th.client().await;
     wait_state(&c, &s.session_id, SessionState::Idle, T).await;

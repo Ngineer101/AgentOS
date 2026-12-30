@@ -278,8 +278,16 @@ async fn a_sentry_alert_through_the_relay_starts_one_run() {
     assert_eq!(runs(&c, &id).await.len(), 1, "no second run for the same issue");
     let audit = std::fs::read_to_string(th.host.ctx.cfg.logs_dir().join("audit.jsonl")).unwrap();
     assert!(audit.contains("A run for issue:1117540176 started within the last 1 day."), "{audit}");
-    // Everything was acked.
-    assert_eq!(relay.queued_hooks(&relay_id), 0);
+    // Everything was acked (acks travel back over the relay WebSocket asynchronously).
+    let deadline = tokio::time::Instant::now() + T;
+    while relay.queued_hooks(&relay_id) != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "queued hooks left unacked: {}",
+            relay.queued_hooks(&relay_id)
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 
     // A new URL: the old one stops working.
     let a: Automation = c.call(m::AUTOMATION_UPDATE, json!({"automation_id": id, "rotate_webhook": true})).await.unwrap();
