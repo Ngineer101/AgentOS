@@ -730,7 +730,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
         // The open session's agent opens another tab: the panel follows it.
         ui.update(|s, _| {
             let mut b = s.web.browsers["ws_relay"].clone();
-            b.tabs.push(BrowserTab { tab_id: "tab_new".into(), url: "https://accounts.example.com/".into(), title: "Sign in".into(), loading: true, session_id: Some("ses_1".into()), width: 1280, height: 800, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None });
+            b.tabs.push(BrowserTab { tab_id: "tab_new".into(), url: "https://accounts.example.com/".into(), title: "Sign in".into(), loading: true, session_id: Some("ses_1".into()), width: 1280, height: 800, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None, passkey_prompt: 0 });
             s.browser_changed(b);
         });
         ui.frame(0.016);
@@ -763,7 +763,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
     assert!(read(&mut ui, &|s| s.web.attached.as_deref() == Some("tab_mine")), "the other tab is shown instead");
     ui.update(|s, _| {
         let mut b = s.web.browsers["ws_relay"].clone();
-        b.tabs.push(BrowserTab { tab_id: "tab_agent".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None });
+        b.tabs.push(BrowserTab { tab_id: "tab_agent".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None, passkey_prompt: 0 });
         s.browser_changed(b);
     });
     ui.frame(0.016);
@@ -778,7 +778,7 @@ fn the_browser_lays_out_and_sends_what_you_do() {
         s.browser_attach_failed("tab_mine", "no such tab");
         s.error = None;
         let mut b = s.web.browsers["ws_relay"].clone();
-        b.tabs = vec![BrowserTab { tab_id: "tab_mine".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None }];
+        b.tabs = vec![BrowserTab { tab_id: "tab_mine".into(), url: "https://x.example/".into(), title: "X".into(), loading: false, session_id: None, width: 800, height: 600, scale: 1.0, can_go_back: false, can_go_forward: false, opener_id: None, favicon: None, cursor: None, dialog: None, passkey_prompt: 0 }];
         s.browser_changed(b);
     });
     ui.frame(0.016);
@@ -829,7 +829,7 @@ fn the_browser_keeps_every_tab_sharp_and_its_tabs_behave_like_a_browsers() {
             _ => None,
         }).collect())
     };
-    let tab = |id: &str, w: u32, h: u32, scale: f32, opener: Option<&str>| BrowserTab { tab_id: id.into(), url: format!("https://{id}.example/"), title: id.into(), loading: false, session_id: None, width: w, height: h, scale, can_go_back: false, can_go_forward: false, opener_id: opener.map(str::to_string), favicon: None, cursor: None, dialog: None };
+    let tab = |id: &str, w: u32, h: u32, scale: f32, opener: Option<&str>| BrowserTab { tab_id: id.into(), url: format!("https://{id}.example/"), title: id.into(), loading: false, session_id: None, width: w, height: h, scale, can_go_back: false, can_go_forward: false, opener_id: opener.map(str::to_string), favicon: None, cursor: None, dialog: None, passkey_prompt: 0 };
     let strip = |ui: &mut rune::Runtime<model::App>| -> Vec<String> { get(ui, |s| s.browser_tabs().iter().map(|t| t.tab_id.clone()).collect()) };
     let front = |ui: &mut rune::Runtime<model::App>| -> Option<String> { get(ui, |s| s.browser_tab().map(|t| t.tab_id.clone())) };
 

@@ -103,6 +103,12 @@ pub struct BrowserTab {
     /// agent's is answered yes at once, as nobody may be there to see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialog: Option<BrowserDialog>,
+    /// Counts active passkey / WebAuthn prompts (`navigator.credentials.get` or `.create` with
+    /// `publicKey` and non-conditional mediation) on the current page. Headless Chromium cannot
+    /// show native passkey UI, so the desktop app surfaces an "Open in Window" banner whenever
+    /// this increments. Resets to 0 when the main frame starts navigating.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub passkey_prompt: u64,
 }
 
 /// A page's `alert`, `confirm` or `prompt`.
@@ -214,6 +220,10 @@ fn one() -> f32 {
 
 fn is_one(v: &f32) -> bool {
     *v == 1.0
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 /// `browser.attach`: start getting a tab's picture on this connection, at

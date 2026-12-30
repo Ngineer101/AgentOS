@@ -1059,6 +1059,7 @@ fn browser(s: &mut App) {
         favicon: None,
         cursor: None,
         dialog: None,
+        passkey_prompt: 0,
     };
     s.browsers_listed(Ok(BrowserList {
         support: BrowserSupport { available: true, detail: "/usr/bin/chromium".into() },

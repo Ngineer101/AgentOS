@@ -67,8 +67,57 @@ const CAST_RETRY: Duration = Duration::from_millis(150);
 /// can't see: the pointer's look, the site's icon, and a menu for `<select>` boxes.
 const PAGE_JS: &str = include_str!("page.js");
 const PAGE_WORLD: &str = "agenthost";
+/// CDP binding name exposed only inside [`PAGE_WORLD`] so the host learns when a page calls
+/// WebAuthn (`navigator.credentials.get/create` with `publicKey`) in headless Chromium.
+const PASSKEY_BINDING: &str = "__agenthostPasskey";
 /// How long a page gets to hand over its icon.
 const FAVICON_WAIT: Duration = Duration::from_secs(8);
+
+/// Main-world shim that notices active WebAuthn / passkey calls (not `mediation: "conditional"`
+/// autofill probes) and pings [`PAGE_WORLD`] over a per-instance random DOM event. The page's
+/// own call still runs untouched and no global property is added to `window`.
+fn passkey_hook_js(event_name: &str) -> String {
+    format!(
+        r#"(() => {{
+  const C = globalThis.CredentialsContainer && globalThis.CredentialsContainer.prototype;
+  if (!C) return;
+  const notify = () => {{ try {{ document.dispatchEvent(new Event('{event_name}')); }} catch (_) {{}} }};
+  for (const k of ['get', 'create']) {{
+    const orig = C[k];
+    if (typeof orig !== 'function') continue;
+    const wrapped = function (options) {{
+      try {{
+        if (options && typeof options === 'object' && options.publicKey && options.mediation !== 'conditional') {{
+          notify();
+        }}
+      }} catch (_) {{}}
+      return orig.apply(this, arguments);
+    }};
+    try {{
+      Object.defineProperty(wrapped, 'name', {{ value: k, configurable: true }});
+      Object.defineProperty(wrapped, 'length', {{ value: orig.length, configurable: true }});
+      Object.defineProperty(C, k, {{ value: wrapped, writable: true, enumerable: true, configurable: true }});
+    }} catch (_) {{}}
+  }}
+}})();"#
+    )
+}
+
+/// Isolated-world listener ([`PAGE_WORLD`]) that forwards the per-instance passkey event to
+/// Chromium's `Runtime.bindingCalled` notification via [`PASSKEY_BINDING`].
+fn passkey_bridge_js(event_name: &str) -> String {
+    format!(
+        r#"(() => {{
+  if (globalThis.__agenthostPasskeyBridge) return;
+  globalThis.__agenthostPasskeyBridge = true;
+  document.addEventListener('{event_name}', () => {{
+    try {{
+      if (typeof globalThis.{PASSKEY_BINDING} === 'function') globalThis.{PASSKEY_BINDING}('1');
+    }} catch (_) {{}}
+  }});
+}})();"#
+    )
+}
 
 /// Linux browsers that speak the DevTools protocol, by command name.
 const LINUX_BROWSERS: &[&str] = &["chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave-browser", "brave", "microsoft-edge-stable"];
@@ -276,6 +325,8 @@ struct Tab {
     favicon: Option<String>,
     cursor: Option<String>,
     dialog: Option<BrowserDialog>,
+    /// Counts active passkey / WebAuthn requests on the current page (resets on navigation).
+    passkey_prompt: u64,
     /// The host's own script world in the page ([`PAGE_JS`]), while the page lasts.
     world: Option<i64>,
     /// Where the pointer last was, and whether something is asking the page what it
@@ -311,6 +362,7 @@ impl Tab {
             favicon: self.favicon.clone(),
             cursor: self.cursor.clone(),
             dialog: self.dialog.clone(),
+            passkey_prompt: self.passkey_prompt,
         }
     }
 
@@ -342,6 +394,8 @@ pub struct Instance {
     _proxy: EgressProxy,
     st: Mutex<State>,
     user_agent: String,
+    /// Per-instance random DOM event name bridging main-world WebAuthn calls to [`PAGE_WORLD`].
+    passkey_event: String,
     used: Mutex<Instant>,
     alive: AtomicBool,
     /// Set when we asked it to quit, so its exit is no surprise.
@@ -861,6 +915,7 @@ impl Browsers {
             _proxy: proxy,
             st: Mutex::default(),
             user_agent,
+            passkey_event: format!("__ah_pk_{}", uuid::Uuid::new_v4().simple()),
             used: Mutex::new(Instant::now()),
             alive: AtomicBool::new(true),
             stopping: AtomicBool::new(false),
@@ -921,7 +976,7 @@ impl Browsers {
                 .envs(window_env(&p.env))
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
+                .stderr(std::process::Stdio::piped());
             let group = crate::cgroups::shared(&format!("browser_{ws}"));
             // SAFETY: only async-signal-safe calls (prctl, open, write) between fork and exec.
             #[cfg(target_os = "linux")]
@@ -937,11 +992,26 @@ impl Browsers {
             }
             #[cfg(not(target_os = "linux"))]
             let _ = group;
-            let child = cmd.spawn().with_context(|| format!("could not run {}", bin.display()))?;
+            let mut child = cmd.spawn().with_context(|| format!("could not run {}", bin.display()))?;
             let pid = child.id().ok_or_else(|| anyhow!("the browser quit at once"))?;
-            anyhow::Ok((child, Arc::new(Window { pid, blocked: Mutex::default(), _proxy: proxy })))
+            let stderr: Arc<Mutex<VecDeque<String>>> = Arc::default();
+            if let Some(err) = child.stderr.take() {
+                let keep = stderr.clone();
+                tokio::spawn(async move {
+                    use tokio::io::AsyncBufReadExt;
+                    let mut lines = tokio::io::BufReader::new(err).lines();
+                    while let Ok(Some(l)) = lines.next_line().await {
+                        let mut k = keep.lock().unwrap();
+                        k.push_back(l);
+                        while k.len() > STDERR_KEPT {
+                            k.pop_front();
+                        }
+                    }
+                });
+            }
+            anyhow::Ok((child, stderr, Arc::new(Window { pid, blocked: Mutex::default(), _proxy: proxy })))
         };
-        let (mut child, win) = match started.await {
+        let (mut child, stderr, win) = match started.await {
             Ok(x) => x,
             Err(e) => {
                 self.publish(&ws);
@@ -966,9 +1036,12 @@ impl Browsers {
             // Gone before anyone could have used it: it never showed (no display, or the
             // profile is open in another browser).
             if began.elapsed() < Duration::from_secs(3) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
                 let how = status.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
-                tracing::warn!(workspace_id = %id, "browser window closed at once: {how}");
-                b.errors.lock().unwrap().insert(id.clone(), format!("The browser's window closed as soon as it opened ({how})."));
+                let tail = stderr.lock().unwrap().iter().rev().find(|l| !l.trim().is_empty()).cloned().unwrap_or_default();
+                tracing::warn!(workspace_id = %id, "browser window closed at once: {how} {tail}");
+                let extra = if tail.is_empty() { String::new() } else { format!(" {tail}") };
+                b.errors.lock().unwrap().insert(id.clone(), format!("The browser's window closed as soon as it opened ({how}).{extra}"));
             }
             b.ctx.audit.log("browser.window_closed", json!({"workspace_id": id}));
             b.publish(&id);
@@ -1068,6 +1141,7 @@ impl Browsers {
                 favicon: None,
                 cursor: None,
                 dialog: None,
+                passkey_prompt: 0,
                 world: None,
                 pointer: (0.0, 0.0),
                 probing: false,
@@ -1086,9 +1160,13 @@ impl Browsers {
         c("Page.enable", json!({})).await?;
         c("Runtime.enable", json!({})).await?;
         c("Log.enable", json!({})).await?;
+        // Binding scoped to PAGE_WORLD so the page's own scripts never see it.
+        c("Runtime.addBinding", json!({"name": PASSKEY_BINDING, "executionContextName": PAGE_WORLD})).await?;
         // Our helpers, in every page and frame from its start (the <select> menu has to be
-        // there before the first press).
-        c("Page.addScriptToEvaluateOnNewDocument", json!({"source": PAGE_JS, "worldName": PAGE_WORLD, "runImmediately": true})).await?;
+        // there before the first press, and the passkey bridge listens for WebAuthn calls).
+        let world_js = format!("{PAGE_JS}\n{}", passkey_bridge_js(&inst.passkey_event));
+        c("Page.addScriptToEvaluateOnNewDocument", json!({"source": world_js, "worldName": PAGE_WORLD, "runImmediately": true})).await?;
+        c("Page.addScriptToEvaluateOnNewDocument", json!({"source": passkey_hook_js(&inst.passkey_event), "runImmediately": true})).await?;
         c("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": scale, "mobile": false})).await?;
         if !inst.user_agent.is_empty() {
             c("Emulation.setUserAgentOverride", json!({"userAgent": inst.user_agent})).await?;
@@ -1583,6 +1661,7 @@ async fn events(b: Weak<Browsers>, inst: Weak<Instance>, mut rx: mpsc::Unbounded
                     "Page.frameStartedLoading" if p["frameId"] == tab.id.as_str() => {
                         tab.world = None;
                         tab.loading = true;
+                        tab.passkey_prompt = 0;
                         publish = true;
                     }
                     "Page.frameStoppedLoading" if p["frameId"] == tab.id.as_str() => {
@@ -1593,6 +1672,11 @@ async fn events(b: Weak<Browsers>, inst: Weak<Instance>, mut rx: mpsc::Unbounded
                         tokio::spawn(refresh_favicon(b.clone(), inst.clone(), tab.id.clone()));
                     }
                     "Runtime.executionContextsCleared" => tab.world = None,
+                    "Runtime.bindingCalled" if p["name"] == PASSKEY_BINDING => {
+                        tab.passkey_prompt = tab.passkey_prompt.saturating_add(1);
+                        tab.note("[passkey] the page asked for a passkey or security key; open the browser in a window to complete it".into());
+                        publish = true;
+                    }
                     "Page.javascriptDialogClosed" => {
                         publish = tab.dialog.take().is_some();
                     }
@@ -1676,6 +1760,16 @@ mod tests {
         }
         assert!(!crate::proxy::host_allowed(&browser_hosts(rules.clone(), true), "example.com", 443));
         assert_eq!(browser_hosts(rules.clone(), false), rules);
+    }
+
+    #[test]
+    fn passkey_hook_ignores_conditional_mediation_and_uses_event_bridge() {
+        let ev = "__ah_pk_test123";
+        let hook = passkey_hook_js(ev);
+        let bridge = passkey_bridge_js(ev);
+        assert!(hook.contains("CredentialsContainer") && hook.contains("publicKey") && hook.contains("conditional") && hook.contains(ev));
+        assert!(!hook.contains(PASSKEY_BINDING), "main-world hook never references the isolated-world binding");
+        assert!(bridge.contains(ev) && bridge.contains(PASSKEY_BINDING));
     }
 
 

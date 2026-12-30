@@ -259,6 +259,8 @@ pub struct Browse {
     pub allow_all: HashMap<String, (String, String)>,
     /// Refused sites already told of in a toast, by workspace and site.
     toasted: std::collections::HashSet<(String, String)>,
+    /// Passkey prompt counts dismissed by the user, per tab id.
+    passkey_dismissed: HashMap<String, u64>,
     /// The calls asking about sites made, kept while there is no bridge (tests).
     pub calls: Vec<(&'static str, serde_json::Value)>,
 }
@@ -375,6 +377,7 @@ impl App {
         }
         let browsers = &self.web.browsers;
         self.web.closing.retain(|id, _| browsers.values().any(|b| b.tabs.iter().any(|t| &t.tab_id == id)));
+        self.web.passkey_dismissed.retain(|id, _| browsers.values().any(|b| b.tabs.iter().any(|t| &t.tab_id == id && t.passkey_prompt > 0)));
     }
 
     /// The tab on show in the panel's browser.
@@ -655,6 +658,7 @@ impl App {
         self.web.failed.clear();
         self.web.fitted = None;
         self.web.closing.clear();
+        self.web.passkey_dismissed.clear();
         self.web.sent.clear();
         self.web.shown.set_tab(None);
         // An Allow whose answer went with the old connection is asked about again.
@@ -885,6 +889,16 @@ impl App {
         }
         self.web.chosen.remove(&ws);
         self.site_call(Tag::Action { what: "Open the browser's window".into(), refresh: crate::bridge::Refresh::None }, m::BROWSER_WINDOW, p);
+    }
+
+    /// Whether `tab` asked for a passkey that the user hasn't dismissed yet.
+    pub fn browser_passkey_waiting(&self, tab: &BrowserTab) -> bool {
+        tab.passkey_prompt > self.web.passkey_dismissed.get(&tab.tab_id).copied().unwrap_or(0)
+    }
+
+    /// Hide the passkey banner for `tab` until the page asks for a passkey again.
+    pub fn browser_dismiss_passkey(&mut self, tab_id: &str, count: u64) {
+        self.web.passkey_dismissed.insert(tab_id.to_string(), count);
     }
 
     /// Close that window from here (closing it there does the same).
@@ -1293,6 +1307,11 @@ pub fn body(s: &App, t: &Theme) -> El {
     if let Some((x, d)) = tab.and_then(|x| Some((x, x.dialog.as_ref()?))) {
         body = body.child(dialog_bar(t, x, d));
     }
+    // The page asked for a passkey or security key: headless Chromium cannot show native
+    // passkey prompts, so offer to pop this page out into a real browser window.
+    if let Some(x) = tab.filter(|x| !info.is_some_and(|b| b.window) && s.browser_passkey_waiting(x)) {
+        body = body.child(passkey_bar(t, x));
+    }
     if let Some(site) = s.browser_allowing_all(&ws) {
         body = body.child(
             row()
@@ -1343,7 +1362,12 @@ pub fn body(s: &App, t: &Theme) -> El {
             .gap(6.0)
             .center_y()
             .child(text(format!("Sign-ins are kept for {ws_name}.")).font(t.font_small()).color(t.text3).truncate().grow(1.0).min_w(0.0))
-            .child(t.icon_act(&ic::EXTERNAL, "Open in a window", |s| s.browser_open_window()).key("browser-window").disabled(info.is_some_and(|b| b.window)))
+            .child(
+                t.small_button("Open in Window", |s| s.browser_open_window())
+                    .key("browser-window")
+                    .help("Open in a browser window (for passkeys and security keys)")
+                    .disabled(info.is_some_and(|b| b.window)),
+            )
             .child(t.icon_act(&ic::SIGN_OUT, "Sign out everywhere…", |s| s.web.confirm_clear = true).key("browser-clear"))
     };
     body.child(foot("browser-foot", clear.w_full()))
@@ -1471,6 +1495,39 @@ fn dialog_bar(t: &Theme, tab: &BrowserTab, d: &BrowserDialog) -> El {
     }
     bar = bar.child(t.small_button("OK", |s| s.browser_action(BrowserAction::AcceptDialog)).key("browser-dialog-ok"));
     bar.border_sides([0.0, 0.0, 0.5, 0.0], t.sep)
+}
+
+/// Banner shown when a page calls WebAuthn in the embedded headless browser: native passkey
+/// and security-key dialogs only appear in a real Chromium window.
+fn passkey_bar(t: &Theme, tab: &BrowserTab) -> El {
+    let mac = t.mac();
+    let tab_id = tab.tab_id.clone();
+    let count = tab.passkey_prompt;
+    let mut bar = row()
+        .key("browser-passkey")
+        .w_full()
+        .gap(if mac { 10.0 } else { 12.0 })
+        .px(12.0)
+        .py(if mac { 8.0 } else { 10.0 })
+        .center_y()
+        .fill(t.warn_tint)
+        .role("group")
+        .label("Passkey sign-in needs a browser window")
+        .child(icon(&ic::KEY, 15.0).color(t.warn))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(text("Passkey sign-in needs a browser window").font(TextStyle::new(t.fs, crate::look::MEDIUM)).color(t.text).wrap_anywhere())
+                .child(t.small("The built-in browser can't show passkey or security key prompts. Open this page in a browser window to sign in, then close it to come back here.").wrap_anywhere()),
+        )
+        .child(t.small_button("Dismiss", move |s| s.browser_dismiss_passkey(&tab_id, count)).key("browser-passkey-dismiss"))
+        .child(t.small_button("Open in Window", |s| s.browser_open_window()).key("browser-passkey-open"));
+    if mac {
+        bar = bar.border_sides([0.0, 0.0, 0.5, 0.0], t.warn_border);
+    }
+    bar
 }
 
 /// The toolbar's button for the browser.

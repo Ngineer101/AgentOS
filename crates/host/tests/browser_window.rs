@@ -89,9 +89,17 @@ async fn the_browser_opens_as_a_window_and_comes_back_when_it_closes() {
     assert!(!err.message.contains("open in a window"), "now it is the stand-in failing to be a browser: {}", err.message);
 
     // A window that never shows (no display, a profile in use elsewhere) says so instead of
-    // looking open. (One test: both stand-ins are named by the same environment variable.)
-    std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
+    // looking open, including what the browser printed to stderr. (One test: both stand-ins
+    // are named by the same environment variable.)
+    std::fs::write(&fake, "#!/bin/sh\necho 'missing display socket' >&2\nexit 1\n").unwrap();
     let _ = b.open_window(BrowserWindowParams { workspace_id: "ws_window".into(), ..Default::default() }).await.unwrap();
-    until("it is noticed", || b.list().browsers.iter().any(|x| x.workspace_id == "ws_window" && !x.window && x.error.as_deref().is_some_and(|e| e.contains("closed as soon as it opened")))).await;
+    until("it is noticed", || {
+        b.list().browsers.iter().any(|x| {
+            x.workspace_id == "ws_window"
+                && !x.window
+                && x.error.as_deref().is_some_and(|e| e.contains("closed as soon as it opened") && e.contains("missing display socket"))
+        })
+    })
+    .await;
     host.browsers.close_all().await;
 }

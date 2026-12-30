@@ -1722,6 +1722,63 @@ fn the_browser_goes_to_a_window_and_the_page_comes_back() {
     assert!(ui.find("browser-window-close").is_none());
 }
 
+/// When a page in the embedded headless browser calls WebAuthn (passkey / security key), the
+/// Browser panel surfaces a banner offering to open that page in a real browser window.
+/// Dismissing hides it until the page prompts again or navigates to a new page.
+#[test]
+fn passkey_prompt_surfaces_open_in_window_banner() {
+    let click = |ui: &mut rune::Runtime<model::App>, key: &str| {
+        let (x, y) = ui.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    let mut ui = crate::app_offline().headless_runtime((1280.0, 800.0), rune::Env::default());
+    let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "browser").unwrap().1;
+    ui.update(move |s, _| f(s));
+    ui.frame(0.016);
+    ui.frame(0.016);
+    assert!(ui.find("browser-passkey").is_none(), "no banner before a passkey request");
+
+    // Host reports an active WebAuthn prompt on the visible tab.
+    let set_prompt = |ui: &mut rune::Runtime<model::App>, count: u64| {
+        ui.update(move |s, _| {
+            let mut b = s.web.browsers["ws_relay"].clone();
+            let chosen = s.web.chosen["ws_relay"].clone();
+            b.tabs.iter_mut().find(|t| t.tab_id == chosen).unwrap().passkey_prompt = count;
+            s.browser_changed(b);
+        });
+        ui.frame(0.016);
+        ui.frame(0.016);
+    };
+    set_prompt(&mut ui, 1);
+    assert!(ui.find("browser-passkey").is_some());
+    assert!(ui.find("browser-passkey-open").is_some());
+    assert!(ui.find("browser-passkey-dismiss").is_some());
+
+    // Dismissing hides it for count 1, but a second passkey attempt on the same page shows it again.
+    click(&mut ui, "browser-passkey-dismiss");
+    assert!(ui.find("browser-passkey").is_none());
+    set_prompt(&mut ui, 2);
+    assert!(ui.find("browser-passkey").is_some());
+
+    // Navigating away resets passkey_prompt to 0 and clears dismissal, so a later prompt (1) shows again.
+    click(&mut ui, "browser-passkey-dismiss");
+    assert!(ui.find("browser-passkey").is_none());
+    set_prompt(&mut ui, 0);
+    set_prompt(&mut ui, 1);
+    assert!(ui.find("browser-passkey").is_some());
+
+    // Clicking "Open in Window" on the banner invokes browser.window with the tab's URL.
+    click(&mut ui, "browser-passkey-open");
+    ui.update(|s, _| {
+        let (method, p) = s.web.calls.last().unwrap().clone();
+        assert_eq!(method, m::BROWSER_WINDOW);
+        assert_eq!((p["workspace_id"].as_str(), p["url"].as_str()), (Some("ws_relay"), Some("https://staging.relay.example.com/settings")));
+    });
+}
+
 /// A local page opens by its path: the address field takes a path (or "~/…", or a file:
 /// address), asks the host for the files address, and shows the path again once it is open.
 #[test]
