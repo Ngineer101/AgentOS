@@ -421,9 +421,7 @@ impl Gateway {
         if agent != Some(AgentKind::Claude) && policy.defer_eager_harnesses {
             return true;
         }
-        self.list_tools(workspace_id)
-            .iter()
-            .any(|(c, _, _)| c.delivery_mode == McpDeliveryMode::ForceLazy)
+        self.has_force_lazy_tool(workspace_id)
     }
 
     /// Eager tool-schema budget for `session_id`, if its agent silently drops
@@ -483,25 +481,21 @@ impl Gateway {
             );
         }
 
-        let tools = self.list_tools(workspace_id);
         let requested = args["name"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
         let Some(target) = requested else {
+            let tools = self.list_tool_summaries(workspace_id);
             if tools.is_empty() {
                 finish("completed", "0 connector tools");
                 return text_result("No connector tools are enabled for this workspace.", false);
             }
             let listing = tools
                 .iter()
-                .map(|(_, _, def)| {
-                    let name = def["name"].as_str().unwrap_or_default();
-                    let summary = one_line_summary(
-                        def["description"].as_str().unwrap_or_default(),
-                        120,
-                    );
+                .map(|(name, desc)| {
+                    let summary = one_line_summary(desc, 120);
                     if summary.is_empty() {
                         format!("- {name}")
                     } else {
@@ -519,7 +513,7 @@ impl Gateway {
             );
         };
 
-        let found = self.resolve_connector_tool(tools, target);
+        let found = self.resolve_connector_tool(workspace_id, target);
         let Some((_, _, def)) = found else {
             let msg = format!("unknown or disabled tool {target}");
             finish("failed", &msg);

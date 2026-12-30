@@ -19,6 +19,35 @@ fn bind_gateway_socket(socket: &std::path::Path) -> Result<(UnixListener, u64)> 
 }
 
 
+fn exposed_description(connector_name: &str, desc: Option<&str>) -> String {
+    format!("[{connector_name}] {}", desc.unwrap_or_default())
+        .trim()
+        .to_string()
+}
+
+fn into_exposed_tool_def(slug: &str, connector_name: &str, t: RawTool) -> Value {
+    let mut def = if t.definition.is_object() {
+        t.definition
+    } else {
+        json!({"inputSchema": {"type": "object"}})
+    };
+    def["name"] = json!(exposed_name(slug, &t.name));
+    def["description"] = json!(exposed_description(connector_name, t.description.as_deref()));
+    def
+}
+
+fn exposed_tool_def(slug: &str, connector_name: &str, t: &RawTool) -> Value {
+    let mut def = if t.definition.is_object() {
+        t.definition.clone()
+    } else {
+        json!({"inputSchema": {"type": "object"}})
+    };
+    def["name"] = json!(exposed_name(slug, &t.name));
+    def["description"] = json!(exposed_description(connector_name, t.description.as_deref()));
+    def
+}
+
+
 impl Gateway {
     pub async fn start(
         ctx: Arc<Ctx>,
@@ -272,11 +301,7 @@ impl Gateway {
                 if self.memory_on(workspace_id) {
                     builtins.extend(memory_tools::memory_tool_defs());
                 }
-                let connectors: Vec<(McpDeliveryMode, Value)> = self
-                    .list_tools(workspace_id)
-                    .into_iter()
-                    .map(|(c, _, def)| (c.delivery_mode, def))
-                    .collect();
+                let connectors: Vec<(McpDeliveryMode, Value)> = self.list_tool_defs(workspace_id);
                 let policy = overflow_tools::deferral_policy(&self.ctx.store);
                 let agent = self.session_agent(session_id);
                 let tools = overflow_tools::pack_tools_harness_aware(
@@ -309,7 +334,7 @@ impl Gateway {
     }
 
     /// Enabled connectors for a workspace, with slugs.
-    fn enabled_connectors(&self, workspace_id: &str) -> Vec<(String, ConnectorRow)> {
+    pub(super) fn enabled_connectors(&self, workspace_id: &str) -> Vec<(String, ConnectorRow)> {
         let Ok(Some(ws)) = self.ctx.store.workspace_get(workspace_id) else {
             return vec![];
         };
@@ -333,8 +358,33 @@ impl Gateway {
         out
     }
 
-    /// (connector, tool, definition as exposed) for every listed tool.
-    pub(super) fn list_tools(&self, workspace_id: &str) -> Vec<(ConnectorRow, RawTool, Value)> {
+    /// `(delivery_mode, definition as exposed)` for every enabled connector tool.
+    /// Consumes each connector's `tools` vector in place so neither `ConnectorRow`
+    /// nor tool JSON schemas are cloned `O(N^2)` times.
+    pub(super) fn list_tool_defs(&self, workspace_id: &str) -> Vec<(McpDeliveryMode, Value)> {
+        let mut out = vec![];
+        for (s, mut c) in self.enabled_connectors(workspace_id) {
+            let overrides = self
+                .ctx
+                .store
+                .tool_policies(&c.connector_id)
+                .unwrap_or_default();
+            let tools = std::mem::take(&mut c.tools);
+            for t in tools {
+                let (policy, _) = c.effective_policy(&t, &overrides);
+                if policy == ToolPolicy::Disabled {
+                    continue;
+                }
+                let def = into_exposed_tool_def(&s, &c.name, t);
+                out.push((c.delivery_mode, def));
+            }
+        }
+        out
+    }
+
+    /// `(exposed_name, description)` for every enabled connector tool, without
+    /// cloning tool `inputSchema` payloads.
+    pub(super) fn list_tool_summaries(&self, workspace_id: &str) -> Vec<(String, String)> {
         let mut out = vec![];
         for (s, c) in self.enabled_connectors(workspace_id) {
             let overrides = self
@@ -347,18 +397,34 @@ impl Gateway {
                 if policy == ToolPolicy::Disabled {
                     continue;
                 }
-                let mut def = if t.definition.is_object() {
-                    t.definition.clone()
-                } else {
-                    json!({"inputSchema": {"type": "object"}})
-                };
-                def["name"] = json!(exposed_name(&s, &t.name));
-                let desc = t.description.clone().unwrap_or_default();
-                def["description"] = json!(format!("[{}] {}", c.name, desc).trim().to_string());
-                out.push((c.clone(), t.clone(), def));
+                let name = exposed_name(&s, &t.name);
+                let desc = exposed_description(&c.name, t.description.as_deref());
+                out.push((name, desc));
             }
         }
         out
+    }
+
+    /// Whether any enabled, non-disabled connector tool in `workspace_id` is
+    /// configured as [`McpDeliveryMode::ForceLazy`].
+    pub(super) fn has_force_lazy_tool(&self, workspace_id: &str) -> bool {
+        for (_, c) in self.enabled_connectors(workspace_id) {
+            if c.delivery_mode != McpDeliveryMode::ForceLazy || c.tools.is_empty() {
+                continue;
+            }
+            let overrides = self
+                .ctx
+                .store
+                .tool_policies(&c.connector_id)
+                .unwrap_or_default();
+            if c.tools
+                .iter()
+                .any(|t| c.effective_policy(t, &overrides).0 != ToolPolicy::Disabled)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub(super) fn rate_limited(&self, session_id: &str) -> bool {
@@ -428,18 +494,49 @@ impl Gateway {
 
     pub(super) fn resolve_connector_tool(
         &self,
-        tools: Vec<(ConnectorRow, RawTool, Value)>,
+        workspace_id: &str,
         name: &str,
     ) -> Option<(ConnectorRow, RawTool, Value)> {
-        if let Some(found) = tools.iter().find(|(_, _, d)| d["name"] == name).cloned() {
-            return Some(found);
-        }
-        // Listed before its connector was renamed.
-        let (prefix, tool) = name.split_once("__")?;
-        let id = self.renamed.lock().unwrap().get(prefix).cloned()?;
-        tools
-            .into_iter()
-            .find(|(c, t, _)| c.connector_id == id && t.name == tool)
+        let mut enabled = self.enabled_connectors(workspace_id);
+        let found = enabled.iter().enumerate().find_map(|(ci, (s, c))| {
+            let tool_name = name
+                .strip_prefix(s.as_str())
+                .and_then(|r| r.strip_prefix("__"))?;
+            let ti = c.tools.iter().position(|t| t.name == tool_name)?;
+            let overrides = self
+                .ctx
+                .store
+                .tool_policies(&c.connector_id)
+                .unwrap_or_default();
+            (c.effective_policy(&c.tools[ti], &overrides).0 != ToolPolicy::Disabled)
+                .then_some((ci, ti))
+        });
+        let found = found.or_else(|| {
+            // Listed before its connector was renamed.
+            let (prefix, tool_name) = name.split_once("__")?;
+            let id = self.renamed.lock().unwrap().get(prefix).cloned()?;
+            enabled.iter().enumerate().find_map(|(ci, (_, c))| {
+                if c.connector_id != id {
+                    return None;
+                }
+                let ti = c.tools.iter().position(|t| t.name == tool_name)?;
+                let overrides = self
+                    .ctx
+                    .store
+                    .tool_policies(&c.connector_id)
+                    .unwrap_or_default();
+                (c.effective_policy(&c.tools[ti], &overrides).0 != ToolPolicy::Disabled)
+                    .then_some((ci, ti))
+            })
+        });
+        let (ci, ti) = found?;
+        let (s, mut c) = enabled.swap_remove(ci);
+        let tool = c.tools.swap_remove(ti);
+        let def = exposed_tool_def(&s, &c.name, &tool);
+        // Callers only need connector metadata and the matched tool, not every
+        // sibling tool schema while awaiting approval or remote execution.
+        c.tools.clear();
+        Some((c, tool, def))
     }
 
     pub(super) async fn call_connector_tool(
@@ -450,8 +547,7 @@ impl Gateway {
         args: Value,
     ) -> Value {
         let call_id = new_id("mcp");
-        let tools = self.list_tools(workspace_id);
-        let found = self.resolve_connector_tool(tools, name);
+        let found = self.resolve_connector_tool(workspace_id, name);
         let Some((conn, tool, _)) = found else {
             let _ = self.ctx.append(
                 session_id,
@@ -559,5 +655,169 @@ impl Gateway {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_gateway(dir: &std::path::Path) -> (Arc<crate::Host>, Arc<Gateway>) {
+        let mut cfg = crate::HostConfig::in_dir(dir);
+        cfg.enable_fake_agent = true;
+        let host = crate::Host::open(cfg).unwrap();
+        let gw = Arc::new(Gateway {
+            ctx: host.ctx.clone(),
+            secrets: host.secrets.clone(),
+            sessions: Arc::downgrade(&host.sessions),
+            socket: dir.join("gw.sock"),
+            regs: Mutex::new(HashMap::new()),
+            approvals: Mutex::new(HashMap::new()),
+            decisions: Mutex::new(HashMap::new()),
+            waiting: Mutex::new(HashMap::new()),
+            remotes: Mutex::new(HashMap::new()),
+            http: reqwest::Client::new(),
+            oauth: Mutex::new(HashMap::new()),
+            install_lock: tokio::sync::Mutex::new(()),
+            renamed: Mutex::new(HashMap::new()),
+            browsers: host.browsers.clone(),
+            browser_ok: Mutex::new(Default::default()),
+            refresh_asked: Mutex::new(HashMap::new()),
+            refresh_tx: tokio::sync::mpsc::unbounded_channel().0,
+            token_locks: Mutex::new(HashMap::new()),
+            automations: Default::default(),
+        });
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        host.ctx
+            .store
+            .workspace_insert(&Workspace {
+                workspace_id: "ws_1".into(),
+                name: "work".into(),
+                path: work.display().to_string(),
+                kind: WorkspaceKind::Folder,
+                network: NetworkProfile::default(),
+                connectors: vec![],
+                skills: Default::default(),
+                memory: Default::default(),
+                created_at: 0,
+                default_agent: None,
+                default_profile_id: None,
+            })
+            .unwrap();
+        (host, gw)
+    }
+
+    fn insert_connector(
+        host: &crate::Host,
+        id: &str,
+        name: &str,
+        delivery_mode: McpDeliveryMode,
+        tools: Vec<RawTool>,
+    ) {
+        host.ctx
+            .store
+            .connector_insert(&ConnectorRow {
+                connector_id: id.into(),
+                name: name.into(),
+                url: format!("https://{id}.example/mcp"),
+                auth: ConnectorAuth::None,
+                enabled: true,
+                status: "ok".into(),
+                status_detail: None,
+                read_policy: ToolPolicy::Auto,
+                write_policy: ToolPolicy::Ask,
+                tools,
+                oauth_meta: None,
+                created_at: 0,
+                icon: None,
+                delivery_mode,
+            })
+            .unwrap();
+        let mut ws = host.ctx.store.workspace_get("ws_1").unwrap().unwrap();
+        ws.connectors.push(id.into());
+        host.ctx.store.workspace_update(&ws).unwrap();
+    }
+
+    fn mk_raw_tool(name: &str, desc: &str, pad: usize) -> RawTool {
+        let padding = "x".repeat(pad);
+        RawTool {
+            name: name.into(),
+            description: Some(desc.into()),
+            kind: ToolKind::Read,
+            definition: json!({
+                "name": name,
+                "description": desc,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": padding}
+                    }
+                }
+            }),
+        }
+    }
+
+    #[test]
+    fn list_and_resolve_tools_respect_disabled_renames_and_drop_sibling_schemas() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, gw) = test_gateway(dir.path());
+
+        let mut big_tools: Vec<RawTool> = (0..120)
+            .map(|i| mk_raw_tool(&format!("tool_{i}"), &format!("Tool {i}"), 2048))
+            .collect();
+        big_tools.push(mk_raw_tool("off_tool", "Disabled tool", 256));
+        insert_connector(&host, "con_big", "Big Connector", McpDeliveryMode::Auto, big_tools);
+        insert_connector(
+            &host,
+            "con_sub",
+            "Big Connector Extra",
+            McpDeliveryMode::ForceLazy,
+            vec![mk_raw_tool("ping", "Ping extra", 64)],
+        );
+        host.ctx
+            .store
+            .set_tool_policy("con_big", "off_tool", Some(ToolPolicy::Disabled))
+            .unwrap();
+
+        let defs = gw.list_tool_defs("ws_1");
+        assert_eq!(defs.len(), 121);
+        assert!(defs.iter().all(|(_, d)| d["name"] != "big_connector__off_tool"));
+
+        let summaries = gw.list_tool_summaries("ws_1");
+        assert_eq!(summaries.len(), 121);
+        assert!(summaries.iter().any(|(n, d)| n == "big_connector__tool_0" && d == "[Big Connector] Tool 0"));
+        assert!(gw.has_force_lazy_tool("ws_1"));
+
+        // Prefix collision safety: `big_connector` vs `big_connector_extra`.
+        let (conn, tool, def) = gw
+            .resolve_connector_tool("ws_1", "big_connector_extra__ping")
+            .expect("resolve longer prefix");
+        assert_eq!(conn.connector_id, "con_sub");
+        assert_eq!(tool.name, "ping");
+        assert_eq!(def["name"], "big_connector_extra__ping");
+        assert!(conn.tools.is_empty(), "resolved ConnectorRow must not retain sibling schemas");
+
+        // Disabled tool is not resolved.
+        assert!(gw.resolve_connector_tool("ws_1", "big_connector__off_tool").is_none());
+
+        // Renamed connector fallback still resolves.
+        gw.renamed
+            .lock()
+            .unwrap()
+            .insert("old_slug".into(), "con_big".into());
+        let (conn, tool, _) = gw
+            .resolve_connector_tool("ws_1", "old_slug__tool_42")
+            .expect("resolve renamed connector");
+        assert_eq!(conn.connector_id, "con_big");
+        assert_eq!(tool.name, "tool_42");
+        assert!(conn.tools.is_empty());
+
+        // Disabling the only tool on the ForceLazy connector clears has_force_lazy_tool.
+        host.ctx
+            .store
+            .set_tool_policy("con_sub", "ping", Some(ToolPolicy::Disabled))
+            .unwrap();
+        assert!(!gw.has_force_lazy_tool("ws_1"));
     }
 }
