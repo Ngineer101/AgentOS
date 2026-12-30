@@ -1470,13 +1470,11 @@ fn sidebar(s: &mut App) {
 }
 
 pub const SCENES: &[(&str, fn(&mut App))] = &[
-    ("hybrid", |s| {
+    ("review", |s| {
         session(s);
         if let Some(i) = s.info.as_mut() {
             i.protocol_version = PROTOCOL_VERSION;
         }
-        s.hybrid_mode = true;
-        s.hybrid_altitude = crate::model::HybridAltitude::L0Decisions;
         s.decisions = vec![AgentDecision {
             decision_id: "dec_demo_1".into(),
             session_id: "ses_1".into(),

@@ -142,6 +142,8 @@ pub fn span(ms: i64) -> String {
 pub enum Need<'a> {
     /// A request waiting for Approve or Deny.
     Approval(&'a PendingApproval),
+    /// A structured multiple-choice question from an agent (`agenthost__ask_decision`).
+    Decision(&'a AgentDecision),
     /// The agent finished a turn you haven't opened.
     Unread(&'a Session),
     /// A pull request the session opened is still open.
@@ -216,6 +218,9 @@ impl App {
         let mut approvals: Vec<&PendingApproval> = self.approvals.iter().collect();
         approvals.sort_by_key(|a| a.requested_at);
         let mut out: Vec<Need> = approvals.into_iter().filter(|a| seen.insert(a.session_id.as_str())).map(Need::Approval).collect();
+        let mut decisions: Vec<&AgentDecision> = self.decisions.iter().collect();
+        decisions.sort_by_key(|d| d.created_at);
+        out.extend(decisions.into_iter().filter(|d| seen.insert(d.session_id.as_str())).map(Need::Decision));
         let mut unread: Vec<&Session> = self.sessions.iter().filter(|x| self.unread(x)).collect();
         unread.sort_by_key(|x| std::cmp::Reverse(x.updated_at));
         out.extend(unread.into_iter().filter(|x| seen.insert(x.session_id.as_str())).map(Need::Unread));
@@ -358,6 +363,23 @@ fn need_row(s: &App, t: &Theme, n: Need, now: i64) -> El {
                 when,
             )
         }
+        Need::Decision(d) => {
+            let sess = s.session(&d.session_id);
+            let sub = match sess {
+                Some(x) => format!("{} · {}", d.title, place_and_pr(s, x)),
+                None => d.title.clone(),
+            };
+            let waited = when_label(d.created_at, now, s.look);
+            let when = if waited == "now" { "just asked".to_string() } else { format!("waiting {}", waited.trim_end_matches(" ago")) };
+            (
+                format!("need-decision-{}", d.decision_id),
+                d.session_id.clone(),
+                row().size(14.0, 14.0).center().child(t.dot(t.accent, if mac { 8.0 } else { 9.0 })),
+                sess.map(|x| s.session_title(x)).unwrap_or_else(|| "A session".into()),
+                sub,
+                when,
+            )
+        }
         Need::Unread(x) => (
             format!("need-unread-{}", x.session_id),
             x.session_id.clone(),
@@ -407,7 +429,7 @@ fn need_row(s: &App, t: &Theme, n: Need, now: i64) -> El {
                 .child(t.small_button("Deny", move |s| s.respond(&deny, false)).key(format!("need-deny-{}", a.approval_id)))
                 .child(t.button("Approve", Btn::Primary, None, move |s| s.respond(&approve, true)).key(format!("need-approve-{}", a.approval_id)));
         }
-        Need::Unread(_) => r = r.child(icon(&ic::CHEVRON_R, 10.0).color(t.text3)),
+        Need::Decision(_) | Need::Unread(_) => r = r.child(icon(&ic::CHEVRON_R, 10.0).color(t.text3)),
         Need::OpenPr(x, pr) => {
             let url = pr.url.clone();
             r = r.child(

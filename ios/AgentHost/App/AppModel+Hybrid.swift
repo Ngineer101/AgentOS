@@ -1,19 +1,59 @@
 import Foundation
 
-/// A changed or workspace file surfaced in the iOS Hybrid L1 Artifact Canvas so
-/// users can tap a file chip to target a spatial pin instead of typing paths.
-struct HybridFileTarget: Identifiable, Hashable {
-    var path: String
-    var added: Int = 0
-    var removed: Int = 0
-    var isChanged: Bool = false
+// MARK: - Parsed git diff & file models for in-session Changes / PR Review
+
+struct ParsedDiffLine: Identifiable, Hashable {
+    enum Kind: Hashable {
+        case hunk
+        case context
+        case added
+        case removed
+    }
+
+    let id: Int
+    let kind: Kind
+    let oldLine: Int?
+    let newLine: Int?
+    let text: String
+
+    /// The line number to anchor a review comment to (prefers the new-file line number).
+    var commentLine: UInt32 {
+        UInt32(max(0, newLine ?? oldLine ?? 0))
+    }
+}
+
+struct ParsedDiffFile: Identifiable, Hashable {
+    let path: String
+    let added: Int
+    let removed: Int
+    let lines: [ParsedDiffLine]
 
     var id: String { path }
-    var shortName: String { (path as NSString).lastPathComponent }
+    var fileName: String { (path as NSString).lastPathComponent }
+    var directory: String {
+        let dir = (path as NSString).deletingLastPathComponent
+        return dir.isEmpty || dir == "." ? "" : dir
+    }
+}
+
+struct SessionChangesData: Hashable {
+    let branch: String
+    let against: String?
+    let files: [ParsedDiffFile]
+    let truncated: Bool
+}
+
+struct SessionFileContent: Hashable {
+    let path: String
+    let size: UInt64
+    let lines: [String]
+    let binary: Bool
+    let truncated: Bool
 }
 
 private struct SessionChangesWire: Decodable {
     var branch: String
+    var against: String?
     var patch: String
     var truncated: Bool?
 }
@@ -23,80 +63,19 @@ private struct SessionFilesWire: Decodable {
     var truncated: Bool?
 }
 
-/// Unified Hybrid collaboration (protocol 37): cross-device spatial review pins
-/// (`review_pin.*`) and structured untrusted agent decisions (`decision.*`).
+private struct SessionFileReadWire: Decodable {
+    var path: String
+    var size: UInt64
+    var text: String?
+    var truncated: Bool?
+}
+
+/// Cross-device review comments (`review_pin.*`), structured agent choices
+/// (`decision.*`, protocol 37), and in-session diff/file inspection (`session.changes`,
+/// `session.files`, `session.file_read`, protocol 11).
 extension AppModel {
     var hostSupportsHybrid: Bool {
         (hostProtocolVersion ?? hostInfo?.protocolVersion ?? 0) >= RPC.hybridProtocolVersion
-    }
-
-    /// Fetch changed files (for worktree sessions) or top workspace files so iOS
-    /// L1 can offer tappable pin targets instead of manual path entry.
-    func fetchHybridFileTargets(sessionId: String) async -> (branch: String?, files: [HybridFileTarget]) {
-        #if DEBUG
-        if isDemo {
-            return (
-                "fix/sync-deltas",
-                [
-                    HybridFileTarget(path: "ios/Sync/EventStore.swift", added: 28, removed: 11, isChanged: true),
-                    HybridFileTarget(path: "crates/relay/src/noise.rs", added: 14, removed: 3, isChanged: true),
-                ]
-            )
-        }
-        #endif
-        let hasWorktree = session(sessionId)?.worktree != nil
-        if hasWorktree,
-           let changes: SessionChangesWire = try? await call("session.changes", ["session_id": sessionId]) {
-            let parsed = Self.parseDiffFileTargets(changes.patch)
-            if !parsed.isEmpty {
-                return (changes.branch.isEmpty ? nil : changes.branch, parsed)
-            }
-            if let listing: SessionFilesWire = try? await call("session.files", ["session_id": sessionId]) {
-                return (
-                    changes.branch.isEmpty ? nil : changes.branch,
-                    listing.files.prefix(24).map { HybridFileTarget(path: $0) }
-                )
-            }
-            return (changes.branch.isEmpty ? nil : changes.branch, [])
-        }
-        if let listing: SessionFilesWire = try? await call("session.files", ["session_id": sessionId]) {
-            return (nil, listing.files.prefix(24).map { HybridFileTarget(path: $0) })
-        }
-        return (nil, [])
-    }
-
-    private static func parseDiffFileTargets(_ patch: String) -> [HybridFileTarget] {
-        var out: [HybridFileTarget] = []
-        var currentPath: String?
-        var added = 0
-        var removed = 0
-
-        func flush() {
-            guard let p = currentPath, !p.isEmpty else { return }
-            out.append(HybridFileTarget(path: p, added: added, removed: removed, isChanged: true))
-            currentPath = nil
-            added = 0
-            removed = 0
-        }
-
-        for rawLine in patch.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(rawLine)
-            if line.hasPrefix("diff --git ") {
-                flush()
-                // Fallback path from `diff --git a/foo b/foo` if `+++` is missing (e.g. binary).
-                if let range = line.range(of: " b/") {
-                    currentPath = String(line[range.upperBound...])
-                }
-            } else if line.hasPrefix("+++ b/") {
-                currentPath = String(line.dropFirst(6))
-            } else if line.hasPrefix("+"), !line.hasPrefix("+++ ") {
-                added += 1
-            } else if line.hasPrefix("-"), !line.hasPrefix("--- ") {
-                removed += 1
-            }
-        }
-        flush()
-        return out
     }
 
     func pins(for sessionId: String) -> [ReviewPinModel] {
@@ -105,6 +84,179 @@ extension AppModel {
 
     func queuedPinCount(for sessionId: String) -> Int {
         pins(for: sessionId).filter { $0.status == .queued }.count
+    }
+
+    /// Fetch and parse a worktree session's unified diff (`session.changes`).
+    func fetchSessionChanges(sessionId: String) async throws -> SessionChangesData {
+        #if DEBUG
+        if isDemo {
+            let demoPatch = """
+            diff --git a/ios/Sync/EventStore.swift b/ios/Sync/EventStore.swift
+            --- a/ios/Sync/EventStore.swift
+            +++ b/ios/Sync/EventStore.swift
+            @@ -40,6 +40,8 @@ final class EventStore {
+                 func merge(_ incoming: Snapshot) {
+                     guard incoming.lastSeq >= current.lastSeq else { return }
+            -        current.events = incoming.events
+            +        let delta = incoming.events.filter { $0.seq > current.lastSeq }
+            +        current.events.append(contentsOf: delta)
+                     current.lastSeq = incoming.lastSeq
+                 }
+             }
+            """
+            return SessionChangesData(
+                branch: "fix/sync-deltas",
+                against: "origin/main",
+                files: Self.parseUnifiedDiff(demoPatch),
+                truncated: false
+            )
+        }
+        #endif
+        let wire: SessionChangesWire = try await call("session.changes", ["session_id": sessionId])
+        return SessionChangesData(
+            branch: wire.branch,
+            against: wire.against,
+            files: Self.parseUnifiedDiff(wire.patch),
+            truncated: wire.truncated ?? false
+        )
+    }
+
+    /// List workspace files (`session.files`), filtering out core dumps and ordering
+    /// regular source files ahead of hidden dotfiles.
+    func fetchSessionFiles(sessionId: String) async throws -> [String] {
+        #if DEBUG
+        if isDemo {
+            return ["ios/Sync/EventStore.swift", "crates/relay/src/noise.rs", "README.md"]
+        }
+        #endif
+        let wire: SessionFilesWire = try await call("session.files", ["session_id": sessionId])
+        let cleaned = wire.files.filter { path in
+            let name = (path as NSString).lastPathComponent
+            // Skip Linux core dump files like `core.1254`.
+            if name.hasPrefix("core."), name.dropFirst(5).allSatisfy(\.isNumber) {
+                return false
+            }
+            return true
+        }
+        return cleaned.sorted { a, b in
+            let aHidden = a.hasPrefix(".") || a.contains("/.")
+            let bHidden = b.hasPrefix(".") || b.contains("/.")
+            if aHidden != bHidden { return !aHidden }
+            return a.localizedStandardCompare(b) == .orderedAscending
+        }
+    }
+
+    /// Read one file's text (`session.file_read`) so users can tap lines to comment.
+    func fetchSessionFile(sessionId: String, path: String) async throws -> SessionFileContent {
+        #if DEBUG
+        if isDemo {
+            let sample = [
+                "import Foundation",
+                "",
+                "final class EventStore {",
+                "    var events: [Event] = []",
+                "    var lastSeq: Int64 = 0",
+                "}",
+            ]
+            return SessionFileContent(path: path, size: 128, lines: sample, binary: false, truncated: false)
+        }
+        #endif
+        let wire: SessionFileReadWire = try await call("session.file_read", [
+            "session_id": sessionId,
+            "path": path,
+        ])
+        guard let text = wire.text else {
+            return SessionFileContent(path: wire.path, size: wire.size, lines: [], binary: true, truncated: wire.truncated ?? false)
+        }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map {
+            String($0).replacingOccurrences(of: "\r", with: "")
+        }
+        return SessionFileContent(
+            path: wire.path,
+            size: wire.size,
+            lines: lines,
+            binary: false,
+            truncated: wire.truncated ?? false
+        )
+    }
+
+    /// Parse standard unified git diff output into per-file line arrays with line numbers.
+    private static func parseUnifiedDiff(_ patch: String) -> [ParsedDiffFile] {
+        var files: [ParsedDiffFile] = []
+        var currentPath: String?
+        var added = 0
+        var removed = 0
+        var lines: [ParsedDiffLine] = []
+        var nextId = 0
+        var oldLine = 0
+        var newLine = 0
+        var inHunk = false
+
+        func flush() {
+            guard let path = currentPath, !path.isEmpty else { return }
+            files.append(ParsedDiffFile(path: path, added: added, removed: removed, lines: lines))
+            currentPath = nil
+            added = 0
+            removed = 0
+            lines = []
+            inHunk = false
+        }
+
+        for raw in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(raw)
+            if line.hasPrefix("diff --git ") {
+                flush()
+                if let range = line.range(of: " b/") {
+                    currentPath = String(line[range.upperBound...])
+                }
+            } else if line.hasPrefix("+++ b/") {
+                currentPath = String(line.dropFirst(6))
+            } else if line.hasPrefix("--- ") || line.hasPrefix("+++ ") || line.hasPrefix("index ") || line.hasPrefix("new file ") || line.hasPrefix("deleted file ") || line.hasPrefix("similarity ") || line.hasPrefix("rename ") {
+                continue
+            } else if line.hasPrefix("@@ ") {
+                inHunk = true
+                let (o, n) = parseHunkHeader(line)
+                oldLine = o
+                newLine = n
+                lines.append(ParsedDiffLine(id: nextId, kind: .hunk, oldLine: nil, newLine: nil, text: line))
+                nextId += 1
+            } else if inHunk {
+                if line.hasPrefix("+") {
+                    added += 1
+                    lines.append(ParsedDiffLine(id: nextId, kind: .added, oldLine: nil, newLine: newLine, text: String(line.dropFirst())))
+                    newLine += 1
+                    nextId += 1
+                } else if line.hasPrefix("-") {
+                    removed += 1
+                    lines.append(ParsedDiffLine(id: nextId, kind: .removed, oldLine: oldLine, newLine: nil, text: String(line.dropFirst())))
+                    oldLine += 1
+                    nextId += 1
+                } else if line.hasPrefix(" ") {
+                    lines.append(ParsedDiffLine(id: nextId, kind: .context, oldLine: oldLine, newLine: newLine, text: String(line.dropFirst())))
+                    oldLine += 1
+                    newLine += 1
+                    nextId += 1
+                } else if line.hasPrefix("\\") {
+                    continue
+                }
+            }
+        }
+        flush()
+        return files
+    }
+
+    private static func parseHunkHeader(_ line: String) -> (Int, Int) {
+        // Format: `@@ -oldStart[,oldCount] +newStart[,newCount] @@ ...`
+        var oldStart = 1
+        var newStart = 1
+        for part in line.split(separator: " ") {
+            if part.hasPrefix("-"), let n = Int(part.dropFirst().split(separator: ",").first ?? "") {
+                oldStart = n
+            } else if part.hasPrefix("+"), let n = Int(part.dropFirst().split(separator: ",").first ?? "") {
+                newStart = n
+            }
+        }
+        return (oldStart, newStart)
     }
 
     /// `decision.list` across all sessions.
@@ -145,7 +297,7 @@ extension AppModel {
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPath.isEmpty, !trimmedNote.isEmpty else {
-            throw ComposerError(message: "Both a file path and directive are required.")
+            throw ComposerError(message: "Enter a review comment first.")
         }
         #if DEBUG
         if isDemo {
@@ -189,7 +341,7 @@ extension AppModel {
         let _: JSONValue? = try? await call(RPC.reviewPinRemove, ["pin_id": pinId])
     }
 
-    /// `review_pin.apply`: compiles queued pins into one structured prompt turn.
+    /// `review_pin.apply`: compiles queued review comments into one structured prompt turn.
     func applyReviewPins(sessionId: String, extraNote: String? = nil) async throws {
         let queuedIds = pins(for: sessionId).filter { $0.status == .queued }.map(\.pinId)
         guard !queuedIds.isEmpty else { return }
@@ -214,7 +366,7 @@ extension AppModel {
         await loadReviewPins(sessionId: sessionId)
     }
 
-    /// `decision.answer`: responds to an untrusted structured choice (`agenthost__ask_decision`).
+    /// `decision.answer`: responds to a structured agent choice (`agenthost__ask_decision`).
     func answerDecision(
         decisionId: String,
         optionId: String?,
