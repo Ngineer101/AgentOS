@@ -411,6 +411,22 @@ pub struct StartedFrom {
     pub stale: Option<String>,
 }
 
+/// Lock reason written to `<common_dir>/worktrees/<name>/locked` so `git gc`
+/// and `git worktree prune` (including from inside sibling sandboxes where
+/// other worktrees are hidden) never prune a managed session worktree.
+const WORKTREE_LOCK_REASON: &str = "managed by agenthost";
+
+/// Ensure a worktree's admin directory has a `locked` marker so `git gc` and
+/// `git worktree prune` never remove it while another sandbox hides the folder.
+fn lock_admin_dir(admin_dir: &Path) {
+    let locked = admin_dir.join("locked");
+    if std::fs::symlink_metadata(&locked).is_err() && admin_dir.is_dir() {
+        if let Err(e) = std::fs::write(&locked, format!("{WORKTREE_LOCK_REASON}\n")) {
+            tracing::warn!(path = %locked.display(), "could not lock worktree: {e}");
+        }
+    }
+}
+
 /// Make a new session's worktree (as [`plan`] named it), on a new branch
 /// from the remote's main branch, fetched first: what everybody has, however
 /// far behind your own checkout or its `main` is. Without a remote it starts
@@ -420,7 +436,10 @@ pub struct StartedFrom {
 pub async fn add(workspace: &Path, wt: &SessionWorktree) -> Result<Option<StartedFrom>> {
     let dir = Path::new(&wt.path);
     if dir.join(".git").exists() {
-        return Ok(None);
+        if let Ok(a) = access(dir).await {
+            lock_admin_dir(&a.admin_dir);
+            return Ok(None);
+        }
     }
     let (reference, name, stale) = match remote_main(workspace, Fresh::Now).await {
         Some(m) => (m.reference.clone(), m.reference.trim_start_matches("refs/remotes/").to_string(), m.stale),
@@ -435,28 +454,168 @@ pub async fn add(workspace: &Path, wt: &SessionWorktree) -> Result<Option<Starte
     }
     git(
         workspace,
-        &["worktree", "add", "--quiet", "--no-track", "-b", &wt.branch, &wt.path, &commit],
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--lock",
+            "--reason",
+            WORKTREE_LOCK_REASON,
+            "--no-track",
+            "-b",
+            &wt.branch,
+            &wt.path,
+            &commit,
+        ],
     )
     .await
     .with_context(|| format!("could not create a worktree for the session in {}", workspace.display()))?;
     Ok(Some(StartedFrom { commit, name, stale }))
 }
 
+/// Re-attach an existing worktree directory whose `.git` gitfile points to a
+/// missing/pruned admin directory under `<repo>/.git/worktrees/`, without
+/// modifying any working tree files.
+async fn reattach_worktree(workspace: &Path, wt: &SessionWorktree) -> Result<()> {
+    let dir = Path::new(&wt.path);
+    let dot_git = dir.join(".git");
+    if dot_git.is_dir() {
+        bail!(
+            "{} contains a full .git directory rather than a worktree gitfile",
+            wt.path
+        );
+    }
+    let common_raw = git(
+        workspace,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .await
+    .with_context(|| format!("{} is not a usable git repository", workspace.display()))?;
+    let common_dir = std::fs::canonicalize(&common_raw).unwrap_or_else(|_| PathBuf::from(&common_raw));
+    git(
+        workspace,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{}^{{commit}}", wt.branch),
+        ],
+    )
+    .await
+    .with_context(|| format!("branch {} no longer exists in {}", wt.branch, workspace.display()))?;
+
+    let _ = git(workspace, &["worktree", "prune"]).await;
+    let worktrees_dir = common_dir.join("worktrees");
+    std::fs::create_dir_all(&worktrees_dir)
+        .with_context(|| format!("create {}", worktrees_dir.display()))?;
+
+    let base_name = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("worktree");
+    let mut admin_dir = None;
+    for suffix in 0..100usize {
+        let name = if suffix == 0 {
+            base_name.to_string()
+        } else {
+            format!("{base_name}-{suffix}")
+        };
+        let candidate = worktrees_dir.join(&name);
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            admin_dir = Some(candidate);
+            break;
+        }
+    }
+    let admin_dir = admin_dir.ok_or_else(|| {
+        anyhow!("could not allocate a git worktree admin directory for {base_name}")
+    })?;
+    std::fs::create_dir(&admin_dir)
+        .with_context(|| format!("create {}", admin_dir.display()))?;
+
+    let canonical_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canonical_admin = std::fs::canonicalize(&admin_dir).unwrap_or_else(|_| admin_dir.clone());
+    let write_meta = || -> Result<()> {
+        std::fs::write(admin_dir.join("HEAD"), format!("ref: refs/heads/{}\n", wt.branch))?;
+        std::fs::write(admin_dir.join("commondir"), "../..\n")?;
+        std::fs::write(
+            admin_dir.join("gitdir"),
+            format!("{}\n", canonical_dir.join(".git").display()),
+        )?;
+        std::fs::write(admin_dir.join("locked"), format!("{WORKTREE_LOCK_REASON}\n"))?;
+        std::fs::write(&dot_git, format!("gitdir: {}\n", canonical_admin.display()))?;
+        Ok(())
+    };
+    if let Err(e) = write_meta() {
+        let _ = std::fs::remove_dir_all(&admin_dir);
+        return Err(e).context("write re-attached worktree metadata");
+    }
+    // Rebuild the git index from HEAD without touching any working tree files,
+    // so uncommitted edits and untracked files remain intact.
+    if let Err(e) = git(dir, &["read-tree", "HEAD"]).await {
+        let _ = std::fs::remove_dir_all(&admin_dir);
+        return Err(e).context("rebuild git index for re-attached worktree");
+    }
+    access(dir).await.context("verify re-attached worktree")?;
+    tracing::info!(
+        worktree = %wt.path,
+        branch = %wt.branch,
+        admin = %canonical_admin.display(),
+        "re-attached worktree whose git admin entry was missing"
+    );
+    Ok(())
+}
+
 /// Bring back a worktree that was removed (when its session was archived),
-/// from its branch. A no-op while it is there.
+/// from its branch. Also verifies and repairs an existing worktree whose
+/// `.git` link was broken (for instance, if its `.git/worktrees/<name>` admin
+/// directory was pruned), preserving all working tree files.
 pub async fn ensure(workspace: &Path, wt: &SessionWorktree) -> Result<()> {
     let dir = Path::new(&wt.path);
-    if dir.join(".git").exists() {
-        return Ok(());
+    if dir.exists() {
+        if let Ok(a) = access(dir).await {
+            lock_admin_dir(&a.admin_dir);
+            return Ok(());
+        }
+        // First ask git to repair moved/out-of-date worktree links in place.
+        let _ = git(workspace, &["worktree", "repair", &wt.path]).await;
+        if let Ok(a) = access(dir).await {
+            lock_admin_dir(&a.admin_dir);
+            return Ok(());
+        }
+        // An empty leftover directory (no files at all) can be removed and
+        // recreated cleanly via `git worktree add`.
+        let is_empty = std::fs::read_dir(dir)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false);
+        if is_empty {
+            let _ = std::fs::remove_dir(dir);
+        } else {
+            return reattach_worktree(workspace, wt)
+                .await
+                .with_context(|| format!("could not repair the worktree {}", wt.path));
+        }
     }
     // The old entry (if git still lists it) would refuse the folder.
     let _ = git(workspace, &["worktree", "prune"]).await;
     if let Some(parent) = dir.parent() {
         crate::config::create_private_dir(parent)?;
     }
-    git(workspace, &["worktree", "add", "--quiet", &wt.path, &wt.branch])
-        .await
-        .with_context(|| format!("could not re-create the worktree from branch {}", wt.branch))?;
+    git(
+        workspace,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--lock",
+            "--reason",
+            WORKTREE_LOCK_REASON,
+            &wt.path,
+            &wt.branch,
+        ],
+    )
+    .await
+    .with_context(|| format!("could not re-create the worktree from branch {}", wt.branch))?;
     Ok(())
 }
 
@@ -781,7 +940,10 @@ pub async fn add_from_session(
 ) -> Result<()> {
     let child_dir = Path::new(&child_wt.path);
     if child_dir.join(".git").exists() {
-        return Ok(());
+        if let Ok(a) = access(child_dir).await {
+            lock_admin_dir(&a.admin_dir);
+            return Ok(());
+        }
     }
     if let Some(parent) = child_dir.parent() {
         crate::config::create_private_dir(parent)?;
@@ -805,6 +967,9 @@ pub async fn add_from_session(
                     "worktree",
                     "add",
                     "--quiet",
+                    "--lock",
+                    "--reason",
+                    WORKTREE_LOCK_REASON,
                     "--no-track",
                     "-b",
                     &child_wt.branch,
@@ -845,6 +1010,9 @@ pub async fn add_from_session(
                     "worktree",
                     "add",
                     "--quiet",
+                    "--lock",
+                    "--reason",
+                    WORKTREE_LOCK_REASON,
                     "--no-track",
                     "-b",
                     &child_wt.branch,
@@ -870,6 +1038,9 @@ pub async fn add_from_session(
                         "worktree",
                         "add",
                         "--quiet",
+                        "--lock",
+                        "--reason",
+                        WORKTREE_LOCK_REASON,
                         "--no-track",
                         "-b",
                         &child_wt.branch,
@@ -913,6 +1084,9 @@ pub async fn add_from_session(
                         "worktree",
                         "add",
                         "--quiet",
+                        "--lock",
+                        "--reason",
+                        WORKTREE_LOCK_REASON,
                         "--no-track",
                         "-b",
                         &child_wt.branch,
@@ -952,7 +1126,11 @@ pub async fn remove_if_clean(wt: &SessionWorktree) -> Result<bool> {
         .parent()
         .ok_or_else(|| anyhow!("no repository above {}", access.common_dir.display()))?
         .to_path_buf();
-    git(&main, &["worktree", "remove", &wt.path]).await?;
+    let _ = git(&main, &["worktree", "unlock", &wt.path]).await;
+    if let Err(e) = git(&main, &["worktree", "remove", &wt.path]).await {
+        lock_admin_dir(&access.admin_dir);
+        return Err(e);
+    }
     Ok(true)
 }
 
@@ -1522,5 +1700,60 @@ mod tests {
 
         let d2 = diff_checkpoint(dir, &cp.head_commit, &cp.tree_sha).await.unwrap();
         assert_eq!(d2, CheckpointDiff { files_changed: false, changed_files: 0 });
+    }
+
+    #[tokio::test]
+    async fn worktrees_are_locked_against_pruning_and_ensure_repairs_broken_gitfile() {
+        let t = tempdir();
+        let work = t.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        sh(&work, &["init", "-q", "-b", "main"]);
+        let _ = commit(&work, "README.md", "v1");
+
+        let wt = worktree_in(t.path(), "ses_heal");
+        add(&work, &wt).await.unwrap();
+        let dir = Path::new(&wt.path);
+
+        // 1) Newly created worktrees are locked so `git worktree prune` cannot
+        //    remove them (for instance from a sibling sandbox that hides them).
+        let a = access(dir).await.unwrap();
+        assert!(a.admin_dir.join("locked").is_file(), "worktree should be locked on add");
+        sh(&work, &["worktree", "prune", "--expire=now"]);
+        assert!(a.admin_dir.is_dir(), "locked worktree must survive git worktree prune");
+
+        // 2) Simulate the broken state: the worktree folder still has user edits
+        //    and a `.git` gitfile, but `.git/worktrees/<name>` was pruned/deleted.
+        std::fs::write(dir.join("README.md"), "uncommitted edit").unwrap();
+        std::fs::write(dir.join("notes.txt"), "untracked work").unwrap();
+        std::fs::remove_dir_all(&a.admin_dir).unwrap();
+
+        let broken = access(dir).await.unwrap_err();
+        assert!(
+            format!("{broken:#}").contains("gitfile does not point to a valid repository"),
+            "expected broken gitfile error, got: {broken:#}"
+        );
+
+        // 3) `ensure()` detects the broken gitfile and re-attaches the worktree
+        //    to its branch without touching uncommitted or untracked files.
+        ensure(&work, &wt).await.unwrap();
+        let repaired = access(dir).await.unwrap();
+        assert!(repaired.admin_dir.join("locked").is_file(), "repaired worktree is re-locked");
+        assert_eq!(sh(dir, &["rev-parse", "--abbrev-ref", "HEAD"]), wt.branch);
+        assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "uncommitted edit");
+        assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "untracked work");
+        let status = status_short(dir).await.unwrap();
+        assert!(status.contains("README.md") && status.contains("notes.txt"), "status: {status}");
+
+        // 4) `remove_if_clean` keeps dirty locked worktrees, and unlocks + removes clean ones.
+        assert!(!remove_if_clean(&wt).await.unwrap());
+        sh(dir, &["checkout", "--", "."]);
+        std::fs::remove_file(dir.join("notes.txt")).unwrap();
+        assert!(remove_if_clean(&wt).await.unwrap());
+        assert!(!dir.exists());
+
+        // 5) Re-creating via `ensure()` after archive also locks the worktree.
+        ensure(&work, &wt).await.unwrap();
+        let restored = access(dir).await.unwrap();
+        assert!(restored.admin_dir.join("locked").is_file());
     }
 }

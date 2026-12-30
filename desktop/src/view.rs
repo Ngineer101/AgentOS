@@ -744,7 +744,13 @@ fn memory_nav(s: &App, t: &Theme) -> Option<El> {
 fn exception_line(s: &App, t: &Theme, x: &Session, status: Status) -> Option<(String, Color)> {
     match status {
         Status::NeedsYou => Some((status.word().to_string(), t.warn)),
-        Status::Failed => Some((x.state_reason.as_deref().map(|r| format!("Failed · {r}")).unwrap_or_else(|| "Failed".into()), t.danger)),
+        Status::Failed => Some((
+            x.state_reason
+                .as_deref()
+                .map(|r| format!("Failed · {}", crate::session::failure_summary(r)))
+                .unwrap_or_else(|| "Failed".into()),
+            t.danger,
+        )),
         Status::Working => crate::model::running_label(s.running_work(&x.session_id).0, 0).map(|l| (l, t.text2)),
         _ => None,
     }

@@ -169,6 +169,8 @@ enum Row {
     Activity(Vec<(usize, Option<i64>, Option<usize>)>),
     /// One event's own row.
     Event { at: usize, next_ts: Option<i64>, result: Option<usize>, editable: bool },
+    /// One or more consecutive identical `session.state` failures collapsed into a single card.
+    SessionFailed { at: usize, count: usize },
     /// A forkable point in the conversation (ACP `cursor_update`, protocol 28).
     ForkPoint { cursor_id: String, has_checkpoint: bool },
     /// The reply arriving now.
@@ -333,7 +335,7 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
         }
         let moved = match (fates.begun_by(e), fates.not_sent_by(e)) {
             (Some(p), _) => Some((p, None)),
-            (_, Some((p, again))) => Some((p, Some(again))),
+            (_, Some((p, again))) => Some((p, Some(again && !sess.state.is_terminal()))),
             _ => None,
         };
         if let Some((p, not_sent)) = moved {
@@ -363,12 +365,30 @@ fn plan(s: &App, sess: &Session, id: &str) -> Vec<(String, Row)> {
         if shows(e) {
             flush(&mut rows, &mut agents, &agents_key);
             fold(&mut rows, &mut run);
+            if is_failed_state(e) {
+                if let Some((key, Row::SessionFailed { at, count })) = rows.last_mut() {
+                    if same_failure(&events[*at], e) {
+                        *key = format!("row-ev-{}", e.seq);
+                        *at = i;
+                        *count += 1;
+                        continue;
+                    }
+                }
+                rows.push((format!("row-ev-{}", e.seq), Row::SessionFailed { at: i, count: 1 }));
+                continue;
+            }
             let can_edit = e.kind == EventType::Prompt && editable.contains(&e.seq);
             rows.push((format!("row-ev-{}", e.seq), Row::Event { at: i, next_ts, result: result_of(e), editable: can_edit }));
         }
     }
     flush(&mut rows, &mut agents, &agents_key);
     fold(&mut rows, &mut run);
+    // While the session is currently failed, the composer area renders the unified
+    // failure card (with repeat count and Resume/Sign In actions), so drop the
+    // trailing failure row from the transcript instead of showing it twice.
+    if sess.state == SessionState::Failed && matches!(rows.last(), Some((_, Row::SessionFailed { .. }))) {
+        rows.pop();
+    }
     // Place "Fork from here" dividers after the last visible row at or before each forkable cursor.
     if s.can_fork(sess) {
         let mut cursors: Vec<(i64, String, bool)> = events
@@ -471,6 +491,10 @@ fn transcript_row(s: &App, id: &str, what: &Row, t: &Theme, k: &Kit) -> El {
                 results.insert(c, r);
             }
             event_row(s, sess, e, *next_ts, &results, *editable, t, k).map(|r| r.key(format!("ev-{}", e.seq))).unwrap_or_else(el)
+        }
+        Row::SessionFailed { at, count } => {
+            let Some(e) = events.get(*at) else { return el() };
+            failed_event_row(s, sess, e, *count, t).key(format!("ev-{}", e.seq))
         }
         Row::ForkPoint { cursor_id, has_checkpoint } => {
             let sid = id.to_string();
@@ -778,6 +802,188 @@ fn drop_overlay(s: &App, t: &Theme) -> Option<El> {
 // Composer
 // ---------------------------------------------------------------------------
 
+/// Whether `e` is a `session.state` event marking a failure.
+fn is_failed_state(e: &Event) -> bool {
+    e.kind == EventType::SessionState
+        && e.payload.get("forked_from").is_none()
+        && e.payload["state"] == "failed"
+}
+
+/// Whether two failed `session.state` events describe the same failure.
+fn same_failure(a: &Event, b: &Event) -> bool {
+    a.payload["reason"] == b.payload["reason"]
+        && a.payload["fix"] == b.payload["fix"]
+        && a.payload["sign_in"] == b.payload["sign_in"]
+}
+
+/// Short human-readable summary of a session failure reason (used by both the
+/// session failure card and the sidebar's exception line).
+pub(crate) fn failure_summary(reason: &str) -> String {
+    describe_session_failure(reason, None, None).summary
+}
+
+/// Human-readable summary + optional raw technical details for a session failure.
+struct FailureCopy {
+    summary: String,
+    details: Option<String>,
+    raw: String,
+}
+
+fn describe_session_failure(reason: &str, agent_error: Option<&str>, stderr: Option<&str>) -> FailureCopy {
+    let trimmed = reason.trim();
+    let (summary, reason_is_detail) = if trimmed.starts_with("the session's worktree ") && trimmed.contains(" is not usable") {
+        ("This session's git worktree is damaged or no longer linked to its repository.".to_string(), true)
+    } else if trimmed.starts_with("could not repair the worktree ") {
+        ("Could not repair this session's git worktree.".to_string(), true)
+    } else if trimmed.starts_with("could not create a worktree ") || trimmed.starts_with("could not re-create the worktree ") {
+        ("Could not set up the git worktree for this session.".to_string(), true)
+    } else if trimmed.starts_with("workspace folder ") && trimmed.ends_with(" does not exist") {
+        ("This session's workspace folder no longer exists on the host.".to_string(), true)
+    } else if trimmed.len() > 160 || trimmed.contains('\n') || trimmed.contains(": fatal:") || trimmed.contains(": error:") {
+        let head = trimmed
+            .lines()
+            .next()
+            .unwrap_or(trimmed)
+            .split(": fatal:")
+            .next()
+            .unwrap_or(trimmed)
+            .trim();
+        let headline = if head.chars().count() > 140 {
+            let cut: String = head.chars().take(139).collect();
+            format!("{}…", cut.trim_end())
+        } else {
+            head.to_string()
+        };
+        (headline, true)
+    } else {
+        (trimmed.to_string(), false)
+    };
+
+    let mut detail_parts: Vec<String> = Vec::new();
+    if reason_is_detail && !trimmed.is_empty() {
+        detail_parts.push(trimmed.to_string());
+    }
+    if let Some(said) = agent_error.map(str::trim).filter(|x| !x.is_empty() && *x != trimmed) {
+        detail_parts.push(said.to_string());
+    }
+    if let Some(err) = stderr.map(str::trim).filter(|x| !x.is_empty() && *x != trimmed) {
+        detail_parts.push(err.to_string());
+    }
+    let details = (!detail_parts.is_empty()).then(|| clip(&detail_parts.join("\n\n"), 2000));
+    let raw = if detail_parts.is_empty() { trimmed.to_string() } else { detail_parts.join("\n\n") };
+    FailureCopy { summary, details, raw }
+}
+
+/// The latest trailing failure event and how many consecutive identical failures
+/// happened at the tail of the session's active log.
+fn trailing_failure<'a>(s: &'a App, sess: &Session) -> (Option<&'a Event>, usize) {
+    let Some(tr) = s.transcripts.get(&sess.session_id) else { return (None, 0) };
+    let active = agenthost_proto::active_events(&tr.events);
+    let mut latest: Option<&Event> = None;
+    let mut count = 0usize;
+    for e in active.into_iter().rev() {
+        if !shows(e) {
+            continue;
+        }
+        if is_failed_state(e) {
+            match latest {
+                None => {
+                    latest = Some(e);
+                    count = 1;
+                }
+                Some(first) if same_failure(first, e) => count += 1,
+                Some(_) => break,
+            }
+        } else {
+            break;
+        }
+    }
+    (latest, count)
+}
+
+/// A compact details box for raw technical error output.
+fn failure_details_box(t: &Theme, body: String) -> El {
+    col()
+        .w_full()
+        .px(10.0)
+        .py(8.0)
+        .radius(6.0)
+        .fill(Color::BLACK.alpha(0.22))
+        .border(if t.mac() { 0.5 } else { 1.0 }, t.card_border)
+        .child(pre(t, body))
+}
+
+/// Historical `session.state { state: "failed" }` row in the transcript (when the
+/// session later resumed or another distinct event followed).
+fn failed_event_row(s: &App, sess: &Session, e: &Event, count: usize, t: &Theme) -> El {
+    let mac = t.mac();
+    let p = &e.payload;
+    let reason = p["reason"].as_str().unwrap_or("The agent stopped unexpectedly.");
+    let copy = describe_session_failure(reason, p["agent_error"].as_str(), p["stderr"].as_str());
+    let detail_key = format!("ev-fail-detail-{}", e.seq);
+    let open = s.expanded.contains(&detail_key);
+    let mut title_row = row().gap(6.0).center_y().child(t.strong("Session failed"));
+    if count > 1 {
+        title_row = title_row.child(t.faint(format!("×{count}")));
+    }
+    let mut words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(title_row)
+        .child(text(copy.summary).font(t.font_small()).color(t.text2).selectable(true).wrap_anywhere());
+    if p["sign_in"] != true {
+        if let Some(fix) = p["fix"].as_str().filter(|x| !x.is_empty()) {
+            words = words.child(row().gap(6.0).center_y().child(t.faint("Fix:")).child(t.mono_small(fix.to_string()).selectable(true).wrap_anywhere()));
+        }
+    }
+    let mut controls = row().gap(6.0).center_y();
+    if copy.details.is_some() {
+        let dk = detail_key.clone();
+        controls = controls.child(
+            t.small_button(if open { "Hide details" } else { "Details" }, move |s: &mut App| {
+                if !s.expanded.remove(&dk) {
+                    s.expanded.insert(dk.clone());
+                }
+            })
+            .key(format!("ev-fail-details-{}", e.seq)),
+        );
+    }
+    if p["sign_in"] == true {
+        let (agent, profile) = (sess.agent, sess.profile_id.clone());
+        controls = controls.child(
+            t.small_button(&format!("Sign In to {}", s.login_label(sess)), move |s: &mut App| s.sign_in_for(agent, profile.clone()))
+                .key(format!("ev-fail-sign-in-{}", e.seq)),
+        );
+    }
+    let raw = copy.raw;
+    if !raw.is_empty() {
+        controls = controls.child(
+            t.icon_action(&ic::COPY, "Copy error", move |s: &mut App, tx: &mut Tx| {
+                tx.copy(raw.clone());
+                s.notice = Some("Copied error".into());
+            })
+            .key(format!("ev-fail-copy-{}", e.seq)),
+        );
+    }
+    let top = row().w_full().gap(if mac { 10.0 } else { 12.0 }).center_y().child(icon(&ic::WARN, 16.0).color(t.danger)).child(words).child(controls);
+    let mut card = col()
+        .w_full()
+        .gap(8.0)
+        .radius(t.card_radius)
+        .px(if mac { 12.0 } else { 14.0 })
+        .py(if mac { 9.0 } else { 10.0 })
+        .fill(t.danger.alpha(0.08))
+        .border(if mac { 0.5 } else { 1.0 }, t.danger.alpha(0.30))
+        .child(top);
+    if open {
+        if let Some(d) = copy.details {
+            card = card.child(failure_details_box(t, d));
+        }
+    }
+    card
+}
+
 /// Why a failed session failed, when it was for want of a login.
 struct LoginFailure {
     /// The login can be signed in from the app.
@@ -807,10 +1013,15 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
         return el();
     }
     if sess.state == SessionState::Failed {
+        let (last_ev, repeat_count) = trailing_failure(s, sess);
         let reason = sess.state_reason.clone().unwrap_or_else(|| "The agent stopped unexpectedly.".into());
+        let agent_error = last_ev.and_then(|e| e.payload["agent_error"].as_str());
+        let stderr = last_ev.and_then(|e| e.payload["stderr"].as_str());
+        let non_login_fix = last_ev.and_then(|e| e.payload["fix"].as_str()).filter(|x| !x.is_empty());
         // Its login ran out (or was never made): say so, with the way back in.
         let login = login_failure(s, sess);
-        let (title, body) = match &login {
+        let copy = describe_session_failure(&reason, agent_error, stderr);
+        let (title, body, details, raw) = match &login {
             Some(l) => {
                 let label = s.login_label(sess);
                 let next = if s.can_resume(sess) { "then resume this session" } else { "then start the session again" };
@@ -819,38 +1030,104 @@ fn composer(s: &App, sess: &Session, t: &Theme) -> El {
                     (false, Some(fix)) => format!("Its login has expired or was never made. Run `{fix}` on the host, {next}."),
                     (false, None) => format!("Its login has expired or was never made. Sign in on the host, {next}."),
                 };
-                (format!("{label} is signed out"), body)
+                let extra = agent_error.map(str::trim).filter(|x| !x.is_empty()).map(|x| clip(x, 1200));
+                let raw = extra.clone().unwrap_or_else(|| reason.clone());
+                (format!("{label} is signed out"), body, extra, raw)
             }
-            None => ("The session failed".to_string(), reason),
+            None => ("The session failed".to_string(), copy.summary, copy.details, copy.raw),
         };
-        let mut card = row()
+        let detail_key = format!("fail-detail-{id}");
+        let open = s.expanded.contains(&detail_key);
+        let mut title_row = row().gap(6.0).center_y().child(t.strong(title));
+        if repeat_count > 1 {
+            title_row = title_row.child(t.faint(format!("· Failed {repeat_count} times")));
+        }
+        let mut body_col = col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(3.0)
+            .child(title_row)
+            .child(text(body).font(t.font_small()).color(t.text2).selectable(true).wrap_anywhere());
+        if login.is_none() {
+            if let Some(fix) = non_login_fix {
+                body_col = body_col.child(row().gap(6.0).center_y().child(t.faint("Fix:")).child(t.mono_small(fix.to_string()).selectable(true).wrap_anywhere()));
+            }
+        }
+        let mut top_controls = row().gap(6.0).center_y();
+        if details.is_some() {
+            let dk = detail_key.clone();
+            top_controls = top_controls.child(
+                t.small_button(if open { "Hide details" } else { "Details" }, move |s: &mut App| {
+                    if !s.expanded.remove(&dk) {
+                        s.expanded.insert(dk.clone());
+                    }
+                })
+                .key("failed-details-toggle")
+                .help("Show or hide technical error details"),
+            );
+        }
+        if !raw.is_empty() {
+            top_controls = top_controls.child(
+                t.icon_action(&ic::COPY, "Copy error", move |s: &mut App, tx: &mut Tx| {
+                    tx.copy(raw.clone());
+                    s.notice = Some("Copied error".into());
+                })
+                .key("failed-copy")
+                .help("Copy error details"),
+            );
+        }
+        let header = row().w_full().gap(10.0).center_y().child(icon(&ic::WARN, 16.0).color(t.danger)).child(body_col).child(top_controls);
+
+        let hint = if s.can_resume(sess) {
+            format!("Resume to carry on, or start another with {}.", keys(s.look, Cmd::NewSession))
+        } else {
+            format!("Start another session with {}.", keys(s.look, Cmd::NewSession))
+        };
+        let mut footer = row().w_full().gap(8.0).center_y().child(t.faint(hint).grow(1.0).min_w(0.0));
+        if login.is_some_and(|l| l.sign_in) {
+            let (agent, profile) = (sess.agent, sess.profile_id.clone());
+            footer = footer.child(
+                t.small_button("Sign In", move |s: &mut App| s.sign_in_for(agent, profile.clone()))
+                    .key("failed-sign-in")
+                    .help("Sign this agent in again from here"),
+            );
+        }
+        if s.can_resume(sess) {
+            let sid = id.to_string();
+            footer = footer.child(
+                t.small_button("Resume", move |s| s.resume_session(&sid))
+                    .key("resume")
+                    .help("Start its agent again with this conversation"),
+            );
+        }
+
+        let mut card = col()
             .key("failed-reason")
             .w_full()
             .gap(10.0)
-            .px(12.0)
-            .py(10.0)
-            .center_y()
+            .px(14.0)
+            .py(12.0)
             .radius(t.card_radius)
-            .fill(t.danger.alpha(0.10))
-            .border(if t.mac() { 0.5 } else { 1.0 }, t.danger.alpha(0.35))
-            .child(t.dot(t.danger, 8.0))
-            .child(col().grow(1.0).min_w(0.0).gap(1.0).child(t.strong(title)).child(t.small(body).wrap_anywhere()));
-        if login.is_some_and(|l| l.sign_in) {
-            let (agent, profile) = (sess.agent, sess.profile_id.clone());
-            card = card.child(t.small_button("Sign In", move |s: &mut App| s.sign_in_for(agent, profile.clone())).key("failed-sign-in").help("Sign this agent in again from here"));
+            .fill(t.danger.alpha(0.08))
+            .border(if mac { 0.5 } else { 1.0 }, t.danger.alpha(0.32))
+            .child(header);
+        if open {
+            if let Some(d) = details {
+                card = card.child(failure_details_box(t, d));
+            }
         }
-        area = area.child(card);
+        card = card.child(el().w_full().h(1.0).fill(t.danger.alpha(0.16))).child(footer);
+        return column(t, area.child(card));
     }
     if sess.state.is_terminal() {
-        let how = if sess.state == SessionState::Failed { "failed" } else { "ended" };
         let mut line = row().w_full().justify_center().center_y().gap(10.0).py(12.0);
         if s.can_resume(sess) {
             let sid = id.to_string();
             line = line
-                .child(t.small(format!("This session has {how}. Resume it to carry on, or start another with {}.", keys(s.look, Cmd::NewSession))))
+                .child(t.small(format!("This session has ended. Resume it to carry on, or start another with {}.", keys(s.look, Cmd::NewSession))))
                 .child(t.small_button("Resume", move |s| s.resume_session(&sid)).key("resume").help("Start its agent again with this conversation"));
         } else {
-            line = line.child(t.small(format!("This session has {how}. Start another with {}.", keys(s.look, Cmd::NewSession))));
+            line = line.child(t.small(format!("This session has ended. Start another with {}.", keys(s.look, Cmd::NewSession))));
         }
         return column(t, area.child(line));
     }
@@ -2591,24 +2868,14 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             }
             let st = str_of(&p["state"]);
             // Only an end or a failure is news; the host starting or resuming the agent isn't.
-            if !matches!(st.as_str(), "failed" | "ended") {
+            if st == "failed" {
+                return Some(failed_event_row(s, sess, e, 1, t));
+            }
+            if st != "ended" {
                 return None;
             }
-            let line = format!("Session {st}{}", p["reason"].as_str().map(|r| format!(": {r}")).unwrap_or_default());
-            // A failure reads as one; an end is only a note.
-            let line = if st == "failed" { text(line).font(t.font_small()).color(t.danger).wrap_anywhere() } else { t.faint(line) };
-            let mut c = col().w_full().items_center().gap(4.0).child(line);
-            // What the agent itself said when it turned the session down for want of a login.
-            if let Some(said) = p["agent_error"].as_str().filter(|x| !x.is_empty()) {
-                c = c.child(t.faint(clip(said, 300)).wrap_anywhere());
-            }
-            if let Some(fix) = p["fix"].as_str() {
-                c = c.child(row().gap(6.0).child(t.faint("Fix:")).child(t.mono(fix.to_string())));
-            }
-            if let Some(err) = p["stderr"].as_str().filter(|x| !x.is_empty()) {
-                c = c.child(pre(t, clip(err, 2000)));
-            }
-            c
+            let line = format!("Session ended{}", p["reason"].as_str().map(|r| format!(": {r}")).unwrap_or_default());
+            col().w_full().items_center().gap(4.0).child(t.faint(line))
         }
         EventType::TurnEnd => {
             let sr = str_of(&p["stop_reason"]);

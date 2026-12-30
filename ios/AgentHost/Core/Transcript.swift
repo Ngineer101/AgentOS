@@ -81,7 +81,8 @@ enum TranscriptRow: Identifiable {
     case approvalResolved(seq: Int64, decision: String, device: String, timedOut: Bool)
     case netDenied(seq: Int64, host: String, port: Int64?, reason: String)
     /// `signIn`: it failed for want of a login that can be signed in from the app.
-    case state(seq: Int64, state: String, reason: String?, fix: String?, signIn: Bool)
+    /// `count`: how many consecutive identical failure events collapsed into this row.
+    case state(seq: Int64, state: String, reason: String?, fix: String?, signIn: Bool, count: Int = 1)
     /// `signIn`: it failed for want of a login that can be signed in from the app (protocol 25).
     case turnEnd(seq: Int64, stopReason: String, detail: String?, signIn: Bool)
     /// Boundary showing where a forked session branched from (protocol 28).
@@ -104,7 +105,7 @@ enum TranscriptRow: Identifiable {
         case let .approvalRequested(seq, _, _, _): return "e\(seq)"
         case let .approvalResolved(seq, _, _, _): return "e\(seq)"
         case let .netDenied(seq, _, _, _): return "e\(seq)"
-        case let .state(seq, _, _, _, _): return "e\(seq)"
+        case let .state(seq, _, _, _, _, _): return "e\(seq)"
         case let .turnEnd(seq, _, _, _): return "e\(seq)"
         case let .forkedFrom(seq, _): return "ff\(seq)"
         case let .forkPoint(_, cursorId, _): return "fp-\(cursorId)"
@@ -124,7 +125,7 @@ enum TranscriptRow: Identifiable {
         case let .approvalRequested(seq, _, _, _): return seq
         case let .approvalResolved(seq, _, _, _): return seq
         case let .netDenied(seq, _, _, _): return seq
-        case let .state(seq, _, _, _, _): return seq
+        case let .state(seq, _, _, _, _, _): return seq
         case let .turnEnd(seq, _, _, _): return seq
         case let .forkedFrom(seq, _): return seq
         case let .forkPoint(seq, _, _): return seq
@@ -584,13 +585,41 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
             if p["state"].string == SessionStateName.running, let seq = p["prompt_seq"].int, let said = fates.tracked[seq] {
                 rows.append(promptRow(said))
             }
-            rows.append(.state(
-                seq: e.seq,
-                state: p["state"].string ?? "",
-                reason: p["reason"].string,
-                fix: p["fix"].string,
-                signIn: p["sign_in"].bool ?? false
-            ))
+            let state = p["state"].string ?? ""
+            let reason = p["reason"].string
+            let fix = p["fix"].string
+            let signIn = p["sign_in"].bool ?? false
+            // Collapse consecutive identical failure events (ignoring hidden
+            // intermediate states like `starting` / `resuming` between retries).
+            if state == SessionStateName.failed,
+               let prevIdx = rows.lastIndex(where: { row in
+                   if case let .state(_, s, _, _, _, _) = row {
+                       return s == SessionStateName.failed || s == SessionStateName.ended || s == SessionStateName.created
+                   }
+                   return true
+               }),
+               case let .state(_, prevState, prevReason, prevFix, prevSignIn, prevCount) = rows[prevIdx],
+               prevState == SessionStateName.failed,
+               prevReason == reason, prevFix == fix, prevSignIn == signIn
+            {
+                rows[prevIdx] = .state(
+                    seq: e.seq,
+                    state: state,
+                    reason: reason,
+                    fix: fix,
+                    signIn: signIn,
+                    count: prevCount + 1
+                )
+            } else {
+                rows.append(.state(
+                    seq: e.seq,
+                    state: state,
+                    reason: reason,
+                    fix: fix,
+                    signIn: signIn,
+                    count: 1
+                ))
+            }
         case EventKind.turnEnd:
             // A subagent the turn waited on can't outlive it (one in the
             // background can): if it never reported, it was stopped.

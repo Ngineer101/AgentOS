@@ -74,6 +74,9 @@ fn a_session_failed_for_want_of_a_login_offers_sign_in() {
         ui.update(move |s, _| {
             f(s);
             s.look = look;
+            if let Some(info) = s.info.as_mut() {
+                info.protocol_version = PROTOCOL_VERSION;
+            }
             let sid = "ses_5".to_string();
             if let Some(mut payload) = detail.clone() {
                 payload["state"] = "failed".into();
@@ -115,6 +118,82 @@ fn a_session_failed_for_want_of_a_login_offers_sign_in() {
         assert!(ui.find("failed-sign-in").is_none(), "{look:?}");
         let ui = scene(look, None);
         assert!(said(&ui, "The session failed") && ui.find("failed-sign-in").is_none(), "{look:?}");
+    }
+}
+
+/// Repeated identical session failures collapse instead of stacking walls of red text:
+/// while the session is failed, the trailing failure lives once in the unified bottom
+/// card (with its repeat count, human-friendly summary, expandable raw details and
+/// Resume action), dropped prompts hide Send Again, and after resuming the historical
+/// failure collapses into a single transcript card.
+#[test]
+fn repeated_session_failures_collapse_and_unify_with_details() {
+    use crate::look::Look;
+    let raw_reason = "the session's worktree /home/u/.local/share/agenthost-worktrees/ses_5 is not usable: git rev-parse failed: fatal: gitfile does not point to a valid repository: /home/u/.local/share/agenthost-worktrees/ses_5/.git";
+    let said = |ui: &rune::Runtime<model::App>, what: &str| ui.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(what)));
+    let count_said = |ui: &rune::Runtime<model::App>, what: &str| ui.elements().iter().filter(|e| e.text.as_deref().is_some_and(|t| t.contains(what))).count();
+
+    for look in [Look::Mac, Look::Gnome] {
+        let mut ui = crate::app_offline().headless_runtime((1280.0, 900.0), rune::Env::default());
+        let f = crate::demo::SCENES.iter().find(|(n, _)| *n == "failed").unwrap().1;
+        ui.update(move |s, _| {
+            f(s);
+            s.look = look;
+            if let Some(info) = s.info.as_mut() {
+                info.protocol_version = PROTOCOL_VERSION;
+            }
+            let sid = "ses_5".to_string();
+            let sess = s.sessions.iter_mut().find(|x| x.session_id == sid).unwrap();
+            sess.state = SessionState::Failed;
+            sess.state_reason = Some(raw_reason.into());
+            sess.acp_session_id = Some("acp_5".into());
+            let t = s.transcripts.entry(sid.clone()).or_default();
+            t.events = vec![
+                Event { session_id: sid.clone(), seq: 1, kind: EventType::Prompt, payload: serde_json::json!({"text": "what release script?", "tracked": true}), ts: 10 },
+                Event { session_id: sid.clone(), seq: 2, kind: EventType::PromptDropped, payload: serde_json::json!({"prompt_seq": 1, "reason": "ended"}), ts: 11 },
+            ];
+            let mut seq = 3;
+            for attempt in 0..6 {
+                if attempt > 0 {
+                    t.events.push(Event { session_id: sid.clone(), seq, kind: EventType::SessionState, payload: serde_json::json!({"state": "starting", "reason": "resuming"}), ts: 20 + seq });
+                    seq += 1;
+                }
+                t.events.push(Event { session_id: sid.clone(), seq, kind: EventType::SessionState, payload: serde_json::json!({"state": "failed", "reason": raw_reason}), ts: 20 + seq });
+                seq += 1;
+            }
+        });
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+
+        // Only ONE failure surface is shown (the unified footer card), never 6 transcript copies.
+        assert!(said(&ui, "The session failed"), "{look:?}: missing failure card title");
+        assert!(said(&ui, "Failed 6 times"), "{look:?}: missing collapsed repeat count");
+        assert!(said(&ui, "git worktree is damaged"), "{look:?}: missing human-readable summary");
+        assert_eq!(count_said(&ui, "Session failed"), 0, "{look:?}: trailing failure must not duplicate in transcript");
+        assert_eq!(count_said(&ui, "gitfile does not point"), 0, "{look:?}: raw git stderr should start collapsed");
+        assert!(ui.find("resume").is_some(), "{look:?}: Resume action should be inside the card");
+        assert!(ui.find("send-again-1").is_none(), "{look:?}: Send Again should be hidden while failed");
+
+        // Expanding Details reveals the raw git error once.
+        let (x, y) = ui.find("failed-details-toggle").unwrap_or_else(|| panic!("{look:?}: missing Details toggle"));
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        assert_eq!(count_said(&ui, "gitfile does not point"), 1, "{look:?}: raw error should show once when expanded");
+
+        // Once the session recovers (Idle), the 6 prior failures collapse into a single transcript card.
+        ui.update(|s, _| {
+            let sess = s.sessions.iter_mut().find(|x| x.session_id == "ses_5").unwrap();
+            sess.state = SessionState::Idle;
+            sess.state_reason = None;
+        });
+        for _ in 0..4 {
+            ui.frame(0.016);
+        }
+        assert_eq!(count_said(&ui, "Session failed"), 1, "{look:?}: 6 consecutive failures should collapse to 1 row");
+        assert!(said(&ui, "×6"), "{look:?}: collapsed historical row should show ×6");
     }
 }
 

@@ -70,6 +70,7 @@ struct TranscriptRowView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
 
         case let .promptNotSent(_, text, attachments, again):
+            let canResend = again && !SessionStateName.isTerminal(model.session(sessionId)?.state ?? "")
             VStack(alignment: .trailing, spacing: 4) {
                 if !text.isEmpty {
                     PromptBubble(text: text, pending: true)
@@ -80,7 +81,7 @@ struct TranscriptRowView: View {
                 }
                 HStack(spacing: 8) {
                     Text("Not Sent").foregroundStyle(.secondary)
-                    if again {
+                    if canResend {
                         Button("Send Again") {
                             model.sendPrompt(sessionId: sessionId, text: text, attachments: attachments)
                         }
@@ -129,24 +130,16 @@ struct TranscriptRowView: View {
         case let .netDenied(_, host, port, reason):
             BlockedHostRow(sessionId: sessionId, host: host, port: port ?? 443, reason: reason)
 
-        case let .state(_, state, reason, fix, signIn):
+        case let .state(_, state, reason, fix, signIn, count):
             if state == SessionStateName.failed {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Session failed\(reason.map { ": \($0)" } ?? "")", systemImage: "exclamationmark.octagon")
-                        .font(.caption.bold())
-                        .foregroundStyle(.red)
-                    // Its login ran out (or was never made): sign in from here.
-                    if signIn, let target = model.signInTarget(for: model.session(sessionId)) {
-                        Button("Sign In to \(target.label)") { onSignIn(target) }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .padding(.top, 2)
-                    } else if let fix {
-                        Text("Fix on the host: \(fix)")
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
+                SessionFailedRow(
+                    sessionId: sessionId,
+                    reason: reason,
+                    fix: fix,
+                    signIn: signIn,
+                    count: count,
+                    onSignIn: onSignIn
+                )
             } else if state == SessionStateName.ended || state == SessionStateName.created {
                 Text(state == SessionStateName.ended ? "Session ended" : "Session created")
                     .font(.caption2)
@@ -269,6 +262,116 @@ struct TranscriptRowView: View {
         }
         if let d = detail, !d.isEmpty { return "\(base): \(d)" }
         return base
+    }
+}
+
+/// A session failure rendered as a clean card, matching `turnEnd(stop: "error")`,
+/// with a human-readable summary, collapsible raw technical details, copy action,
+/// and sign-in or host fix guidance.
+struct SessionFailedRow: View {
+    @EnvironmentObject private var model: AppModel
+    let sessionId: String
+    let reason: String?
+    let fix: String?
+    let signIn: Bool
+    let count: Int
+    var onSignIn: (AgentLoginTarget) -> Void
+
+    @State private var showDetails = false
+    @State private var copied = false
+
+    private var summaryAndDetails: (summary: String, details: String?) {
+        let trimmed = (reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ("The agent stopped unexpectedly.", nil)
+        }
+        if trimmed.hasPrefix("the session's worktree "), trimmed.contains(" is not usable") {
+            return ("This session's git worktree is damaged or no longer linked to its repository.", trimmed)
+        }
+        if trimmed.hasPrefix("could not repair the worktree ") {
+            return ("Could not repair this session's git worktree.", trimmed)
+        }
+        if trimmed.hasPrefix("could not create a worktree ") || trimmed.hasPrefix("could not re-create the worktree ") {
+            return ("Could not set up the git worktree for this session.", trimmed)
+        }
+        if trimmed.hasPrefix("workspace folder "), trimmed.hasSuffix(" does not exist") {
+            return ("This session's workspace folder no longer exists on the host.", trimmed)
+        }
+        if trimmed.count > 160 || trimmed.contains("\n") || trimmed.contains(": fatal:") || trimmed.contains(": error:") {
+            let firstLine = trimmed.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? trimmed
+            let head = firstLine.components(separatedBy: ": fatal:").first?.trimmingCharacters(in: .whitespaces) ?? firstLine
+            let clipped = head.count > 140 ? String(head.prefix(139)).trimmingCharacters(in: .whitespaces) + "…" : head
+            return (clipped, trimmed)
+        }
+        return (trimmed, nil)
+    }
+
+    var body: some View {
+        let info = summaryAndDetails
+        let raw = info.details ?? info.summary
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(Palette.red)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("Session failed")
+                        .font(.caption.bold())
+                    if count > 1 {
+                        Text("×\(count)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if info.details != nil {
+                        Button(showDetails ? "Hide" : "Details") {
+                            showDetails.toggle()
+                        }
+                        .font(.caption2)
+                        .buttonStyle(.borderless)
+                    }
+                    Button {
+                        UIPasteboard.general.string = raw
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Copy error")
+                }
+                Text(info.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                if showDetails, let details = info.details {
+                    Text(details)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                // Its login ran out (or was never made): sign in from here.
+                if signIn, let target = model.signInTarget(for: model.session(sessionId)) {
+                    Button("Sign In to \(target.label)") { onSignIn(target) }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .padding(.top, 4)
+                } else if let fix, !fix.isEmpty {
+                    Text("Fix on the host: \(fix)")
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .padding(.top, 2)
+                }
+            }
+        }
+        .transcriptCard()
     }
 }
 

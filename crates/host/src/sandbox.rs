@@ -353,6 +353,28 @@ pub fn policy_for_worktree(
     // On Linux only what exists can be protected (the host made the ones
     // that matter exist); Seatbelt protects missing paths too.
     let protect = |p: &Path| cfg!(target_os = "macos") || p.exists();
+    let locked = git.admin_dir.join("locked");
+    if protect(&locked) {
+        p.deny_write.push(locked);
+    }
+    // Protect other sessions' worktree admin directories inside the shared
+    // `.git/worktrees/` so one sandbox cannot modify, unlock, or prune another
+    // session's worktree registration (whose checkout folder is hidden by
+    // `deny_read` on `worktrees_dir()`).
+    let worktrees_meta = common.join("worktrees");
+    if let Ok(entries) = std::fs::read_dir(&worktrees_meta) {
+        let own_admin = std::fs::canonicalize(&git.admin_dir).unwrap_or_else(|_| git.admin_dir.clone());
+        let mut siblings: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|path| {
+                let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                real != own_admin
+            })
+            .collect();
+        siblings.sort();
+        p.deny_write.extend(siblings);
+    }
     for f in crate::worktree::PROTECTED_GIT_ENTRIES {
         let path = common.join(f);
         if protect(&path) {
@@ -1041,8 +1063,27 @@ mod tests {
         // Other worktrees are hidden; its own is readable again.
         assert!(p.deny_read.contains(&cfg.worktrees_dir()));
         assert!(p.allow_read.contains(&root));
-        let expected = if cfg!(target_os = "macos") { 3 + crate::worktree::PROTECTED_GIT_ENTRIES.len() } else { 3 };
+        let expected = if cfg!(target_os = "macos") { 4 + crate::worktree::PROTECTED_GIT_ENTRIES.len() } else { 3 };
         assert_eq!(compile_srt(&p, 1, 2)["filesystem"]["denyWrite"].as_array().unwrap().len(), expected);
+
+        // With real `.git/worktrees` on disk: `locked` and sibling worktrees'
+        // admin directories are write-protected while this session's own admin
+        // directory remains writable.
+        let real_common = dir.path().join("repo/.git");
+        let own_admin = real_common.join("worktrees/ses_1");
+        let sibling_admin = real_common.join("worktrees/ses_other");
+        std::fs::create_dir_all(&own_admin).unwrap();
+        std::fs::create_dir_all(&sibling_admin).unwrap();
+        std::fs::write(own_admin.join("locked"), "managed by agenthost\n").unwrap();
+        let real_git = crate::worktree::GitAccess {
+            root: root.clone(),
+            common_dir: real_common.clone(),
+            admin_dir: own_admin.clone(),
+        };
+        let p2 = policy_for_worktree(&cfg, &spec, &root, Path::new("/tmp/ah/s1"), &NetworkProfile::default(), &real_git);
+        assert!(p2.deny_write.contains(&own_admin.join("locked")));
+        assert!(p2.deny_write.contains(&sibling_admin));
+        assert!(!p2.deny_write.contains(&own_admin));
 
         // A quick task can read the folder it writes.
         let scratch = cfg.scratch_dir().join("ses_2");

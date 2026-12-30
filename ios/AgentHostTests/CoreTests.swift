@@ -282,4 +282,28 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(formatCompactTokens(250_000), "250K")
         XCTAssertEqual(formatCompactTokens(1_920_000), "1.9M")
     }
+
+    /// Consecutive identical `session.state` failures (with intermediate
+    /// `starting` / `resuming` retries between them) collapse into one row
+    /// with a repeat count.
+    func testConsecutiveIdenticalSessionFailuresCollapse() {
+        let reason = "the session's worktree /wt/ses_1 is not usable: git rev-parse failed"
+        let events: [HostEvent] = [
+            HostEvent(sessionId: "s", seq: 1, type: EventKind.sessionState, payload: .object(["state": .string("failed"), "reason": .string(reason)]), ts: 10),
+            HostEvent(sessionId: "s", seq: 2, type: EventKind.sessionState, payload: .object(["state": .string("starting"), "reason": .string("resuming")]), ts: 20),
+            HostEvent(sessionId: "s", seq: 3, type: EventKind.sessionState, payload: .object(["state": .string("failed"), "reason": .string(reason)]), ts: 30),
+            HostEvent(sessionId: "s", seq: 4, type: EventKind.sessionState, payload: .object(["state": .string("starting"), "reason": .string("resuming")]), ts: 40),
+            HostEvent(sessionId: "s", seq: 5, type: EventKind.sessionState, payload: .object(["state": .string("failed"), "reason": .string(reason)]), ts: 50),
+        ]
+        let rows = buildRows(events)
+        let failed = rows.compactMap { row -> (Int64, Int)? in
+            if case let .state(seq, state, _, _, _, count) = row, state == SessionStateName.failed {
+                return (seq, count)
+            }
+            return nil
+        }
+        XCTAssertEqual(failed.count, 1)
+        XCTAssertEqual(failed.first?.0, 5)
+        XCTAssertEqual(failed.first?.1, 3)
+    }
 }
