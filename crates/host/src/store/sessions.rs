@@ -236,6 +236,20 @@ impl Store {
         Ok(changed && has_user.is_none())
     }
 
+    /// Whether any active turn in the current agent's conversation received
+    /// host-injected context (`<workspace-memory>` or `<session-handoff>`).
+    pub fn session_had_injected_context(&self, id: &str) -> Result<bool> {
+        let events = self.events_after(id, 0, usize::MAX)?;
+        let active = active_events(&events);
+        let seam = crate::handoff::seam(&active).unwrap_or(0);
+        Ok(active.iter().any(|e| {
+            e.seq > seam
+                && e.kind == EventType::SessionState
+                && e.payload["state"] == "running"
+                && (!e.payload["memory"].is_null() || e.payload["handoff_brief"] == true)
+        }))
+    }
+
     /// Archive (`Some(time)`) or unarchive (`None`) a session.
     pub fn session_set_archived(&self, id: &str, at: Option<i64>) -> Result<bool> {
         Ok(self.db().execute(

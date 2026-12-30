@@ -201,6 +201,11 @@ async fn session_starts_with_brief_and_topic_index_only() {
 
     let r = replies(&ev);
     assert!(r[0].contains("<workspace-memory>"), "{r:?}");
+    assert!(
+        r[0].find("hello").unwrap() < r[0].find("<workspace-memory>").unwrap(),
+        "user prompt should precede injected workspace memory: {:?}",
+        r[0]
+    );
     assert!(r[0].contains("Always run cargo test before pushing"), "{r:?}");
     assert!(r[0].contains("- testing-ci: Sandbox limits and CI rules"), "{r:?}");
     assert!(!r[0].contains("SECRET_TOPIC_DETAIL_NOT_DUMPED_AT_START"), "topic body is loaded on demand, not dumped at start");
@@ -219,6 +224,50 @@ async fn session_starts_with_brief_and_topic_index_only() {
     send(&host, &sid2, "p1", "hello");
     let ev = until(&host, &sid2, "turn", |_, ev| turns(ev) == 1).await;
     assert!(!replies(&ev)[0].contains("workspace-memory"));
+}
+
+#[tokio::test]
+async fn workspace_memory_prevents_agent_session_info_update_from_overwriting_title() {
+    let dir = tempdir();
+    let host = open(dir.path());
+    save(&host, "ws_a", "brief", "Brief", "", "- Always run cargo test before pushing", None).unwrap();
+    save(&host, "ws_a", "testing-ci", "Testing & CI", "Sandbox limits and CI rules", "Details", None).unwrap();
+
+    let sid = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
+    until(&host, &sid, "idle", |s, _| s.state == SessionState::Idle).await;
+
+    // Simulate an agent (like Antigravity's `agy acp`) whose built-in titler
+    // sees `<workspace-memory>` on turn 1 and emits `session_info_update` with
+    // "Review workspace memory brief and topics".
+    send(&host, &sid, "p1", "retitle Review workspace memory brief and topics");
+    until(&host, &sid, "first turn", |_, ev| turns(ev) == 1).await;
+
+    // The host ignores the tainted `session_info_update` and uses `ask_title`
+    // (which ran in a clean conversation on the raw first prompt alone).
+    until(&host, &sid, "asked title", |s, _| {
+        s.title.as_deref() == Some("About retitle Review workspace memory")
+    })
+    .await;
+
+    // A later `session_info_update` on the same conversation stays ignored too.
+    send(&host, &sid, "p2", "retitle Review workspace memory brief");
+    until(&host, &sid, "second turn", |_, ev| turns(ev) == 2).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let s = host.ctx.store.session_get(&sid).unwrap().unwrap();
+    assert_eq!(s.title.as_deref(), Some("About retitle Review workspace memory"));
+
+    // Without workspace memory injected, the agent's own `session_info_update`
+    // title is still accepted and wins over `ask_title`.
+    let mut ws = host.ctx.store.workspace_get("ws_a").unwrap().unwrap();
+    ws.memory.enabled = false;
+    host.ctx.store.workspace_update(&ws).unwrap();
+    let sid2 = host.sessions.create(start("ws_a"), None).await.unwrap().session_id;
+    until(&host, &sid2, "idle", |s, _| s.state == SessionState::Idle).await;
+    send(&host, &sid2, "p1", "retitle Agent picked this");
+    until(&host, &sid2, "agent title", |s, _| {
+        s.title.as_deref() == Some("Agent picked this")
+    })
+    .await;
 }
 
 #[tokio::test]

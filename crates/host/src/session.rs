@@ -2014,9 +2014,14 @@ struct Actor {
     title_asked: bool,
     /// The title being asked for.
     title_ask: Option<TitleAsk>,
-    /// The agent's conversation is new (not resumed): its next turn starts
-    /// with the workspace's memory brief and topic index.
+    /// The agent's conversation is new (not resumed): its next turn includes
+    /// the workspace's memory brief and topic index.
     memory_due: bool,
+    /// Whether the host has injected `<workspace-memory>` or `<session-handoff>`
+    /// into the current ACP conversation. When true, the agent's own
+    /// `session_info_update` titles are ignored so its auto-titler cannot name
+    /// the session after our injected context instead of the user's prompt.
+    context_injected: bool,
     /// This start's MCP gateway address (`…/s/<token>/mcp`), registered
     /// before the agent's config is written: model gateways use it too.
     gateway_url: Option<String>,
@@ -2164,6 +2169,7 @@ impl Actor {
             title_asked: false,
             title_ask: None,
             memory_due: false,
+            context_injected: false,
             gateway_url: None,
             turn_had_output: false,
             pre_turn_checkpoint: None,
@@ -2806,6 +2812,11 @@ impl Actor {
                 let r = self.call_during_start("session/load", params).await;
                 self.loading = false;
                 let r = r.map_err(|e| prefix_failure(e, "resume failed"))?;
+                self.context_injected = self
+                    .ctx
+                    .store
+                    .session_had_injected_context(&self.session.session_id)
+                    .unwrap_or(false);
                 if let Some(opts) = parse_config_options(&r["configOptions"]) {
                     self.set_config_options(opts);
                 }
@@ -2856,6 +2867,11 @@ impl Actor {
                 self.session.acp_session_id = Some(acp_id);
                 // The parent conversation already received workspace memory.
                 self.memory_due = false;
+                self.context_injected = self
+                    .ctx
+                    .store
+                    .session_had_injected_context(&self.session.session_id)
+                    .unwrap_or(false);
                 if let Some(opts) = parse_config_options(&r["configOptions"]) {
                     self.set_config_options(opts);
                 }
@@ -2876,6 +2892,7 @@ impl Actor {
                 self.session.acp_session_id = Some(acp_id);
                 // A conversation that remembers nothing yet.
                 self.memory_due = true;
+                self.context_injected = false;
                 if let Some(opts) = parse_config_options(&r["configOptions"]) {
                     self.set_config_options(opts);
                 }
@@ -3788,6 +3805,7 @@ impl Actor {
         }
         if is_fresh {
             self.memory_due = true;
+            self.context_injected = false;
             // A session that begins again is named again; one that only
             // lost a conversation another agent had keeps its name.
             if plan.brief_upto.is_none() {
@@ -3976,8 +3994,14 @@ impl Actor {
         let brief = self.handoff_brief().await;
         let mut prompt = self.prompt_blocks(q)?;
         let mut state_extra = json!({"prompt_seq": seq});
+        if memory.is_some() || brief.is_some() {
+            self.context_injected = true;
+        }
         if let Some((block, used)) = memory {
-            prompt.insert(0, json!({"type": "text", "text": block}));
+            // Appended after the user's message with a blank line so agents
+            // that concatenate text blocks without a separator (e.g. `agy acp`)
+            // keep the user's request first and visually separated.
+            prompt.push(json!({"type": "text", "text": format!("\n\n{block}")}));
             state_extra["memory"] = serde_json::to_value(used).unwrap();
         }
         // First of all: what the session was about before this agent had it.
@@ -4348,7 +4372,7 @@ impl Actor {
                     // sandbox is the boundary.
                     // Writing a title needs no tools.
                     "session/request_permission" if self.is_title_conversation(&r.params) => {
-                        Ok(json!({"outcome": {"outcome": "cancelled"}}))
+                        Ok(acp::auto_reject_outcome(&r.params))
                     }
                     "session/request_permission" => Ok(acp::auto_allow_outcome(&r.params)),
                     m => Err(RpcError::new(
@@ -4406,9 +4430,19 @@ impl Actor {
                     self.set_config_options(opts);
                 }
             }
-            // The agent names the session itself: its name wins over the host's.
+            // The agent names the session itself: its name wins over the host's
+            // unless the host injected `<workspace-memory>` or `<session-handoff>`
+            // into this conversation, which can cause the agent's auto-titler to
+            // name the session after the injected context rather than the user's
+            // request (while `ask_title` names it from the raw prompt alone).
             "session_info_update" => {
-                if let Some(t) = u["title"].as_str().and_then(title::from_agent) {
+                if self.context_injected {
+                    tracing::debug!(
+                        session = %self.session.session_id,
+                        title = u["title"].as_str().unwrap_or(""),
+                        "ignoring agent session_info_update because host injected context into this conversation"
+                    );
+                } else if let Some(t) = u["title"].as_str().and_then(title::from_agent) {
                     self.set_auto_title(&t, TitleSource::Agent);
                 }
             }

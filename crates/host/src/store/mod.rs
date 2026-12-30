@@ -317,6 +317,52 @@ mod tests {
     }
 
     #[test]
+    fn session_had_injected_context_tracks_active_agent_turns() {
+        let (st, sid) = setup();
+        assert!(!st.session_had_injected_context(&sid).unwrap());
+
+        st.set_state(&sid, SessionState::Starting, None, None).unwrap();
+        let (_, idle_ev) = st.set_state(&sid, SessionState::Idle, None, None).unwrap();
+        st.set_state(
+            &sid,
+            SessionState::Running,
+            None,
+            Some(json!({"prompt_seq": 1, "memory": {"brief": true, "topics": 2}})),
+        )
+        .unwrap();
+        assert!(st.session_had_injected_context(&sid).unwrap());
+
+        // Rewinding past the turn that received memory clears it.
+        st.append_event(
+            &sid,
+            EventType::SessionRewound,
+            json!({"cutoff_seq": idle_ev.seq}),
+        )
+        .unwrap();
+        assert!(!st.session_had_injected_context(&sid).unwrap());
+
+        // A handoff brief injected on the new agent's turn marks context injected,
+        // and a later agent handoff seam resets it for the next agent until its turn runs.
+        st.set_state(&sid, SessionState::Idle, None, None).unwrap();
+        st.set_state(
+            &sid,
+            SessionState::Running,
+            None,
+            Some(json!({"prompt_seq": 2, "handoff_brief": true})),
+        )
+        .unwrap();
+        assert!(st.session_had_injected_context(&sid).unwrap());
+
+        st.append_event(
+            &sid,
+            EventType::AgentChanged,
+            json!({"from": {"agent": "claude"}, "to": {"agent": "antigravity"}}),
+        )
+        .unwrap();
+        assert!(!st.session_had_injected_context(&sid).unwrap());
+    }
+
+    #[test]
     fn events_are_ordered_and_append_only() {
         let (st, sid) = setup();
         let a = st

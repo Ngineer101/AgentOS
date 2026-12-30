@@ -906,8 +906,9 @@ async fn run_prompt(
             say(agent, sid, "started it").await;
         }
         "retitle" => {
+            let title = rest.lines().next().unwrap_or("").trim();
             agent
-                .update(sid, json!({"sessionUpdate": "session_info_update", "title": rest}))
+                .update(sid, json!({"sessionUpdate": "session_info_update", "title": title}))
                 .await;
             say(agent, sid, "retitled").await;
         }

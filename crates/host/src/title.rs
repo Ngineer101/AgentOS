@@ -3,7 +3,9 @@
 //! A session the user hasn't named is named by the host, so every client
 //! shows the same name. In order of preference:
 //!
-//! 1. the title the agent gives the session itself (ACP `session_info_update`);
+//! 1. the title the agent gives the session itself (ACP `session_info_update`),
+//!    when the host did not inject background context (`<workspace-memory>` or
+//!    `<session-handoff>`) into the conversation;
 //! 2. a title the agent writes when asked, in a hidden conversation of its
 //!    own, from the session's first message;
 //! 3. until one of those arrives, the first message itself, shortened.
