@@ -5,13 +5,13 @@
 //! Both belong to the open session. They load when shown, again when the agent's turn
 //! ends, and on Refresh.
 
-use crate::look::MEDIUM;
 use crate::bridge::Tag;
 use crate::icons as ic;
-use crate::look::Theme;
+use crate::look::{Btn, Theme, MEDIUM};
 use crate::model::{App, Conn, PanelTab, Screen};
+use crate::view::clip;
 use agenthost_proto::methods as m;
-use agenthost_proto::{Session, SessionChanges, SessionFile, SessionFiles};
+use agenthost_proto::{ReviewPinStatus, Session, SessionChanges, SessionFile, SessionFiles};
 use rune::{col, el, rich, row, text, Align, Color, El, GrowthSpec, ScrollSpec, TextEdit, TextStyle, Tx};
 use rune_kit::diff::{self, DiffMode, DiffState, DiffView, FileStatus};
 use rune_kit::syntax::{self, Highlight, SyntaxTheme};
@@ -218,27 +218,10 @@ impl App {
         (self.browse.session.as_deref() == Some(id) && self.browse.changes == Load::Ready).then(|| self.browse.diff.files().len())
     }
 
-    /// Which file-backed tab is visible right now: either the Classic right panel's
-    /// Changes/Files tab or the Hybrid L1 Artifact Canvas's Diff/Files sub-tab.
-    fn active_files_tab(&self) -> Option<PanelTab> {
-        if self.hybrid_mode {
-            if self.hybrid_altitude != crate::model::HybridAltitude::L1Canvas {
-                return None;
-            }
-            match self.hybrid_artifact_tab {
-                crate::model::HybridArtifactTab::Diff => Some(PanelTab::Changes),
-                crate::model::HybridArtifactTab::Files => Some(PanelTab::Files),
-                crate::model::HybridArtifactTab::Plan => None,
-            }
-        } else {
-            self.panel_shown().filter(|t| matches!(t, PanelTab::Changes | PanelTab::Files))
-        }
-    }
-
     /// Bring the tabs' state in step with the session on screen, and load what the shown
     /// tab needs. Called when a tab is shown and when the screen changes.
     pub fn files_sync(&mut self) {
-        let Some(tab) = self.active_files_tab() else { return };
+        let Some(tab) = self.panel_shown().filter(|t| matches!(t, PanelTab::Changes | PanelTab::Files)) else { return };
         let Some(id) = self.files_session().map(|x| x.session_id.clone()) else { return };
         if self.browse.session.as_deref() != Some(&id) {
             self.browse = FilesState { session: Some(id), ..Default::default() };
@@ -375,15 +358,7 @@ impl App {
             return;
         }
         self.browse.open = Some(OpenFile::loading(path));
-        if self.hybrid_mode {
-            self.hybrid_altitude = crate::model::HybridAltitude::L1Canvas;
-            self.hybrid_artifact_tab = crate::model::HybridArtifactTab::Files;
-            if self.pin_path.text.trim().is_empty() {
-                self.pin_path = TextEdit::new(path);
-            }
-        } else {
-            self.show_panel(PanelTab::Files);
-        }
+        self.show_panel(PanelTab::Files);
         self.call(Tag::FileRead { session: id.clone(), path: path.to_string() }, m::SESSION_FILE_READ, json!({"session_id": id, "path": path}));
     }
 
@@ -406,13 +381,7 @@ impl App {
 
     /// From an open file to its part of the diff.
     pub fn show_file_changes(&mut self, path: &str, tx: &mut Tx) {
-        if self.hybrid_mode {
-            self.hybrid_altitude = crate::model::HybridAltitude::L1Canvas;
-            self.hybrid_artifact_tab = crate::model::HybridArtifactTab::Diff;
-            self.files_sync();
-        } else {
-            self.show_panel(PanelTab::Changes);
-        }
+        self.show_panel(PanelTab::Changes);
         if let Some(i) = self.browse.diff.file_index(path) {
             self.browse.diff.set_collapsed(i, false);
             self.browse.diff.scroll_to_file(i, tx);
@@ -533,8 +502,19 @@ pub fn changes(s: &App, t: &Theme, k: &Kit) -> El {
                         return el();
                     }
                     let path = file.path().to_string();
+                    let can_comment = s.host_has_review();
+                    let mut actions = row().gap(2.0);
+                    if can_comment {
+                        let cpath = path.clone();
+                        actions = actions.child(
+                            t2.icon_button(&ic::BUBBLE, 12.0, "Add Review Comment", move |s: &mut App, _: &mut Tx| {
+                                s.begin_review_comment(&cpath, 0, None);
+                            })
+                            .key(format!("changes-comment-{i}")),
+                        );
+                    }
                     // The view names this element itself, so the button keeps its key one level in.
-                    row().child(t2.icon_button(&ic::DOC, 12.0, "Open File", move |s: &mut App, _: &mut Tx| s.open_file(&path)).key(format!("changes-open-{i}")))
+                    actions.child(t2.icon_button(&ic::DOC, 12.0, "Open File", move |s: &mut App, _: &mut Tx| s.open_file(&path)).key(format!("changes-open-{i}")))
                 })
                 .build(s, k)
         }
@@ -543,7 +523,11 @@ pub fn changes(s: &App, t: &Theme, k: &Kit) -> El {
     if f.changes_truncated {
         body = body.child(row().key("changes-truncated").w_full().px(12.0).py(6.0).child(text("This is a long diff: some files are left out.").font(t.font_small()).color(t.warn)));
     }
-    body.child(content)
+    body = body.child(content);
+    if let Some(tray) = review_tray(s, t) {
+        body = body.child(tray);
+    }
+    body
 }
 
 fn tree_label(n: &FileNode<Change>) -> &str {
@@ -558,7 +542,11 @@ pub fn files(s: &App, t: &Theme, k: &Kit) -> El {
     }
     let f = &s.browse;
     if let Some(open) = &f.open {
-        return body.child(file_bar(s, t, open)).child(file_view(t, k, open));
+        let mut out = body.child(file_bar(s, t, open)).child(file_view(s, t, k, open));
+        if let Some(tray) = review_tray(s, t) {
+            out = out.child(tray);
+        }
+        return out;
     }
     let filter = TextInput::new(&f.filter)
         .placeholder("Filter files")
@@ -603,6 +591,9 @@ pub fn files(s: &App, t: &Theme, k: &Kit) -> El {
     if f.listing_truncated {
         body = body.child(row().key("files-truncated").w_full().px(12.0).py(6.0).child(text("Only the first 50,000 files are listed.").font(t.font_small()).color(t.warn)));
     }
+    if let Some(tray) = review_tray(s, t) {
+        body = body.child(tray);
+    }
     body
 }
 
@@ -641,6 +632,15 @@ fn file_bar(s: &App, t: &Theme, open: &OpenFile) -> El {
         )
         .child(text(meta).key("file-meta").font(t.font_small()).color(t.text2))
         .child(el().grow(1.0));
+    if s.host_has_review() {
+        let cpath = open.path.clone();
+        bar = bar.child(
+            t.icon_button(&ic::BUBBLE, 12.0, "Add Review Comment", move |s: &mut App, _: &mut Tx| {
+                s.begin_review_comment(&cpath, 0, None);
+            })
+            .key("file-comment"),
+        );
+    }
     if s.browse.diff.file_index(&open.path).is_some() {
         let path = open.path.clone();
         bar = bar.child(
@@ -662,9 +662,9 @@ fn file_bar(s: &App, t: &Theme, open: &OpenFile) -> El {
     bar
 }
 
-/// One file, read only: line numbers, then the code in the language's colours. Only the
-/// lines in view are built.
-fn file_view(t: &Theme, k: &Kit, open: &OpenFile) -> El {
+/// One file, read only: line numbers (click a line number to leave a PR-style review
+/// comment), then the code in the language's colours. Only the lines in view are built.
+fn file_view(s: &App, t: &Theme, k: &Kit, open: &OpenFile) -> El {
     match &open.load {
         Load::Idle | Load::Loading => return note(t, "file-note", "Loading…"),
         Load::Failed(e) => return note(t, "file-note", format!("Could not open this file: {e}")),
@@ -680,15 +680,47 @@ fn file_view(t: &Theme, k: &Kit, open: &OpenFile) -> El {
     let gutter = ((digits + 2) as f32 * adv).ceil();
     let width = gutter + ((open.columns + 2) as f32 * adv).ceil();
     let theme = SyntaxTheme::from_kit(k);
-    let (ink, faint) = (t.text, t.text3);
+    let (ink, faint, accent_text, row_hover) = (t.text, t.text3, t.accent_text, t.row_hover);
     let path = open.path.clone();
+    let can_review = s.host_has_review();
+    let commented: std::collections::HashSet<u32> = s
+        .files_session()
+        .map(|sess| {
+            s.session_review_pins(&sess.session_id)
+                .iter()
+                .filter(|p| p.path == open.path && p.status != ReviewPinStatus::Applied && p.start_line > 0)
+                .map(|p| p.start_line)
+                .collect()
+        })
+        .unwrap_or_default();
     let build = move |s: &App, i: usize| -> El {
         let Some(f) = s.browse.open.as_ref().filter(|f| f.path == path && i < f.lines.len()) else { return el() };
         let (a, b) = f.lines[i];
         let line = &f.text[a as usize..b as usize];
+        let line_no = (i + 1) as u32;
+        let has_comment = commented.contains(&line_no);
+        let mut num = row()
+            .w(gutter)
+            .h(lh)
+            .pr(adv * 1.5)
+            .justify_end()
+            .center_y()
+            .child(text(line_no.to_string()).font(font).color(if has_comment { accent_text } else { faint }).selectable(false));
+        if can_review {
+            let cpath = path.clone();
+            let snip = line.trim().to_string();
+            num = num
+                .role("button")
+                .label(format!("Comment on line {line_no}"))
+                .help(format!("Add review comment on line {line_no}"))
+                .hover(row_hover)
+                .on_press(move |s: &mut App| {
+                    s.begin_review_comment(&cpath, line_no, (!snip.is_empty()).then_some(snip.clone()));
+                });
+        }
         row()
             .h(lh)
-            .child(text((i + 1).to_string()).font(font).color(faint).w(gutter).pr(adv * 1.5).align(Align::End).selectable(false))
+            .child(num)
             .child(rich(line.to_string(), f.spans(i, &theme)).font(font).color(ink).selectable(true))
     };
     let list = col()
@@ -707,4 +739,153 @@ fn file_view(t: &Theme, k: &Kit, open: &OpenFile) -> El {
         view = view.child(row().key("file-truncated").w_full().px(12.0).py(6.0).child(text(format!("Showing the first 1 MB of {}.", size_label(open.size))).font(t.font_small()).color(t.warn)));
     }
     view
+}
+
+/// Compact PR-style review comment tray shown at the bottom of Changes / Files only
+/// when drafting a comment or when queued/applying comments exist for this session.
+fn review_tray(s: &App, t: &Theme) -> Option<El> {
+    let sid = s.files_session()?.session_id.clone();
+    let pins: Vec<&agenthost_proto::ReviewPin> = s
+        .session_review_pins(&sid)
+        .iter()
+        .filter(|p| p.status != ReviewPinStatus::Applied)
+        .collect();
+    let drafting = s.review_comment_target.as_ref();
+    if drafting.is_none() && pins.is_empty() {
+        return None;
+    }
+
+    let queued_n = pins.iter().filter(|p| p.status == ReviewPinStatus::Queued).count();
+    let mut tray = col()
+        .key("review-tray")
+        .w_full()
+        .padding(10.0)
+        .gap(8.0)
+        .fill(t.sidebar_bottom)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.sep);
+
+    if let Some(target) = drafting {
+        let loc = if target.start_line == 0 {
+            target.path.clone()
+        } else if target.end_line <= target.start_line {
+            format!("{}:{}", target.path, target.start_line)
+        } else {
+            format!("{}:{}-{}", target.path, target.start_line, target.end_line)
+        };
+        let sid_sub = sid.clone();
+        let sid_add = sid.clone();
+        let mut editor = col()
+            .key("review-comment-editor")
+            .w_full()
+            .padding(10.0)
+            .gap(6.0)
+            .radius(t.box_radius)
+            .fill(t.boxed)
+            .border(0.5, t.accent.alpha(0.45))
+            .child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .center_y()
+                    .child(text(format!("Comment on {}", clip(&loc, 48))).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.accent_text).grow(1.0).min_w(0.0).truncate())
+                    .child(t.icon_act(&ic::CLOSE, "Cancel comment", |s: &mut App| s.cancel_review_comment())),
+            );
+        if let Some(snip) = target.snippet.as_deref().filter(|x| !x.is_empty()) {
+            editor = editor.child(
+                row()
+                    .w_full()
+                    .px(8.0)
+                    .py(4.0)
+                    .radius(t.btn_radius)
+                    .fill(t.code_bg)
+                    .child(text(clip(snip, 120)).font(t.font_mono()).color(t.text2).truncate()),
+            );
+        }
+        editor = editor.child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    t.field_submit(
+                        &s.review_comment_note,
+                        "Add a review comment…",
+                        |s: &mut App| &mut s.review_comment_note,
+                        move |s: &mut App, _: &mut Tx| s.submit_review_comment(&sid_sub),
+                    )
+                    .key("review-comment-input")
+                    .grow(1.0)
+                    .min_w(0.0),
+                )
+                .child(
+                    t.button("Add", Btn::Primary, None, move |s: &mut App| s.submit_review_comment(&sid_add))
+                        .key("review-comment-add"),
+                ),
+        );
+        tray = tray.child(editor);
+    }
+
+    if !pins.is_empty() {
+        let sid_send = sid.clone();
+        let mut head = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(format!("Review comments ({queued_n})"))
+                    .font(TextStyle::new(t.fs_small, MEDIUM))
+                    .color(t.text)
+                    .grow(1.0),
+            );
+        if queued_n > 0 {
+            let label = format!("Send {queued_n} Comment{}", if queued_n == 1 { "" } else { "s" });
+            head = head.child(
+                t.button(&label, Btn::Primary, None, move |s: &mut App| s.apply_review_pins(&sid_send))
+                    .key("review-send-comments"),
+            );
+        }
+        tray = tray.child(head);
+
+        let mut list = col().key("review-comment-list").w_full().gap(5.0).max_h(160.0);
+        for p in pins {
+            let loc = if p.start_line == 0 {
+                p.path.clone()
+            } else if p.end_line <= p.start_line {
+                format!("{}:{}", p.path, p.start_line)
+            } else {
+                format!("{}:{}-{}", p.path, p.start_line, p.end_line)
+            };
+            let sid_rm = sid.clone();
+            let pid_rm = p.pin_id.clone();
+            let mut top = row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(text(clip(&loc, 38)).font(TextStyle::new(t.fs_mono_small, 400.0).mono()).color(t.accent_text).grow(1.0).min_w(0.0).truncate());
+            if p.status == ReviewPinStatus::Applying {
+                top = top.child(text("Sending…").font(TextStyle::new(10.5, MEDIUM)).color(t.pr));
+            } else {
+                top = top.child(
+                    t.icon_act(&ic::CLOSE, "Remove comment", move |s: &mut App| s.remove_review_pin(&sid_rm, &pid_rm))
+                        .key(format!("review-rm-{}", p.pin_id)),
+                );
+            }
+            list = list.child(
+                col()
+                    .key(format!("review-item-{}", p.pin_id))
+                    .w_full()
+                    .px(9.0)
+                    .py(7.0)
+                    .gap(3.0)
+                    .radius(t.box_radius)
+                    .fill(t.boxed)
+                    .border(0.5, t.sep)
+                    .child(top)
+                    .child(text(&p.note).font(t.font_small()).color(t.text).wrap()),
+            );
+        }
+        tray = tray.child(list.scroll(ScrollSpec { stick_bottom: false }));
+    }
+
+    Some(tray)
 }

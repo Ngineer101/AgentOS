@@ -125,25 +125,14 @@ pub enum Menu {
     Pick(&'static str),
 }
 
-/// Active altitude inside the Unified Hybrid workspace (`hybrid.rs`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum HybridAltitude {
-    /// Cross-session ambient glance + Decision Stack triage.
-    #[default]
-    L0Decisions,
-    /// Living Artifact-First Canvas + Spatial Review Pins.
-    L1Canvas,
-    /// L1 live pin progress + expanded L2 Raw ACP Trace & Rewind.
-    L2Trace,
-}
-
-/// Artifact sub-tab inside L1 Artifact Canvas.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum HybridArtifactTab {
-    #[default]
-    Diff,
-    Files,
-    Plan,
+/// The file (and optional line + snippet) the user clicked to add a PR-style
+/// review comment on in the Changes or Files panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewCommentTarget {
+    pub path: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub snippet: Option<String>,
 }
 
 /// One status vocabulary everywhere: the sidebar, the toolbar capsule, the header.
@@ -864,24 +853,18 @@ pub struct App {
     pub builtins: Vec<BuiltinTool>,
     pub devices: Vec<Device>,
     pub approvals: Vec<PendingApproval>,
-    /// Structured untrusted agent decisions (`agenthost__ask_decision`, protocol 37).
+    /// Pending structured choices asked by sandboxed agents (`agenthost__ask_decision`, protocol 37).
     pub decisions: Vec<AgentDecision>,
-    /// Spatial review pins per session (`review_pin.*`, protocol 37).
-    pub review_pins: HashMap<String, Vec<ReviewPin>>,
-    /// Unified Hybrid workspace mode (L0 Decisions / L1 Canvas / L2 Trace).
-    pub hybrid_mode: bool,
-    pub hybrid_altitude: HybridAltitude,
-    pub hybrid_artifact_tab: HybridArtifactTab,
-    /// Selected index in the L0 Decision Stack.
-    pub hybrid_decision_idx: usize,
     /// Selected option id per `decision_id` before clicking Confirm.
-    pub hybrid_option_pick: HashMap<String, String>,
-    /// Optional steering note attached when answering an agent decision.
-    pub hybrid_decision_note: TextEdit,
-    /// Spatial pin composer inputs in L1 Artifact Canvas.
-    pub pin_path: TextEdit,
-    pub pin_lines: TextEdit,
-    pub pin_note: TextEdit,
+    pub decision_option_pick: HashMap<String, String>,
+    /// Optional steering note attached when answering an agent choice.
+    pub decision_note: TextEdit,
+    /// PR-style line/file review comments per session (`review_pin.*`, protocol 37).
+    pub review_pins: HashMap<String, Vec<ReviewPin>>,
+    /// The file/line currently being commented on in the Changes or Files panel.
+    pub review_comment_target: Option<ReviewCommentTarget>,
+    /// Draft text for the active review comment.
+    pub review_comment_note: TextEdit,
     /// Home's numbers, as the host last counted them for `stats_range` (protocol 23).
     pub stats: Option<Stats>,
     /// The period Home's numbers cover.
@@ -1237,16 +1220,11 @@ pub fn init() -> App {
         devices: vec![],
         approvals: vec![],
         decisions: vec![],
+        decision_option_pick: HashMap::new(),
+        decision_note: TextEdit::new(""),
         review_pins: HashMap::new(),
-        hybrid_mode: false,
-        hybrid_altitude: HybridAltitude::L0Decisions,
-        hybrid_artifact_tab: HybridArtifactTab::Diff,
-        hybrid_decision_idx: 0,
-        hybrid_option_pick: HashMap::new(),
-        hybrid_decision_note: TextEdit::new(""),
-        pin_path: TextEdit::new(""),
-        pin_lines: TextEdit::new(""),
-        pin_note: TextEdit::new(""),
+        review_comment_target: None,
+        review_comment_note: TextEdit::new(""),
         stats: None,
         stats_range: crate::home::Range::Week,
         stats_gen: 0,
@@ -2201,58 +2179,13 @@ impl App {
     }
 
     /// Whether the host speaks protocol 37 (`review_pin.*`, `decision.*`).
-    pub fn host_has_hybrid(&self) -> bool {
+    pub fn host_has_review(&self) -> bool {
         self.info.as_ref().is_some_and(|i| i.protocol_version >= 37)
     }
 
-    /// Toggle between Classic and Unified Hybrid workspace modes.
-    pub fn toggle_hybrid_mode(&mut self) {
-        self.set_hybrid_mode(!self.hybrid_mode);
-    }
-
-    pub fn set_hybrid_mode(&mut self, on: bool) {
-        self.hybrid_mode = on;
-        if on {
-            self.close_overlays();
-            if self.host_has_hybrid() {
-                self.refresh(Refresh::Decisions);
-                if let Screen::Session(id) = &self.screen {
-                    let sid = id.clone();
-                    self.load_review_pins(&sid);
-                    self.files_sync();
-                }
-            }
-        }
-        if self.save_prefs {
-            let mut p = crate::prefs::load();
-            p.hybrid_mode = Some(on);
-            crate::prefs::save(&p);
-        }
-    }
-
-    /// Switch semantic zoom altitude (`L0`, `L1`, `L2`) inside Hybrid mode.
-    pub fn set_hybrid_altitude(&mut self, alt: HybridAltitude) {
-        self.hybrid_altitude = alt;
-        if matches!(alt, HybridAltitude::L1Canvas | HybridAltitude::L2Trace) {
-            // Ensure a session is focused when zooming into L1/L2.
-            let target = match &self.screen {
-                Screen::Session(id) if self.session(id).is_some() => Some(id.clone()),
-                _ => self.sidebar_order().into_iter().next().or_else(|| self.sessions.first().map(|x| x.session_id.clone())),
-            };
-            if let Some(sid) = target {
-                if self.screen != Screen::Session(sid.clone()) {
-                    self.open_session(&sid);
-                } else {
-                    self.load_review_pins(&sid);
-                    self.files_sync();
-                }
-            }
-        }
-    }
-
-    /// Fetch queued/applied spatial review pins for one session.
+    /// Fetch queued/applied review comments for one session.
     pub fn load_review_pins(&self, session_id: &str) {
-        if self.host_has_hybrid() {
+        if self.host_has_review() {
             self.call(
                 Tag::ReviewPins(session_id.to_string()),
                 m::REVIEW_PIN_LIST,
@@ -2261,58 +2194,53 @@ impl App {
         }
     }
 
-    /// Spatial review pins for `session_id`, empty when none loaded.
+    /// Review comments for `session_id`, empty when none loaded.
     pub fn session_review_pins(&self, session_id: &str) -> &[ReviewPin] {
         self.review_pins.get(session_id).map(|v| v.as_slice()).unwrap_or(&[])
     }
 
-    /// Parse a user-typed line range like `"42"` or `"42-44"` into `(start, end)`.
-    pub fn parse_pin_lines(raw: &str) -> (u32, u32) {
-        let s = raw.trim();
-        if s.is_empty() {
-            return (0, 0);
-        }
-        let sep = if s.contains('-') { '-' } else if s.contains('–') { '–' } else { ':' };
-        if let Some((a, b)) = s.split_once(sep) {
-            let start = a.trim().parse::<u32>().unwrap_or(0);
-            let end = b.trim().parse::<u32>().unwrap_or(start).max(start);
-            (start, end)
-        } else {
-            let n = s.parse::<u32>().unwrap_or(0);
-            (n, n)
-        }
+    /// Start drafting a review comment on `path` (at `line`, or `0` for a file-level comment).
+    pub fn begin_review_comment(&mut self, path: &str, line: u32, snippet: Option<String>) {
+        self.review_comment_target = Some(ReviewCommentTarget {
+            path: path.to_string(),
+            start_line: line,
+            end_line: line,
+            snippet,
+        });
+        self.review_comment_note.clear();
+        self.review_comment_note.focused = true;
     }
 
-    /// Add a new spatial review pin from the L1 pin composer.
-    pub fn submit_review_pin(&mut self, session_id: &str) {
-        let path = self.pin_path.text.trim().to_string();
-        let note = self.pin_note.text.trim().to_string();
-        if path.is_empty() {
-            self.error = Some("Enter a workspace-relative file path for the pin.".into());
-            return;
-        }
-        if let Err(msg) = validate_review_pin_path(&path) {
-            self.error = Some(format!("Invalid pin path: {msg}."));
+    pub fn cancel_review_comment(&mut self) {
+        self.review_comment_target = None;
+        self.review_comment_note.clear();
+    }
+
+    /// Add the active review comment to the session's queued batch.
+    pub fn submit_review_comment(&mut self, session_id: &str) {
+        let Some(target) = self.review_comment_target.clone() else { return };
+        let note = self.review_comment_note.text.trim().to_string();
+        if let Err(msg) = validate_review_pin_path(&target.path) {
+            self.error = Some(format!("Invalid file path: {msg}."));
             return;
         }
         if note.is_empty() {
-            self.error = Some("Enter a directive for the review pin.".into());
+            self.error = Some("Enter a review comment first.".into());
             return;
         }
-        let (start_line, end_line) = Self::parse_pin_lines(&self.pin_lines.text);
         let sid = session_id.to_string();
-        if self.bridge.is_some() && self.host_has_hybrid() {
-            self.call(
-                Tag::ReviewPinSaved(sid.clone()),
-                m::REVIEW_PIN_ADD,
-                json!({
-                    "session_id": sid,
-                    "path": path,
-                    "start_line": start_line,
-                    "end_line": end_line,
-                    "note": note,
-                }),
-            );
+        if self.bridge.is_some() && self.host_has_review() {
+            let mut params = json!({
+                "session_id": sid,
+                "path": target.path,
+                "start_line": target.start_line,
+                "end_line": target.end_line,
+                "note": note,
+            });
+            if let Some(snip) = target.snippet.as_deref().filter(|s| !s.trim().is_empty()) {
+                params["snippet"] = json!(snip);
+            }
+            self.call(Tag::ReviewPinSaved(sid.clone()), m::REVIEW_PIN_ADD, params);
         } else {
             // Offline / demo mode updates local state directly.
             let id = format!("pin_local_{}", self.next_local_id);
@@ -2324,10 +2252,10 @@ impl App {
             let pin = ReviewPin {
                 pin_id: id,
                 session_id: sid.clone(),
-                path,
-                start_line,
-                end_line,
-                snippet: None,
+                path: target.path,
+                start_line: target.start_line,
+                end_line: target.end_line,
+                snippet: target.snippet,
                 note,
                 status: ReviewPinStatus::Queued,
                 applied_seq: None,
@@ -2336,15 +2264,15 @@ impl App {
             };
             self.review_pins.entry(sid).or_default().push(pin);
         }
-        self.pin_note.clear();
-        self.pin_lines.clear();
+        self.review_comment_target = None;
+        self.review_comment_note.clear();
     }
 
-    /// Remove a spatial review pin.
+    /// Remove a queued review comment.
     pub fn remove_review_pin(&mut self, session_id: &str, pin_id: &str) {
-        if self.bridge.is_some() && self.host_has_hybrid() {
+        if self.bridge.is_some() && self.host_has_review() {
             self.act(
-                "Remove review pin",
+                "Remove review comment",
                 m::REVIEW_PIN_REMOVE,
                 json!({"pin_id": pin_id}),
                 Refresh::None,
@@ -2355,7 +2283,7 @@ impl App {
         }
     }
 
-    /// Compile and apply all queued review pins for `session_id` in one batch.
+    /// Send all queued review comments for `session_id` to the agent in one turn.
     pub fn apply_review_pins(&mut self, session_id: &str) {
         let queued_ids: Vec<String> = self
             .session_review_pins(session_id)
@@ -2364,10 +2292,10 @@ impl App {
             .map(|p| p.pin_id.clone())
             .collect();
         if queued_ids.is_empty() {
-            self.notice = Some("No queued review pins to apply.".into());
+            self.notice = Some("No review comments queued.".into());
             return;
         }
-        if self.bridge.is_some() && self.host_has_hybrid() {
+        if self.bridge.is_some() && self.host_has_review() {
             self.call(
                 Tag::ReviewPinApplied(session_id.to_string()),
                 m::REVIEW_PIN_APPLY,
@@ -2379,15 +2307,14 @@ impl App {
                     p.status = ReviewPinStatus::Applying;
                 }
             }
-            self.hybrid_altitude = HybridAltitude::L2Trace;
         }
     }
 
-    /// Answer or defer an untrusted structured agent decision (`agenthost__ask_decision`).
+    /// Answer or defer a structured agent choice (`agenthost__ask_decision`).
     pub fn answer_decision(&mut self, decision_id: &str, option_id: Option<String>, defer: bool) {
-        let note = self.hybrid_decision_note.text.trim().to_string();
+        let note = self.decision_note.text.trim().to_string();
         let note_opt = (!note.is_empty()).then_some(note);
-        if self.bridge.is_some() && self.host_has_hybrid() {
+        if self.bridge.is_some() && self.host_has_review() {
             self.act(
                 "Answer choice",
                 m::DECISION_ANSWER,
@@ -2401,9 +2328,8 @@ impl App {
             );
         }
         self.decisions.retain(|d| d.decision_id != decision_id);
-        self.hybrid_option_pick.remove(decision_id);
-        self.hybrid_decision_note.clear();
-        self.hybrid_decision_idx = 0;
+        self.decision_option_pick.remove(decision_id);
+        self.decision_note.clear();
     }
 
     pub fn on_review_pin_changed(&mut self, ch: ReviewPinChanged) {
@@ -2430,7 +2356,7 @@ impl App {
     pub fn on_decision_changed(&mut self, ch: DecisionChanged) {
         if ch.resolved {
             self.decisions.retain(|d| d.decision_id != ch.decision_id);
-            self.hybrid_option_pick.remove(&ch.decision_id);
+            self.decision_option_pick.remove(&ch.decision_id);
         } else if let Some(dec) = ch.decision {
             if let Some(slot) = self.decisions.iter_mut().find(|d| d.decision_id == dec.decision_id) {
                 *slot = dec;
@@ -2978,7 +2904,7 @@ impl App {
             Refresh::Devices => self.call(Tag::Devices, m::DEVICE_LIST, json!({})),
             Refresh::Approvals => self.call(Tag::Approvals, m::APPROVAL_LIST, json!({})),
             Refresh::Decisions => {
-                if self.host_has_hybrid() {
+                if self.host_has_review() {
                     self.call(Tag::Decisions, m::DECISION_LIST, json!({}));
                 }
             }
@@ -3123,6 +3049,7 @@ impl App {
             self.panel_tab = PanelTab::Browser;
         }
         self.ensure_subscribed(id);
+        self.cancel_review_comment();
         self.files_sync();
         self.load_review_pins(id);
         self.mark_seen(false);
@@ -4017,21 +3944,20 @@ impl App {
                     }
                 }
                 (Tag::ReviewPinSaved(_), Err(e)) => {
-                    self.error = Some(format!("Could not save review pin: {}", e.message));
+                    self.error = Some(format!("Could not save review comment: {}", e.message));
                 }
                 (Tag::ReviewPinApplied(sid), Ok(v)) => {
                     if let Some(res) = parse::<ReviewPinApplyResult>(v) {
                         self.notice = Some(format!(
-                            "Applying {} spatial review pin{}…",
+                            "Sent {} review comment{} to the agent.",
                             res.pin_ids.len(),
                             if res.pin_ids.len() == 1 { "" } else { "s" }
                         ));
                         self.load_review_pins(&sid);
-                        self.hybrid_altitude = HybridAltitude::L2Trace;
                     }
                 }
                 (Tag::ReviewPinApplied(_), Err(e)) => {
-                    self.error = Some(format!("Could not apply review pins: {}", e.message));
+                    self.error = Some(format!("Could not send review comments: {}", e.message));
                 }
                 (Tag::SideAsked(sess), Ok(v)) => {
                     self.side_pending.remove(&sess);

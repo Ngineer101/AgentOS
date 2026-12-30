@@ -30,6 +30,8 @@ private struct SessionScreen: View {
     @State private var promptFocused = false
     /// The side questions sheet (`/btw`) and the conversation it shows.
     @State private var showSides = false
+    /// The PR-style Changes & line-comment review sheet.
+    @State private var showChanges = false
     /// The login being signed in from here, after the session failed for want of it.
     @State private var signInTarget: AgentLoginTarget?
     @State private var sideSelection: String?
@@ -93,6 +95,12 @@ private struct SessionScreen: View {
     /// waits on the phone and goes as soon as the host is reached.
     private var canWrite: Bool { !isTerminal }
     private var sides: [SideConversation] { model.sideConversations(sessionId) }
+    private var sessionDecisions: [AgentDecisionModel] {
+        model.pendingDecisions.filter { $0.sessionId == sessionId }
+    }
+    private var queuedReviewCount: Int {
+        model.queuedPinCount(for: sessionId)
+    }
 
     /// "Working…" under the transcript while the agent is quiet (nil while
     /// text streams in, or before there's anything to show it under).
@@ -253,6 +261,25 @@ private struct SessionScreen: View {
                     .accessibilityValue("\(sides.count)")
                 }
             }
+            if session != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showChanges = true
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            ToolbarIcon(systemName: "doc.text.magnifyingglass")
+                            if queuedReviewCount > 0 {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: 8, height: 8)
+                                    .offset(x: 2, y: -2)
+                            }
+                        }
+                    }
+                    .accessibilityLabel("Changes and Files")
+                    .accessibilityValue(queuedReviewCount > 0 ? "\(queuedReviewCount) queued comments" : "")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
@@ -327,6 +354,10 @@ private struct SessionScreen: View {
             SideQuestionsSheet(sessionId: sessionId, selection: $sideSelection)
                 .environmentObject(model)
         }
+        .sheet(isPresented: $showChanges) {
+            SessionChangesSheet(sessionId: sessionId)
+                .environmentObject(model)
+        }
         .sheet(item: $approvalShown) { a in
             ApprovalView(approvalId: a.approvalId, initial: a)
                 .environmentObject(model)
@@ -344,6 +375,10 @@ private struct SessionScreen: View {
             if draft.isEmpty, let saved = model.drafts[sessionId] { draft = saved }
             model.open(sessionId)
             model.sessionShown(sessionId)
+            Task {
+                await model.loadReviewPins(sessionId: sessionId)
+                await model.refreshDecisions()
+            }
             #if DEBUG
             if model.isDemo, DemoData.requestedScreen == .dictating {
                 dictation.showDemo(text: DemoData.dictationText)
@@ -952,6 +987,11 @@ private struct SessionScreen: View {
             }
             if !isBusy, let working {
                 WorkingRow(label: working)
+            }
+            ForEach(sessionDecisions) { decision in
+                SessionDecisionCard(decision: decision) { err in
+                    actionError = err
+                }
             }
             Color.clear.frame(height: 1).id("bottom")
         }

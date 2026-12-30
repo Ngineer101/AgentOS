@@ -16,8 +16,6 @@ enum Route: Hashable {
     case memory(String)
     /// Mobile Usage Limits screen (protocol 32 hosts).
     case usageLimits
-    /// Unified Hybrid workspace (L0 Decisions · L1 Canvas · L2 Trace, protocol 37).
-    case hybrid
 }
 
 /// Sessions grouped by workspace (Quick tasks first). The host's name and
@@ -84,6 +82,21 @@ struct SessionsView: View {
                                             .strokeBorder(Palette.orange.opacity(0.35), lineWidth: 0.5)
                                     )
                             )
+                    }
+                }
+                if let firstDecision = model.pendingDecisions.first, search.isEmpty {
+                    Section {
+                        DecisionBanner(decisions: model.pendingDecisions) {
+                            path.append(.session(firstDecision.sessionId))
+                        }
+                        .listRowBackground(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .fill(Color.accentColor.opacity(0.16))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                        .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.5)
+                                )
+                        )
                     }
                 }
 
@@ -212,13 +225,6 @@ struct SessionsView: View {
                 // nothing when tapped. So the rest live in this menu.
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        if model.hostSupportsHybrid {
-                            Button {
-                                path.append(.hybrid)
-                            } label: {
-                                Label("Hybrid Workspace (L0/L1/L2)", systemImage: "square.stack.3d.up")
-                            }
-                        }
                         if model.screenStatus?.policy.enabled == true {
                             Button {
                                 showScreen = true
@@ -261,8 +267,6 @@ struct SessionsView: View {
                     MemoryView(workspaceId: workspaceId)
                 case .usageLimits:
                     UsageLimitsView()
-                case .hybrid:
-                    HybridWorkspaceView()
                 }
             }
             .archiveFlow($archiving)
@@ -703,6 +707,44 @@ struct ApprovalBanner: View {
     private var title: String {
         let n = model.approvals.count
         return n > 1 ? "\(n) approvals waiting" : "1 approval waiting"
+    }
+}
+
+/// Banner at the top of Sessions when an agent asked a structured choice (`agenthost__ask_decision`).
+private struct DecisionBanner: View {
+    let decisions: [AgentDecisionModel]
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                Image(systemName: "questionmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(decisions.count > 1 ? "\(decisions.count) choices waiting" : "Agent needs your choice")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    if let first = decisions.first {
+                        Text(first.title)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Text("Choose")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: 34)
+                    .background(Color.accentColor, in: Capsule())
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the session waiting for your choice")
     }
 }
 

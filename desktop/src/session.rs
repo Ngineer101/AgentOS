@@ -708,12 +708,36 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
         .child(el().key(format!("transcript-start-{id}")).w_full().h(0.0).on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| s.transcript_start_moved(r[1], tx)))
         // Keyed by the session: another session's rows are other rows, not these moved.
         .child(column(t, lines).key(format!("transcript-of-{id}")));
-    col()
+    // Pending structured choices for this session that don't yet have an inline event in the transcript.
+    let mut pending_decisions: Vec<&AgentDecision> = s
+        .decisions
+        .iter()
+        .filter(|d| d.session_id == id)
+        .filter(|d| {
+            !s.transcripts.get(id).is_some_and(|tr| {
+                active_events(&tr.events).into_iter().any(|e| {
+                    e.kind == EventType::DecisionRequested
+                        && e.payload["decision_id"].as_str() == Some(d.decision_id.as_str())
+                })
+            })
+        })
+        .collect();
+    pending_decisions.sort_by_key(|d| d.created_at);
+
+    let mut out = col()
         .key("session")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(transcript)
+        .child(transcript);
+    if !pending_decisions.is_empty() {
+        let mut cards = col().w_full().gap(10.0).pt(8.0);
+        for d in pending_decisions {
+            cards = cards.child(decision_card(s, d, t));
+        }
+        out = out.child(column(t, cards));
+    }
+    out
         .child(composer(s, sess, t))
         .child(drop_overlay(s, t).unwrap_or_else(el))
 }
@@ -2338,6 +2362,11 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
         // Its own item, wrapped so it keeps its key under the row's.
         EventType::AgentFile => col().w_full().child(crate::agentfile::item(s, &sess.session_id, &crate::agentfile::parse(e)?, t, k)),
         EventType::DecisionRequested => {
+            if let Some(did) = p["decision_id"].as_str() {
+                if let Some(pending) = s.decisions.iter().find(|d| d.decision_id == did) {
+                    return Some(decision_card(s, pending, t));
+                }
+            }
             let title = p["title"].as_str().unwrap_or("Agent asked for a choice");
             let badge = row()
                 .key(format!("decision-req-{}", e.seq))
@@ -2377,7 +2406,7 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
                 .center_y()
                 .radius(t.box_radius)
                 .fill(t.ok.alpha(0.12))
-                .child(text(format!("Applied {count} spatial review pin{plural}")).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.ok));
+                .child(text(format!("Sent {count} review comment{plural}")).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.ok));
             row().w_full().py(2.0).child(badge)
         }
         EventType::NetDenied => {
@@ -2945,6 +2974,142 @@ fn install_card(s: &App, agent: &str, pending: &PendingApproval, t: &Theme) -> E
         buttons = buttons.child(b.key("approve-always").help(help));
     }
     card.child(buttons.child(el().grow(1.0)).child(deny).child(approve))
+}
+
+/// A structured multiple-choice question from an agent (`agenthost__ask_decision`),
+/// rendered inline in the session transcript or above the composer.
+/// Visually distinct from host approvals (blue accent, pure prompt reply — zero host privilege).
+fn decision_card(s: &App, d: &AgentDecision, t: &Theme) -> El {
+    let chosen_id = s
+        .decision_option_pick
+        .get(&d.decision_id)
+        .cloned()
+        .or_else(|| d.options.iter().find(|o| o.recommended).map(|o| o.id.clone()))
+        .or_else(|| d.options.first().map(|o| o.id.clone()));
+
+    let badge_h = 20.0;
+    let badge = row()
+        .h(badge_h)
+        .px(8.0)
+        .center()
+        .radius(badge_h / 2.0)
+        .fill(t.accent.alpha(0.15))
+        .border(0.5, t.accent.alpha(0.35))
+        .child(text("Agent choice").font(TextStyle::new(10.5, MEDIUM)).color(t.accent_text));
+
+    let header = col()
+        .w_full()
+        .gap(5.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(badge)
+                .child(t.small("Pure prompt reply · no host privilege")),
+        )
+        .child(text(&d.title).font(TextStyle::new(t.fs + 2.0, MEDIUM)).color(t.text).wrap())
+        .child(text(&d.summary).font(t.font_small()).color(t.text2).wrap());
+
+    let mut opts = col().w_full().gap(6.0);
+    for (i, opt) in d.options.iter().enumerate() {
+        let selected = chosen_id.as_deref() == Some(opt.id.as_str());
+        let did = d.decision_id.clone();
+        let oid = opt.id.clone();
+        let mut title_row = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(t.radio(selected, true))
+            .child(text(&opt.label).font(TextStyle::new(t.fs, MEDIUM)).color(t.text).grow(1.0).min_w(0.0).wrap());
+        if opt.recommended {
+            let bh = 18.0;
+            title_row = title_row.child(
+                row()
+                    .h(bh)
+                    .px(7.0)
+                    .center()
+                    .radius(bh / 2.0)
+                    .fill(t.ok.alpha(0.14))
+                    .child(text("Recommended").font(TextStyle::new(10.5, MEDIUM)).color(t.ok)),
+            );
+        }
+        let mut opt_card = col()
+            .key(format!("decision-opt-{}-{}", d.decision_id, opt.id))
+            .w_full()
+            .padding(10.0)
+            .gap(5.0)
+            .radius(t.box_radius)
+            .fill(if selected { t.accent.alpha(0.10) } else { t.card })
+            .border(if selected { 1.5 } else { 0.5 }, if selected { t.accent } else { t.card_border })
+            .hover(t.row_hover)
+            .role("button")
+            .label(format!("Option {}: {}", i + 1, opt.label))
+            .focusable(true)
+            .on_press(move |s: &mut App| {
+                s.decision_option_pick.insert(did.clone(), oid.clone());
+            })
+            .child(title_row);
+        if !opt.summary.is_empty() {
+            opt_card = opt_card.child(text(&opt.summary).font(t.font_small()).color(t.text2).wrap());
+        }
+        if !opt.impact.is_empty() {
+            let mut chips = row().w_full().gap(6.0);
+            for tag in opt.impact.iter().take(3) {
+                chips = chips.child(
+                    row()
+                        .px(6.0)
+                        .py(2.0)
+                        .radius(t.btn_radius)
+                        .fill(t.control)
+                        .child(text(tag).font(TextStyle::new(10.5, 400.0)).color(t.text2)),
+                );
+            }
+            opt_card = opt_card.child(chips);
+        }
+        opts = opts.child(opt_card);
+    }
+
+    let note = t
+        .field(&s.decision_note, "Optional note…", |s: &mut App| &mut s.decision_note)
+        .key("decision-note")
+        .grow(1.0)
+        .min_w(0.0);
+
+    let did_defer = d.decision_id.clone();
+    let did_confirm = d.decision_id.clone();
+    let confirm_opt = chosen_id.clone();
+
+    let actions = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            t.button("Defer", Btn::Default, None, move |s: &mut App| s.answer_decision(&did_defer, None, true))
+                .key(format!("decision-defer-{}", d.decision_id)),
+        )
+        .child(note)
+        .child(
+            t.button("Confirm Choice", Btn::Primary, None, move |s: &mut App| {
+                s.answer_decision(&did_confirm, confirm_opt.clone(), false);
+            })
+            .key(format!("decision-confirm-{}", d.decision_id)),
+        );
+
+    t.elevate(
+        col()
+            .key(format!("decision-card-{}", d.decision_id))
+            .w_full()
+            .padding(14.0)
+            .gap(10.0)
+            .radius(t.card_radius)
+            .fill(t.boxed)
+            .border(1.0, t.accent.alpha(0.35))
+            .child(header)
+            .child(opts)
+            .child(actions),
+        1,
+    )
 }
 
 /// An approval waiting inline: what the agent wants, its arguments, Deny and Approve.
