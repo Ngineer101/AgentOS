@@ -1427,8 +1427,13 @@ fn model_chip(s: &App, sess: &Session, t: &Theme) -> Option<El> {
     let model = App::config_option(sess, "model");
     let effort = App::config_option(sess, "thought_level");
     let fast = App::fast_option(sess);
-    let fast_on = fast.is_some_and(|o| o.current_value == "on");
-    let name = model.or(effort).map(current_name).unwrap_or_else(|| "Fast mode".into());
+    let fast_on = fast.is_some_and(App::is_fast_on);
+    let name = model
+        .or(effort)
+        .map(current_name)
+        .or_else(|| fast.map(|_| "Fast mode".into()))
+        .or_else(|| App::toggle_options(sess).first().map(|o| o.name.clone()))
+        .unwrap_or_else(|| "Model".into());
     let ready = config_ready(sess);
     let open = s.menu == Some(Menu::Model);
     let ink = if !ready { t.text3 } else if open { t.text } else { t.text2 };
@@ -1584,22 +1589,93 @@ pub fn model_popover(s: &App, sess: &Session, t: &Theme) -> Vec<El> {
         sections.push(effort_section(s, &sid, o, w - 2.0 * (pad + inset), t).px(inset));
     }
     if let Some(o) = App::fast_option(sess) {
+        if let Some(on_val) = App::fast_toggle_value(o) {
+            let on = App::is_fast_on(o);
+            let (sid, id, on_val) = (sid.clone(), o.id.clone(), on_val.to_string());
+            let heading = if o.name.eq_ignore_ascii_case("speed") { "Fast mode" } else { o.name.as_str() };
+            let desc = o
+                .options
+                .iter()
+                .find(|v| v.value == on_val)
+                .and_then(|v| v.description.as_deref())
+                .or(o.description.as_deref());
+            let mut label = col().grow(1.0).min_w(0.0).gap(1.0).child(text(heading.to_string()).font(TextStyle::new(if mac { 13.0 } else { 14.5 }, 400.0)).color(t.text));
+            if let Some(d) = desc {
+                label = label.child(text(clip(d, 48)).font(TextStyle::new(if mac { 11.0 } else { 12.5 }, 400.0)).color(t.text2).truncate());
+            }
+            sections.push(
+                row()
+                    .key("fast-mode")
+                    .w_full()
+                    .px(if mac { 8.0 } else { 10.0 })
+                    .py(if mac { 2.0 } else { 4.0 })
+                    .gap(10.0)
+                    .center_y()
+                    .child(label)
+                    .child(t.switch(on, heading, move |s: &mut App| s.set_config(&sid, &id, if on { "off" } else { &on_val })).key("fast-switch")),
+            );
+        } else {
+            let mut pills = row().w_full().gap(4.0).padding(2.0).radius(t.btn_radius).fill(Color::WHITE.alpha(0.06)).role("radiogroup").label(o.name.clone());
+            for v in &o.options {
+                let on = v.value == o.current_value;
+                let (sid, id, val) = (sid.clone(), o.id.clone(), v.value.clone());
+                let mut b = row()
+                    .key(format!("speed-{}", v.value))
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h(if mac { 24.0 } else { 28.0 })
+                    .px(6.0)
+                    .center()
+                    .radius((t.btn_radius - 2.0).max(2.0))
+                    .role("radio")
+                    .checked(on)
+                    .label(v.name.clone())
+                    .focusable(true)
+                    .hover(Color::WHITE.alpha(0.07))
+                    .press(Color::WHITE.alpha(0.12))
+                    .on_press(move |s: &mut App| s.set_config(&sid, &id, &val))
+                    .child(text(v.name.clone()).font(TextStyle::new(if mac { 12.0 } else { 13.0 }, if on { MEDIUM } else { 400.0 })).color(if on { t.text } else { t.text2 }).truncate());
+                if on {
+                    b = b.fill(Color::WHITE.alpha(0.14));
+                }
+                pills = pills.child(b);
+            }
+            let current_desc = o
+                .options
+                .iter()
+                .find(|v| v.value == o.current_value)
+                .and_then(|v| v.description.as_deref())
+                .or(o.description.as_deref());
+            let mut sec = col()
+                .key("fast-mode")
+                .w_full()
+                .px(if mac { 8.0 } else { 10.0 })
+                .gap(if mac { 6.0 } else { 8.0 })
+                .child(title(&o.name))
+                .child(pills);
+            if let Some(d) = current_desc {
+                sec = sec.child(text(clip(d, 48)).font(TextStyle::new(if mac { 11.0 } else { 12.5 }, 400.0)).color(t.text2).truncate());
+            }
+            sections.push(sec);
+        }
+    }
+    for o in App::toggle_options(sess) {
         let on = o.current_value == "on";
         let (sid, id) = (sid.clone(), o.id.clone());
-        let mut label = col().grow(1.0).min_w(0.0).gap(1.0).child(text("Fast mode").font(TextStyle::new(if mac { 13.0 } else { 14.5 }, 400.0)).color(t.text));
+        let mut label = col().grow(1.0).min_w(0.0).gap(1.0).child(text(o.name.clone()).font(TextStyle::new(if mac { 13.0 } else { 14.5 }, 400.0)).color(t.text));
         if let Some(d) = &o.description {
             label = label.child(text(clip(d, 48)).font(TextStyle::new(if mac { 11.0 } else { 12.5 }, 400.0)).color(t.text2).truncate());
         }
         sections.push(
             row()
-                .key("fast-mode")
+                .key(format!("toggle-{}", o.id))
                 .w_full()
                 .px(if mac { 8.0 } else { 10.0 })
                 .py(if mac { 2.0 } else { 4.0 })
                 .gap(10.0)
                 .center_y()
                 .child(label)
-                .child(t.switch(on, "Fast mode", move |s: &mut App| s.set_config(&sid, &id, if on { "off" } else { "on" })).key("fast-switch")),
+                .child(t.switch(on, &o.name, move |s: &mut App| s.set_config(&sid, &id, if on { "off" } else { "on" })).key(format!("toggle-switch-{}", o.id))),
         );
     }
     let n = sections.len();

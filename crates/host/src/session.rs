@@ -2648,7 +2648,8 @@ impl Actor {
                 .push(("CODEX_PATH".into(), wrapper.display().to_string()));
             // codex-acp starts each thread with this config map; Codex reloads
             // your config.toml for a thread, so the same overrides go here too.
-            let thread_cfg = agents::codex_thread_config(
+            let thread_cfg = agents::codex_thread_config_for_tools(
+                &self.ctx.cfg.tools_dir,
                 &self.spec.codex_home(&self.ctx.cfg),
                 std::path::Path::new(&self.workspace.path),
                 &skills.codex_off,

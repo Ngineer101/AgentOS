@@ -227,6 +227,26 @@ Release archives installed by `install.sh` are built locally via
 `scripts/release.sh` (not in GitHub Actions) and verified against
 `SHA256SUMS.txt` before extraction.
 
+## Updating agent adapters (`tools.json`)
+
+To pick up new models and adapter fixes without releasing a new `agenthostd`
+binary, `agenthostd update-tools` fetches a signed manifest (`tools.json` +
+`tools.json.sig`) from `https://agentos.minimalizt.dev/tools.json`:
+
+- **Signed and pinned:** `agenthostd` verifies the Ed25519 signature over the
+  raw manifest bytes against its compiled-in public key before parsing,
+  enforces a monotonically increasing `revision` (rollback protection), and
+  refuses manifests whose `min_host_version` is newer than the daemon.
+- **Strict allowlist and integrity checks:** only `@agentclientprotocol/claude-agent-acp`
+  and `@agentclientprotocol/codex-acp` may appear in the manifest. The host
+  independently verifies each adapter tarball's SHA-512 integrity hash before
+  installing with `npm install --ignore-scripts --save-exact`, and re-checks
+  `package-lock.json` afterwards.
+- **TCB stays pinned in code:** `@anthropic-ai/sandbox-runtime` is never
+  updated via `tools.json`; it changes only with a reviewed host release.
+  Optional `codex.extra_overrides` in the manifest may only disable Codex
+  feature flags (`features.<ident>=false`).
+
 ## Push notifications
 
 Push notifications go from the host to the relay that serves the phone's

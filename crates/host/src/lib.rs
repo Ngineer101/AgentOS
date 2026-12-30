@@ -45,6 +45,7 @@ pub mod stats;
 pub mod store;
 pub mod terminal;
 pub mod title;
+pub mod tools_manifest;
 pub mod uploads;
 pub mod usage;
 pub mod util;

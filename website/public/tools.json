@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "published_at": "2026-12-30T12:35:00Z",
+  "min_host_version": "0.1.0",
+  "adapters": {
+    "claude": {
+      "package": "@agentclientprotocol/claude-agent-acp",
+      "version": "0.120.1",
+      "integrity": "sha512-nGiRJyubVQaToGCUtegc8QZHwOr/Nobkkq1VEa9PqYwYQehn9IyrxY5VWtyIBOrXTjvDl2mwFoNlAW27Lf9ALA=="
+    },
+    "codex": {
+      "package": "@agentclientprotocol/codex-acp",
+      "version": "2.18.0",
+      "integrity": "sha512-OXeyd7mG8ZOIGGiW+ZwoW6G6Exm1VC/+UH9gVGKa/PwH50fY4e3zTCccPgpFhYVDs1CbfC7cJIQTdE+M0FyPNg==",
+      "extra_overrides": []
+    }
+  }
+}
