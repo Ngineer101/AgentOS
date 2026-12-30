@@ -139,6 +139,13 @@ pub fn keygen() -> (String, String) {
     (b64.encode(signing.to_bytes()), b64.encode(verifying.to_bytes()))
 }
 
+/// Derive the base64 Ed25519 public key from a base64 32-byte private key.
+pub fn public_key_from_secret(secret_b64: &str) -> Result<String> {
+    let secret = decode_exact_32(secret_b64.trim(), "signing key")?;
+    let signing = SigningKey::from_bytes(&secret);
+    Ok(base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().to_bytes()))
+}
+
 /// Sign raw `tools.json` bytes with a base64-encoded 32-byte Ed25519 secret key.
 /// Validates the manifest schema and allowlists before signing so malformed or
 /// unsafe manifests are refused at sign time.

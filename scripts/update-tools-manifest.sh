@@ -2,12 +2,14 @@
 # Refresh and sign website/public/tools.json with the latest npm releases of
 # @agentclientprotocol/claude-agent-acp and @agentclientprotocol/codex-acp.
 #
-# First-time setup (once per maintainer):
-#   cargo run -p agenthost-host --bin agenthostd -- tools-keygen
-#   # Paste the printed public key into TOOLS_MANIFEST_PUBLIC_KEY in
-#   # crates/host/src/tools_manifest.rs, commit, and release.
+# First run (auto-bootstraps everything in one command):
+#   scripts/update-tools-manifest.sh --sign-only
+#   - Generates a 0600 Ed25519 private key at ~/.config/agenthost/tools-signing.key
+#   - Writes the matching public key into TOOLS_MANIFEST_PUBLIC_KEY in
+#     crates/host/src/tools_manifest.rs
+#   - Signs website/public/tools.json -> website/public/tools.json.sig
 #
-# Routine adapter / model update (no Rust release needed):
+# Routine adapter / model updates afterwards (no Rust release needed):
 #   scripts/update-tools-manifest.sh
 #   git add website/public/tools.json website/public/tools.json.sig
 #   git commit -m "Update tools.json adapters" && git push
@@ -23,6 +25,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 manifest="$root/website/public/tools.json"
+manifest_rs="$root/crates/host/src/tools_manifest.rs"
 key="${AGENTHOST_TOOLS_SIGNING_KEY:-$HOME/.config/agenthost/tools-signing.key}"
 sign_only=0
 no_sign=0
@@ -40,10 +43,20 @@ while (( $# )); do
     --claude=*) claude_ver="${a#--claude=}" ;;
     --codex) codex_ver="${1:?--codex needs a version}"; shift ;;
     --codex=*) codex_ver="${a#--codex=}" ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
   esac
 done
+
+run_hostd() {
+  if [[ -x "$root/target/release/agenthostd" ]]; then
+    "$root/target/release/agenthostd" "$@"
+  elif [[ -x "$root/target/debug/agenthostd" ]]; then
+    "$root/target/debug/agenthostd" "$@"
+  else
+    cargo run --quiet --manifest-path "$root/Cargo.toml" -p agenthost-host --bin agenthostd -- "$@"
+  fi
+}
 
 claude_pkg="@agentclientprotocol/claude-agent-acp"
 codex_pkg="@agentclientprotocol/codex-acp"
@@ -91,15 +104,41 @@ if (( ! sign_only )); then
 fi
 
 if (( ! no_sign )); then
-  if [[ ! -f "$key" ]]; then
-    echo "Signing key not found at $key." >&2
-    echo "Generate one with: cargo run -p agenthost-host --bin agenthostd -- tools-keygen" >&2
-    exit 1
-  fi
-  if command -v agenthostd >/dev/null 2>&1; then
-    agenthostd tools-sign "$manifest" --key "$key"
+  configured_pk="$(sed -nE 's/^pub const TOOLS_MANIFEST_PUBLIC_KEY: Option<&str> = Some\("([^"]+)"\);/\1/p' "$manifest_rs")"
+
+  if [[ -z "$configured_pk" ]]; then
+    if [[ ! -f "$key" ]]; then
+      echo "==> bootstrapping Ed25519 signing key at $key"
+      run_hostd tools-keygen --out "$key"
+    fi
+    pubkey="$(run_hostd tools-pubkey --key "$key")"
+    node -e '
+      const fs = require("fs");
+      const [file, pk] = process.argv.slice(1);
+      const src = fs.readFileSync(file, "utf8");
+      const target = "pub const TOOLS_MANIFEST_PUBLIC_KEY: Option<&str> = None;";
+      if (!src.includes(target)) {
+        console.error("error: expected TOOLS_MANIFEST_PUBLIC_KEY = None in " + file);
+        process.exit(1);
+      }
+      fs.writeFileSync(file, src.replace(target, `pub const TOOLS_MANIFEST_PUBLIC_KEY: Option<&str> = Some("${pk}");`));
+    ' "$manifest_rs" "$pubkey"
+    echo "==> updated TOOLS_MANIFEST_PUBLIC_KEY in crates/host/src/tools_manifest.rs"
+    echo "    (commit crates/host/src/tools_manifest.rs once so released binaries trust this key)"
   else
-    cargo run --manifest-path "$root/Cargo.toml" -p agenthost-host --bin agenthostd -- \
-      tools-sign "$manifest" --key "$key"
+    if [[ ! -f "$key" ]]; then
+      echo "error: TOOLS_MANIFEST_PUBLIC_KEY is already configured, but signing key was not found at $key" >&2
+      echo "Copy your existing key there or pass --key <path> (never regenerate a new key unless rotating)." >&2
+      exit 1
+    fi
+    pubkey="$(run_hostd tools-pubkey --key "$key")"
+    if [[ "$pubkey" != "$configured_pk" ]]; then
+      echo "error: signing key $key does not match TOOLS_MANIFEST_PUBLIC_KEY in $manifest_rs" >&2
+      echo "  key pubkey:  $pubkey" >&2
+      echo "  configured:  $configured_pk" >&2
+      exit 1
+    fi
   fi
+
+  run_hostd tools-sign "$manifest" --key "$key"
 fi
