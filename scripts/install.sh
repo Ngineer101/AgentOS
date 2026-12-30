@@ -285,6 +285,8 @@ if [[ "$mode" == server ]]; then
 else
   "$bin_dir/agenthostd" install-tools
 fi
+# Apply any newer signed adapter manifest if online and configured (best-effort).
+"$bin_dir/agenthostd" update-tools 2>/dev/null || true
 mkdir -p "$data/logs"
 
 # Services start with a bare PATH; give the host this shell's, so it finds node and agent CLIs.

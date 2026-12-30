@@ -734,7 +734,8 @@ async fn run_agent(
         )?;
         spec.env.retain(|(k, _)| k != "CODEX_PATH" && k != "CODEX_CONFIG");
         spec.env.push(("CODEX_PATH".into(), wrapper.display().to_string()));
-        let thread_cfg = agents::codex_thread_config(
+        let thread_cfg = agents::codex_thread_config_for_tools(
+            &ctx.cfg.tools_dir,
             &spec.codex_home(&ctx.cfg),
             std::path::Path::new(&ws.path),
             &[],

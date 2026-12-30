@@ -960,6 +960,33 @@ fn fast_mode_is_an_on_off_setting() {
     // Fast mode alone is enough for the chip.
     sess.config_options = vec![opt("fast", None, &["off", "on"])];
     assert!(model::App::has_model_settings(&sess));
+    assert_eq!(model::App::fast_toggle_value(model::App::fast_option(&sess).unwrap()), Some("on"));
+    // ACP `speed` category: Claude (`off`/`on`) and Codex (`off`/`fast` or `off`/`fast`/`ultrafast`).
+    sess.config_options = vec![
+        opt("fast", Some("speed"), &["off", "on"]),
+        opt("ultracode", Some("model_config"), &["on", "off"]),
+    ];
+    let fast = model::App::fast_option(&sess).unwrap();
+    assert_eq!(fast.id, "fast");
+    assert_eq!(model::App::fast_toggle_value(fast), Some("on"));
+    assert!(!model::App::is_fast_on(fast));
+    assert_eq!(model::App::toggle_options(&sess).iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["ultracode"]);
+    // Ultracode alone is a toggle, never misclassified as Fast mode.
+    sess.config_options = vec![opt("ultracode", Some("model_config"), &["off", "on"])];
+    assert!(model::App::fast_option(&sess).is_none());
+    assert_eq!(model::App::toggle_options(&sess).len(), 1);
+    assert!(model::App::has_model_settings(&sess));
+    // Codex 2-tier speed (`off`/`fast`) works as a toggle; 3-tier (`off`/`fast`/`ultrafast`) uses pills.
+    sess.config_options = vec![opt("fast-mode", Some("speed"), &["off", "fast"])];
+    let codex_fast = model::App::fast_option(&sess).unwrap();
+    assert_eq!(model::App::fast_toggle_value(codex_fast), Some("fast"));
+    sess.config_options = vec![SessionConfigOption {
+        current_value: "ultrafast".into(),
+        ..opt("fast-mode", Some("speed"), &["off", "fast", "ultrafast"])
+    }];
+    let codex_multi = model::App::fast_option(&sess).unwrap();
+    assert_eq!(model::App::fast_toggle_value(codex_multi), None);
+    assert!(model::App::is_fast_on(codex_multi));
 }
 
 #[test]

@@ -313,6 +313,11 @@ build_relay_bundle() {
   rm -rf "$stage"
 }
 
+if grep -q 'pub const TOOLS_MANIFEST_PUBLIC_KEY: Option<&str> = None;' "$root/crates/host/src/tools_manifest.rs"; then
+  echo "warning: TOOLS_MANIFEST_PUBLIC_KEY is not configured in crates/host/src/tools_manifest.rs." >&2
+  echo "         Run \`scripts/update-tools-manifest.sh --sign-only\` once so released binaries can run \`agenthostd update-tools\`." >&2
+fi
+
 IFS=',' read -r -a target_list <<<"$targets"
 for t in "${target_list[@]}"; do
   t="${t// /}"

@@ -510,6 +510,8 @@ if [ "$MODE" = "server" ]; then
 else
   "$BIN_DIR/agenthostd" install-tools
 fi
+# Apply any newer signed adapter manifest if online and configured (best-effort).
+"$BIN_DIR/agenthostd" update-tools 2>/dev/null || true
 
 if [ "$MODE" = "full" ]; then
   if [ "$OS_KEY" = "darwin" ]; then

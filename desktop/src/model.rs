@@ -4929,19 +4929,61 @@ impl App {
         sess.config_options.iter().find(|o| o.category.as_deref() == Some(category) && !o.options.is_empty())
     }
 
-    /// The fast-mode setting, as the Claude adapter reports it: id `fast` (or category
-    /// `model_config`) with exactly the values `on` and `off`.
+    /// The speed / fast-mode setting: ACP category `speed` (Claude `off`/`on`, Codex
+    /// `off`/`fast`/`ultrafast`), or legacy `id: "fast"` / `model_config` `off`/`on`.
     pub fn fast_option(sess: &Session) -> Option<&SessionConfigOption> {
-        sess.config_options.iter().find(|o| {
-            let mut v: Vec<&str> = o.options.iter().map(|x| x.value.as_str()).collect();
-            v.sort_unstable();
-            (o.id == "fast" || o.category.as_deref() == Some("model_config")) && v == ["off", "on"]
-        })
+        sess.config_options
+            .iter()
+            .find(|o| o.category.as_deref() == Some("speed") && o.options.len() >= 2)
+            .or_else(|| {
+                sess.config_options.iter().find(|o| {
+                    let mut v: Vec<&str> = o.options.iter().map(|x| x.value.as_str()).collect();
+                    v.sort_unstable();
+                    (o.id == "fast"
+                        || (o.category.as_deref() == Some("model_config")
+                            && matches!(o.id.as_str(), "fast" | "fast-mode" | "speed")))
+                        && v == ["off", "on"]
+                })
+            })
     }
 
-    /// Whether the composer's model chip has anything to show (a model, effort or fast mode).
+    /// When a speed option is a two-way toggle (`off` + one active value such as `on` or
+    /// `fast`), returns that active value. Returns `None` for 3+ tiers (e.g. `off`/`fast`/`ultrafast`).
+    pub fn fast_toggle_value(o: &SessionConfigOption) -> Option<&str> {
+        if o.options.len() != 2 || !o.options.iter().any(|v| v.value == "off") {
+            return None;
+        }
+        o.options.iter().find(|v| v.value != "off").map(|v| v.value.as_str())
+    }
+
+    /// Whether a speed / fast-mode setting is currently active (any value other than `off`).
+    pub fn is_fast_on(o: &SessionConfigOption) -> bool {
+        o.current_value != "off"
+    }
+
+    /// Additional on/off `model_config` toggles (such as Claude's Ultracode), excluding
+    /// whatever [`Self::fast_option`] already owns.
+    pub fn toggle_options(sess: &Session) -> Vec<&SessionConfigOption> {
+        let fast_id = Self::fast_option(sess).map(|o| o.id.as_str());
+        sess.config_options
+            .iter()
+            .filter(|o| {
+                if Some(o.id.as_str()) == fast_id || o.category.as_deref() != Some("model_config") {
+                    return false;
+                }
+                let mut v: Vec<&str> = o.options.iter().map(|x| x.value.as_str()).collect();
+                v.sort_unstable();
+                v == ["off", "on"]
+            })
+            .collect()
+    }
+
+    /// Whether the composer's model chip has anything to show (a model, effort, speed or toggle).
     pub fn has_model_settings(sess: &Session) -> bool {
-        Self::config_option(sess, "model").is_some() || Self::config_option(sess, "thought_level").is_some() || Self::fast_option(sess).is_some()
+        Self::config_option(sess, "model").is_some()
+            || Self::config_option(sess, "thought_level").is_some()
+            || Self::fast_option(sess).is_some()
+            || !Self::toggle_options(sess).is_empty()
     }
 
     /// Change a session's setting (model, effort, fast mode). It shows as changed at once;

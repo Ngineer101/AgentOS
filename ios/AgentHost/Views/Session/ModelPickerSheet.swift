@@ -9,17 +9,38 @@ extension SessionInfo {
     /// Effort (`thought_level` category).
     var effortOption: SessionConfigOption? { configOption(category: "thought_level") }
 
-    /// Fast mode: an on/off setting with id `fast` (or category
-    /// `model_config`), as the Claude adapter reports it.
+    /// Speed / fast mode: ACP category `speed` (Claude `off`/`on`, Codex
+    /// `off`/`fast`/`ultrafast`), or legacy `id: "fast"` / `model_config` `off`/`on`.
     var fastOption: SessionConfigOption? {
-        configOptions?.first { o in
-            (o.id == "fast" || o.category == "model_config")
+        if let speed = configOptions?.first(where: { $0.category == "speed" && $0.options.count >= 2 }) {
+            return speed
+        }
+        return configOptions?.first { o in
+            (o.id == "fast" || (o.category == "model_config" && ["fast", "fast-mode", "speed"].contains(o.id)))
                 && Set(o.options.map(\.value)) == ["on", "off"] && o.options.count == 2
         }
     }
 
-    var isFastMode: Bool { fastOption?.currentValue == "on" }
-    var hasModelSettings: Bool { modelOption != nil || effortOption != nil || fastOption != nil }
+    /// When `fastOption` is a two-way toggle (`off` + one active value such as
+    /// `on` or `fast`), returns that active value. Nil for 3+ speed tiers.
+    var fastToggleValue: String? {
+        guard let f = fastOption, f.options.count == 2,
+              f.options.contains(where: { $0.value == "off" }) else { return nil }
+        return f.options.first(where: { $0.value != "off" })?.value
+    }
+
+    /// Additional on/off `model_config` toggles (such as Claude's Ultracode),
+    /// excluding whatever `fastOption` already owns.
+    var toggleOptions: [SessionConfigOption] {
+        let fastId = fastOption?.id
+        return (configOptions ?? []).filter { o in
+            o.id != fastId && o.category == "model_config"
+                && Set(o.options.map(\.value)) == ["on", "off"] && o.options.count == 2
+        }
+    }
+
+    var isFastMode: Bool { fastOption.map { $0.currentValue != "off" } ?? false }
+    var hasModelSettings: Bool { modelOption != nil || effortOption != nil || fastOption != nil || !toggleOptions.isEmpty }
 }
 
 /// The label of the composer's model button: the model ("Opus 4.5",
@@ -103,7 +124,7 @@ struct ModelSheet: View {
                         }
                     }
                 }
-                if let s = session, s.effortOption != nil || s.fastOption != nil {
+                if let s = session, s.effortOption != nil || s.fastOption != nil || !s.toggleOptions.isEmpty {
                     Section {
                         if let e = s.effortOption {
                             VStack(alignment: .leading, spacing: 10) {
@@ -119,13 +140,50 @@ struct ModelSheet: View {
                             .padding(.vertical, 4)
                         }
                         if let f = s.fastOption {
-                            Toggle("Fast mode", isOn: Binding(
-                                get: { f.currentValue == "on" },
-                                set: { on in set(f, on ? "on" : "off") }
-                            ))
+                            if let onVal = s.fastToggleValue {
+                                let title = f.name.caseInsensitiveCompare("speed") == .orderedSame ? "Fast mode" : f.name
+                                Toggle(title, isOn: Binding(
+                                    get: { f.currentValue != "off" },
+                                    set: { on in set(f, on ? onVal : "off") }
+                                ))
+                            } else {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(f.name)
+                                    Picker(f.name, selection: Binding(
+                                        get: { f.currentValue },
+                                        set: { val in
+                                            guard val != f.currentValue else { return }
+                                            set(f, val)
+                                        }
+                                    )) {
+                                        ForEach(f.options) { opt in
+                                            Text(opt.name).tag(opt.value)
+                                        }
+                                    }
+                                    .pickerStyle(.segmented)
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
+                        ForEach(s.toggleOptions) { toggle in
+                            Toggle(isOn: Binding(
+                                get: { toggle.currentValue == "on" },
+                                set: { on in set(toggle, on ? "on" : "off") }
+                            )) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(toggle.name)
+                                    if let d = toggle.description, !d.isEmpty {
+                                        Text(d)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
                         }
                     } footer: {
-                        if let d = s.fastOption?.description, !d.isEmpty {
+                        if let f = s.fastOption,
+                           let d = (f.options.first(where: { $0.value == f.currentValue })?.description ?? f.description),
+                           !d.isEmpty {
                             Text(d)
                         }
                     }

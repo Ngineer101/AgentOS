@@ -93,6 +93,9 @@
 <p>The one exception is webhook ingress, which the relay seals to the host in memory as it arrives. So the owner of the Cloudflare account the relay runs on, which is you, could see webhook contents and nothing else.</p>
 <p>Configuring or disabling the relay (<code>relay.set</code>), like pairing and revoking devices, requires the local admin capability: paired phones and remote desktops cannot redirect or turn off the host's relay. Release archives installed by <code>install.sh</code> are built locally (never in GitHub Actions) and checked against <code>SHA256SUMS.txt</code> before extraction.</p>
 
+<h2 id="tools-manifest">Updating agent adapters (<code>tools.json</code>)</h2>
+<p>To pick up new models without upgrading <code>agenthostd</code>, <code>agenthostd update-tools</code> fetches a signed manifest (<code>tools.json</code> and <code>tools.json.sig</code>) from <code>https://agentos.minimalizt.dev/tools.json</code>. The host verifies the Ed25519 signature against its compiled-in public key before parsing, enforces a monotonic <code>revision</code> against rollbacks, checks each npm tarball's SHA-512 integrity hash independently, and installs only the allowlisted Claude and Codex adapters with <code>npm install --ignore-scripts --save-exact</code>. <code>@anthropic-ai/sandbox-runtime</code> stays pinned in code and is never updated through <code>tools.json</code>; optional <code>codex.extra_overrides</code> may only disable feature flags (<code>features.&lt;name&gt;=false</code>).</p>
+
 <h2 id="push">Push notifications</h2>
 <p>Notifications go from the host to the relay, which passes them to Apple. Their content is sealed with a key each phone gives the host (ChaCha20-Poly1305) and opened on the phone, so Apple and the relay see only a generic alert. The phone's notification token goes to the relay, never to the host.</p>
 
