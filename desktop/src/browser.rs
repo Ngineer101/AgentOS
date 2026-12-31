@@ -265,6 +265,14 @@ pub struct Browse {
     pub calls: Vec<(&'static str, serde_json::Value)>,
 }
 
+impl Browse {
+    /// Drop cached favicons for browser tabs that are no longer open.
+    pub fn prune_icons(&mut self) {
+        let live: std::collections::HashSet<&str> = self.browsers.values().flat_map(|b| b.tabs.iter().map(|t| t.tab_id.as_str())).collect();
+        self.icons.retain(|id, _| live.contains(id.as_str()));
+    }
+}
+
 /// Your answer about a site the workspace's network rules don't include.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SiteAnswer {

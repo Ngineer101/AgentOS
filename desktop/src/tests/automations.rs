@@ -680,3 +680,96 @@ fn each_session_keeps_its_unsent_message() {
     assert_eq!(app.prompt.text, "");
 }
 
+/// Visiting many sessions keeps only a bounded working set of full transcripts in memory,
+/// unsubscribes evicted ones, ignores late in-flight replies/events for them, and trims
+/// further on idle rest and OS memory warnings.
+#[test]
+fn transcripts_are_bounded_unsubscribed_and_trimmed_at_rest() {
+    let mut app = model::init();
+    let (fake, _from_host, mut to_host) = bridge::Bridge::fake();
+    app.bridge = Some(fake);
+    app.conn = model::Conn::Connected;
+
+    let drain_calls = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<bridge::ToHost>| {
+        let mut out = vec![];
+        while let Ok(msg) = rx.try_recv() {
+            if let bridge::ToHost::Call { method, params, .. } = msg {
+                out.push((method, params));
+            }
+        }
+        out
+    };
+
+    // Open more sessions than TRANSCRIPT_SESSIONS; answer subscribe for each.
+    let total = model::TRANSCRIPT_SESSIONS + 2;
+    for i in 0..total {
+        let sid = format!("ses_{i}");
+        app.open_session(&sid);
+        app.apply(bridge::FromHost::Reply {
+            tag: bridge::Tag::Subscribed(sid.clone()),
+            result: Ok(serde_json::json!({"subscription_id": format!("sub_{i}")})),
+        });
+        app.apply(bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification {
+            jsonrpc: "2.0".into(),
+            method: agenthost_proto::methods::N_EVENT.into(),
+            params: serde_json::json!({
+                "session_id": sid,
+                "seq": 1,
+                "ts": 1000,
+                "type": "prompt",
+                "payload": {"text": "hi"}
+            }),
+        }));
+    }
+    assert_eq!(app.transcripts.len(), model::TRANSCRIPT_SESSIONS);
+    assert!(!app.transcripts.contains_key("ses_0"));
+    assert!(!app.transcripts.contains_key("ses_1"));
+    assert!(!app.subscribed.contains("ses_0"));
+
+    let calls = drain_calls(&mut to_host);
+    assert!(
+        calls.iter().any(|(m, p)| *m == agenthost_proto::methods::EVENTS_UNSUBSCRIBE && p["subscription_id"] == "sub_0"),
+        "evicted session ses_0 must unsubscribe: {calls:?}"
+    );
+    assert!(
+        calls.iter().any(|(m, p)| *m == agenthost_proto::methods::EVENTS_UNSUBSCRIBE && p["subscription_id"] == "sub_1"),
+        "evicted session ses_1 must unsubscribe: {calls:?}"
+    );
+
+    // Late in-flight event and subscribe reply for an evicted session are dropped / unsubscribed.
+    app.apply(bridge::FromHost::Note(agenthost_proto::jsonrpc::Notification {
+        jsonrpc: "2.0".into(),
+        method: agenthost_proto::methods::N_EVENT.into(),
+        params: serde_json::json!({
+            "session_id": "ses_0",
+            "seq": 2,
+            "ts": 1001,
+            "type": "agent.message",
+            "payload": {"text": "stale"}
+        }),
+    }));
+    assert!(!app.transcripts.contains_key("ses_0"), "late event must not resurrect evicted transcript");
+    app.apply(bridge::FromHost::Reply {
+        tag: bridge::Tag::Subscribed("ses_0".into()),
+        result: Ok(serde_json::json!({"subscription_id": "sub_late"})),
+    });
+    let late_calls = drain_calls(&mut to_host);
+    assert!(
+        late_calls.iter().any(|(m, p)| *m == agenthost_proto::methods::EVENTS_UNSUBSCRIBE && p["subscription_id"] == "sub_late"),
+        "late subscribe reply for evicted session must immediately unsubscribe: {late_calls:?}"
+    );
+
+    // Idle rest trims down to TRANSCRIPT_SESSIONS_REST and drops closed-panel browse/runs caches.
+    app.runs.insert("auto_1".into(), vec![]);
+    app.browse.paths.push("src/main.rs".into());
+    app.trim_memory(true, false);
+    assert_eq!(app.transcripts.len(), model::TRANSCRIPT_SESSIONS_REST);
+    assert!(app.runs.is_empty());
+    assert!(app.browse.paths.is_empty());
+
+    // Memory pressure trims down to just the active session.
+    app.trim_memory(true, true);
+    assert_eq!(app.transcripts.len(), 1);
+    assert!(app.transcripts.contains_key(&format!("ses_{}", total - 1)));
+}
+

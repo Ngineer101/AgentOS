@@ -58,7 +58,7 @@ pub(super) fn general(s: &App, t: &Theme) -> El {
     let look = vec![form_row(
         t,
         if t.mac() { "Liquid background" } else { "Liquid Background" },
-        Some("Slow liquid metal, faintly, behind sessions and Home. It rests while the window is behind another or you are away.".into()),
+        Some("Subtle static liquid-metal texture behind sessions and Home.".into()),
         t.switch(liquid, "Liquid background", move |s: &mut App| s.set_liquid(!liquid)).key("liquid-switch"),
     )];
     c = c.child(section(t, "Appearance", Some("On this computer".into()), t.group(look, if t.mac() { 12.0 } else { 0.0 })));

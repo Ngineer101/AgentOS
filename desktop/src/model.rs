@@ -892,6 +892,8 @@ pub struct App {
     pub usage_session_sort: SessionUsageSort,
     pub usage_session_search: TextEdit,
     pub transcripts: HashMap<String, Transcript>,
+    /// Recently opened sessions, newest first, for bounding [`Self::transcripts`].
+    pub transcript_recent: Vec<String>,
     /// Sessions subscribed on the current connection.
     pub subscribed: HashSet<String>,
     pub expanded: HashSet<String>,
@@ -1154,6 +1156,10 @@ pub const SETTLE_AFTER: std::time::Duration = std::time::Duration::from_millis(2
 pub const SETTLE_MOST: std::time::Duration = std::time::Duration::from_secs(4);
 /// How many sessions keep their images loaded: the open one and those looked at before it.
 pub const IMAGE_SESSIONS: usize = 4;
+/// How many visited sessions keep their full event transcript loaded while active.
+pub const TRANSCRIPT_SESSIONS: usize = 5;
+/// How many visited sessions keep their full event transcript loaded once the window rests.
+pub const TRANSCRIPT_SESSIONS_REST: usize = 2;
 /// The least time between two writes of what has been seen (see `App::flush_seen`).
 pub const SEEN_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 pub const GROUP_SHOWN: usize = 8;
@@ -1256,6 +1262,7 @@ pub fn init() -> App {
         usage_session_sort: SessionUsageSort::Tokens,
         usage_session_search: TextEdit::new(""),
         transcripts: HashMap::new(),
+        transcript_recent: vec![],
         subscribed: HashSet::new(),
         expanded: HashSet::new(),
         prompt: TextEdit::new(""),
@@ -2704,6 +2711,7 @@ impl App {
         self.browsers_reset();
         self.suggestions.clear();
         self.transcripts.clear();
+        self.transcript_recent.clear();
         self.subscribed.clear();
         self.sub_ids.clear();
         self.behind.clear();
@@ -3050,10 +3058,17 @@ impl App {
             self.cancel_edit_prompt();
         }
         self.swap_draft(id);
+        let prev_session = match &self.screen {
+            Screen::Session(prev) if prev != id => Some(prev.clone()),
+            _ => None,
+        };
         if self.screen != Screen::Session(id.to_string()) {
             self.opened_at = Some(std::time::Instant::now());
         }
         self.screen = Screen::Session(id.to_string());
+        if let Some(prev) = prev_session {
+            self.touch_transcript(&prev);
+        }
         self.prompt.focused = true;
         self.prompt_focus_wanted = true;
         if self.agent_open.as_ref().is_some_and(|(s, _)| s != id) {
@@ -3065,6 +3080,8 @@ impl App {
             self.panel_tab = PanelTab::Browser;
         }
         self.ensure_subscribed(id);
+        self.touch_transcript(id);
+        self.trim_transcripts(TRANSCRIPT_SESSIONS);
         self.cancel_review_comment();
         self.files_sync();
         self.load_review_pins(id);
@@ -3167,6 +3184,115 @@ impl App {
         let after = self.transcripts.get(id).map(|t| t.last_seq).unwrap_or(0);
         self.subscribed.insert(id.to_string());
         self.call(Tag::Subscribed(id.into()), m::EVENTS_SUBSCRIBE, json!({"session_id": id, "after_seq": after}));
+    }
+
+    fn touch_transcript(&mut self, id: &str) {
+        self.transcript_recent.retain(|s| s != id);
+        self.transcript_recent.insert(0, id.to_string());
+    }
+
+    /// Evict full event transcripts (and unsubscribe their live event streams) beyond the
+    /// `keep` most recently visited sessions. Only runs while connected so offline/demo
+    /// state that cannot be reloaded from a host is preserved.
+    pub fn trim_transcripts(&mut self, keep: usize) {
+        if self.conn != Conn::Connected {
+            return;
+        }
+        let mut keep_set: HashSet<String> = HashSet::new();
+        if let Screen::Session(id) = &self.screen {
+            keep_set.insert(id.clone());
+        }
+        if let Some((sid, _)) = &self.agent_open {
+            keep_set.insert(sid.clone());
+        }
+        if let Some(ep) = &self.editing_prompt {
+            keep_set.insert(ep.session_id.clone());
+        }
+        for (id, tr) in &self.transcripts {
+            if !tr.pending.is_empty() {
+                keep_set.insert(id.clone());
+            }
+        }
+        for id in &self.transcript_recent {
+            if keep_set.len() >= keep {
+                break;
+            }
+            keep_set.insert(id.clone());
+        }
+        // Preserve any pre-populated transcripts/subscriptions (e.g. demo scenes) when
+        // the total count is still within the budget.
+        if keep_set.len() < keep {
+            let mut rest: Vec<&String> = self.transcripts.keys().chain(self.subscribed.iter()).filter(|id| !keep_set.contains(id.as_str())).collect();
+            rest.sort();
+            rest.dedup();
+            for id in rest {
+                if keep_set.len() >= keep {
+                    break;
+                }
+                keep_set.insert(id.clone());
+            }
+        }
+        let evict: Vec<String> = self
+            .transcripts
+            .keys()
+            .chain(self.subscribed.iter())
+            .filter(|id| !keep_set.contains(id.as_str()))
+            .cloned()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        for id in evict {
+            self.transcripts.remove(&id);
+            self.behind.remove(&id);
+            self.subscribed.remove(&id);
+            if let Some(sub) = self.sub_ids.remove(&id) {
+                self.call(Tag::Quiet, m::EVENTS_UNSUBSCRIBE, json!({"subscription_id": sub}));
+            }
+        }
+        self.transcript_recent.retain(|id| keep_set.contains(id));
+    }
+
+    /// Reclaim non-visible caches during Rune's periodic active trim, idle rest, or OS
+    /// memory pressure. Everything dropped here is transparently reloaded on revisit.
+    pub fn trim_memory(&mut self, rest: bool, pressure: bool) {
+        if self.conn != Conn::Connected {
+            return;
+        }
+        let keep_tr = if pressure {
+            1
+        } else if rest {
+            TRANSCRIPT_SESSIONS_REST
+        } else {
+            TRANSCRIPT_SESSIONS
+        };
+        self.trim_transcripts(keep_tr);
+
+        if self.settings != Some(Tab::Usage) {
+            self.usage = None;
+            self.usage_session_detail = None;
+        }
+        if self.screen != Screen::Automations {
+            self.runs.clear();
+        }
+        if rest || pressure {
+            let browsing = self.panel_shown().is_some_and(|t| matches!(t, PanelTab::Changes | PanelTab::Files));
+            if !browsing {
+                self.browse = crate::files::FilesState::default();
+            }
+            // Drop cached favicons for browser tabs that no longer exist.
+            self.web.prune_icons();
+        }
+        if pressure {
+            let active = match &self.screen {
+                Screen::Session(id) => Some(id.as_str()),
+                _ => None,
+            };
+            self.images_recent.retain(|(sid, _)| Some(sid.as_str()) == active);
+            let keep_imgs: HashSet<&String> = self.images_recent.iter().flat_map(|(_, w)| w).collect();
+            self.images.retain(|k, _| keep_imgs.contains(k));
+            self.images_scan = None;
+            self.review_pins.retain(|sid, _| Some(sid.as_str()) == active);
+        }
     }
 
     /// A session by id: a listed one, else an archived one.
@@ -4433,7 +4559,12 @@ impl App {
                 }
                 (Tag::Subscribed(id), Ok(v)) => {
                     if let Some(sub) = v["subscription_id"].as_str() {
-                        self.sub_ids.insert(id, sub.to_string());
+                        if self.subscribed.contains(&id) {
+                            self.sub_ids.insert(id, sub.to_string());
+                        } else {
+                            // Evicted before the subscribe reply returned: unsubscribe immediately.
+                            self.call(Tag::Quiet, m::EVENTS_UNSUBSCRIBE, json!({"subscription_id": sub}));
+                        }
                     }
                 }
                 (Tag::Builtins, Ok(v)) => self.builtins = parse(v).unwrap_or_default(),
@@ -5425,6 +5556,9 @@ impl App {
         match n.method.as_str() {
             m::N_EVENT => {
                 let Some(e) = parse::<Event>(n.params) else { return };
+                if self.conn == Conn::Connected && !self.subscribed.contains(&e.session_id) && !self.transcripts.contains_key(&e.session_id) {
+                    return;
+                }
                 let kind = e.kind;
                 let t = self.transcripts.entry(e.session_id.clone()).or_default();
                 if e.seq <= t.last_seq {
@@ -5455,6 +5589,9 @@ impl App {
             }
             m::N_SESSION_DELTA => {
                 if let Some(d) = parse::<SessionDelta>(n.params) {
+                    if self.conn == Conn::Connected && !self.subscribed.contains(&d.session_id) && !self.transcripts.contains_key(&d.session_id) {
+                        return;
+                    }
                     match (d.kind, d.side_id) {
                         (EventType::AgentMessage, _) => self.transcripts.entry(d.session_id).or_default().live.push_str(&d.text),
                         (EventType::SideMessage, Some(sid)) => self.transcripts.entry(d.session_id).or_default().side_live.entry(sid).or_default().push_str(&d.text),

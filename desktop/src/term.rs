@@ -201,7 +201,8 @@ impl Emu {
     pub fn new(cols: u16, rows: u16) -> Emu {
         let events = Listener::default();
         let (cols, rows) = (cols.max(2), rows.max(1));
-        let term = Term::new(Config::default(), &Size { cols, rows }, events.clone());
+        let cfg = Config { scrolling_history: 3000, ..Config::default() };
+        let term = Term::new(cfg, &Size { cols, rows }, events.clone());
         Emu { term, parser: Processor::new(), events, cols, rows, title: None, version: 0, cache: RefCell::default() }
     }
 

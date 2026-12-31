@@ -1633,10 +1633,8 @@ fn the_liquid_background_lies_under_sessions_and_home() {
         ui.frame(0.016);
         ui
     };
-    // The slot's record, as the compositor finds it: rect in device pixels over their scale.
-    let slot = |ui: &rune::Runtime<model::App>| {
-        ui.instances.iter().find(|i| i.params[1] == rune::render::KIND_EFFECT && i.border[0] as u32 == crate::liquid::MARK).map(|i| i.rect.map(|v| v / i.params[3]))
-    };
+    // The static liquid texture fills the main pane behind Home and sessions.
+    let slot = |ui: &rune::Runtime<model::App>| ui.elements().into_iter().find(|e| e.key.as_deref() == Some("liquid")).map(|e| e.rect);
     for look in [Look::Mac, Look::Gnome] {
         for scene in ["session", "home-numbers", "home", "offline-home"] {
             let ui = open(scene, look);

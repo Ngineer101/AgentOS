@@ -790,14 +790,49 @@ fn browser_io(client: Arc<Client>) -> mpsc::UnboundedSender<BrowserCmd> {
 /// The newest `browser.frame` waiting for the decoder; a newer one replaces it unseen.
 #[derive(Default)]
 struct FrameSlot {
-    next: Mutex<Option<Value>>,
+    state: Mutex<(Option<Value>, bool)>,
     ready: std::sync::Condvar,
 }
 
 impl FrameSlot {
     fn offer(&self, v: Value) {
-        *self.next.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.0 = Some(v);
         self.ready.notify_one();
+    }
+
+    fn close(&self) {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.1 = true;
+        self.ready.notify_one();
+    }
+}
+
+/// Spawns the `browser-frames` decoder thread lazily on the first incoming frame so remote
+/// clients (where the browser panel is disabled) and sessions that never open the browser
+/// pay zero extra OS threads.
+struct LazyFrameDecoder {
+    shown: crate::browser::Shown,
+    acks: mpsc::UnboundedSender<ToHost>,
+    slot: Option<Arc<FrameSlot>>,
+}
+
+impl LazyFrameDecoder {
+    fn new(shown: crate::browser::Shown, acks: mpsc::UnboundedSender<ToHost>) -> Self {
+        Self { shown, acks, slot: None }
+    }
+
+    fn offer(&mut self, v: Value) {
+        let slot = self.slot.get_or_insert_with(|| frame_decoder(self.shown.clone(), self.acks.clone()));
+        slot.offer(v);
+    }
+}
+
+impl Drop for LazyFrameDecoder {
+    fn drop(&mut self) {
+        if let Some(slot) = &self.slot {
+            slot.close();
+        }
     }
 }
 
@@ -811,11 +846,14 @@ fn frame_decoder(shown: crate::browser::Shown, acks: mpsc::UnboundedSender<ToHos
         .name("browser-frames".into())
         .spawn(move || loop {
             let v = {
-                let mut g = s.next.lock().unwrap_or_else(|e| e.into_inner());
-                while g.is_none() {
+                let mut g = s.state.lock().unwrap_or_else(|e| e.into_inner());
+                while g.0.is_none() && !g.1 {
                     g = s.ready.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
-                g.take().unwrap()
+                match g.0.take() {
+                    Some(v) => v,
+                    None => return,
+                }
             };
             let Ok(f) = serde_json::from_value::<agenthost_proto::BrowserFrame>(v) else { continue };
             if shown.tab().as_deref() == Some(f.tab_id.as_str()) {
@@ -852,11 +890,11 @@ pub fn start_with_socket(socket: PathBuf, waker: rune::Waker, shown: crate::brow
 fn start_inner(socket: PathBuf, check_remote: bool, waker: rune::Waker, shown: crate::browser::Shown) -> Bridge {
     let (tx, cmd_rx) = mpsc::unbounded_channel::<ToHost>();
     let (out_tx, rx) = std_mpsc::channel::<FromHost>();
-    let frames = frame_decoder(shown, tx.clone());
+    let mut frames = LazyFrameDecoder::new(shown, tx.clone());
     std::thread::Builder::new()
         .name("agenthost-bridge".into())
         .spawn(move || {
-            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
             rt.block_on(async move {
                 let send = |m: FromHost| {
                     let _ = out_tx.send(m);

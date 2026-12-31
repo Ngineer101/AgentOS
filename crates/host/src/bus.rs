@@ -61,7 +61,7 @@ impl Default for Bus {
 
 impl Bus {
     pub fn new() -> Self {
-        let (tx, _) = broadcast::channel(4096);
+        let (tx, _) = broadcast::channel(512);
         Self { tx }
     }
     pub fn publish(&self, msg: BusMsg) {

@@ -37,7 +37,13 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 /// A browser nobody watched or used for this long is stopped.
-pub const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
+pub const IDLE_STOP: Duration = Duration::from_secs(3 * 60);
+/// A browser with no open tabs left is stopped after this grace period.
+pub const EMPTY_STOP: Duration = Duration::from_secs(30);
+/// Maximum concurrent headless workspace browsers kept alive at once; when another
+/// workspace needs a browser, the least-recently-used unwatched instance is stopped
+/// cleanly (its cookies and sign-ins stay on disk in its profile directory).
+pub const MAX_CONCURRENT_BROWSERS: usize = 2;
 /// Lines of the browser's stderr kept to explain a failed start.
 const STDERR_KEPT: usize = 30;
 /// Messages kept per tab for `browser_console`.
@@ -179,7 +185,8 @@ pub fn browser_args(profile: &Path, proxy_port: u16) -> Vec<String> {
         "--disable-sync",
         "--disable-domain-reliability",
         "--disable-default-apps",
-        "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,InterestFeedContentSuggestions",
+        "--disable-extensions",
+        "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,InterestFeedContentSuggestions,BackForwardCache",
         "--no-pings",
         "--metrics-recording-only",
         "--mute-audio",
@@ -829,6 +836,7 @@ impl Browsers {
         if self.ctx.store.workspace_get(workspace_id).map_err(|e| RpcError::internal(e.to_string()))?.is_none() {
             return Err(RpcError::not_found("no such workspace"));
         }
+        self.evict_for_capacity(workspace_id).await;
         match self.launch(workspace_id).await {
             Ok(i) => {
                 self.errors.lock().unwrap().remove(workspace_id);
@@ -935,20 +943,56 @@ impl Browsers {
         let (me, weak) = (self.me.clone(), Arc::downgrade(&inst));
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                tokio::time::sleep(Duration::from_secs(15)).await;
                 let (Some(b), Some(i)) = (me.upgrade(), weak.upgrade()) else { return };
                 if !i.alive.load(Ordering::Relaxed) {
                     return;
                 }
-                let watched = i.st.lock().unwrap().tabs.iter().any(|t| t.rec.is_some() || t.viewers.iter().any(|v| !v.gone.load(Ordering::Relaxed)));
-                if !watched && i.used.lock().unwrap().elapsed() > IDLE_STOP {
-                    tracing::info!(workspace_id = %i.workspace_id, "browser idle, stopping");
+                let (watched, empty) = {
+                    let st = i.st.lock().unwrap();
+                    let watched = st.tabs.iter().any(|t| t.rec.is_some() || t.viewers.iter().any(|v| !v.gone.load(Ordering::Relaxed)));
+                    (watched, st.tabs.is_empty())
+                };
+                let limit = if empty { EMPTY_STOP } else { IDLE_STOP };
+                if !watched && i.used.lock().unwrap().elapsed() > limit {
+                    tracing::info!(workspace_id = %i.workspace_id, empty, "browser idle, stopping");
                     b.quit(&i).await;
                     return;
                 }
             }
         });
         Ok(inst)
+    }
+
+    /// Keep live headless browsers within [`MAX_CONCURRENT_BROWSERS`] by cleanly stopping
+    /// the least-recently-used unwatched instance (preferring ones with zero open tabs).
+    async fn evict_for_capacity(&self, incoming_workspace: &str) {
+        loop {
+            let victim = {
+                let running = self.running.lock().unwrap();
+                if running.len() < MAX_CONCURRENT_BROWSERS {
+                    None
+                } else {
+                    let candidates: Vec<(String, bool, bool, Instant)> = running
+                        .iter()
+                        .filter(|(ws, _)| ws.as_str() != incoming_workspace)
+                        .map(|(ws, inst)| {
+                            let (watched, empty) = {
+                                let st = inst.st.lock().unwrap();
+                                let watched = st.tabs.iter().any(|t| t.rec.is_some() || t.viewers.iter().any(|v| !v.gone.load(Ordering::Relaxed)));
+                                (watched, st.tabs.is_empty())
+                            };
+                            let used = *inst.used.lock().unwrap();
+                            (ws.clone(), watched, empty, used)
+                        })
+                        .collect();
+                    pick_eviction_victim(&candidates).and_then(|ws| running.get(ws).cloned())
+                }
+            };
+            let Some(v) = victim else { break };
+            tracing::info!(workspace_id = %v.workspace_id, "browser concurrency limit reached, stopping least recently used browser");
+            self.quit(&v).await;
+        }
     }
 
     /// Open the workspace's browser as a window on this computer's screen (see
@@ -1454,6 +1498,17 @@ fn clamp_scale(k: Option<f32>) -> f32 {
     k.filter(|k| k.is_finite()).map_or(1.0, |k| k.clamp(1.0, BROWSER_MAX_SCALE))
 }
 
+/// Choose which running workspace browser to stop when at [`MAX_CONCURRENT_BROWSERS`].
+/// Never picks a watched/recorded browser; prefers browsers with zero open tabs, then
+/// the oldest `used` timestamp.
+fn pick_eviction_victim(candidates: &[(String, bool, bool, Instant)]) -> Option<&str> {
+    candidates
+        .iter()
+        .filter(|(_, watched, _, _)| !*watched)
+        .min_by_key(|(_, _, empty, used)| (!*empty, *used))
+        .map(|(ws, _, _, _)| ws.as_str())
+}
+
 /// Wait for a moving page to be still, then ask for exact pictures again. Asking makes the
 /// browser send one, so the last thing shown of a page at rest is exact.
 async fn calm(inst: Weak<Instance>, tab_id: String) {
@@ -1814,8 +1869,34 @@ mod tests {
         // Loopback too: Chromium skips the proxy for localhost unless told.
         assert!(a.contains(&"--proxy-bypass-list=<-loopback>".to_string()));
         assert!(a.contains(&"--user-data-dir=/data/browser/ws_1".to_string()));
+        assert!(a.contains(&"--disable-extensions".to_string()));
+        assert!(a.iter().any(|x| x.starts_with("--disable-features=") && x.contains("BackForwardCache")));
         assert!(!a.iter().any(|x| x.starts_with("--remote-debugging-port")));
         assert!(!a.iter().any(|x| x == "--no-sandbox"));
+    }
+
+    #[test]
+    fn eviction_prefers_unwatched_empty_then_oldest() {
+        let now = Instant::now();
+        let old = now - Duration::from_secs(120);
+        let mid = now - Duration::from_secs(60);
+        let recent = now - Duration::from_secs(10);
+
+        // Watched browsers are never evicted.
+        let all_watched = vec![("ws_1".into(), true, true, old), ("ws_2".into(), true, false, recent)];
+        assert_eq!(pick_eviction_victim(&all_watched), None);
+
+        // Empty unwatched browser beats an older non-empty browser.
+        let mix = vec![("ws_active".into(), false, false, old), ("ws_empty".into(), false, true, recent)];
+        assert_eq!(pick_eviction_victim(&mix), Some("ws_empty"));
+
+        // Among non-empty unwatched browsers, oldest wins and watched is skipped.
+        let non_empty = vec![
+            ("ws_watched".into(), true, false, old),
+            ("ws_older".into(), false, false, mid),
+            ("ws_newer".into(), false, false, recent),
+        ];
+        assert_eq!(pick_eviction_victim(&non_empty), Some("ws_older"));
     }
 
     #[test]

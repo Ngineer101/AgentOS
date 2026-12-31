@@ -169,6 +169,21 @@ fn on_popup_menu(s: &mut App, req: rune::PopupMenuRequest, _: &mut Tx) {
     s.popup_menu = Some(req);
 }
 
+fn on_active_trim(s: &mut App, _: &mut Tx) -> bool {
+    s.trim_memory(false, false);
+    false
+}
+
+fn on_rest(s: &mut App, _: &mut Tx) -> bool {
+    s.trim_memory(true, false);
+    false
+}
+
+fn on_memory_warning(s: &mut App, _: &mut Tx) -> bool {
+    s.trim_memory(true, true);
+    false
+}
+
 #[cfg(test)]
 fn setup_offline(s: &mut App, waker: Waker) {
     s.image_cache = Some(rune::ImageCache::new(waker));
@@ -206,11 +221,12 @@ fn build_app(setup_fn: fn(&mut App, Waker)) -> rune::App<App> {
         ..AppSpec::new("AgentOS", (1280.0, 800.0), model::init, view::view)
     })
     .chrome(chrome)
-    // Draws the liquid background where a screen has it; every other frame is Rune's own.
-    .compositor(liquid::Liquid::default())
     .on_modifiers(on_modifiers)
     .on_focus(on_focus)
     .on_popup_menu(on_popup_menu)
+    .on_active_trim(on_active_trim)
+    .on_rest(on_rest)
+    .on_memory_warning(on_memory_warning)
     .standard_menus();
     if look.mac() {
         for item in commands::menu_bar() {
