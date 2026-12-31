@@ -187,54 +187,64 @@ private struct SessionScreen: View {
         return "\(label) · \(detail)"
     }
 
-    /// The title menu: full session title, what the session runs as and where,
-    /// then Copy Branch Name and Rename Session….
+    @ViewBuilder
+    private func sessionInfoItems(_ s: SessionInfo) -> some View {
+        let who = model.agentAndLogin(s)
+        let quick = model.isQuickTasks(s.workspaceId)
+        Button {} label: {
+            Text(who.agent)
+            Text(who.login.map { "\($0) login" } ?? "Default login")
+        }
+        Button {} label: {
+            Text(quick ? "Quick task" : model.workspaceName(s.workspaceId))
+            Text(quick ? "A fresh folder of its own" : abbreviatedPath(model.workspace(s.workspaceId)?.path ?? ""))
+        }
+        if let branch = s.branch {
+            Button {} label: {
+                Text(branch)
+                Text("Own worktree")
+                Image(systemName: "arrow.triangle.branch")
+            }
+        }
+        if let origin = s.forkedFrom {
+            Button {
+                model.openSessionRequest = origin.sessionId
+            } label: {
+                Text("Forked from \(origin.title ?? "previous session")")
+                Text("Open original session")
+                Image(systemName: "arrow.triangle.branch")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sessionDetailActions(_ s: SessionInfo) -> some View {
+        if let branch = s.branch {
+            Button {
+                UIPasteboard.general.string = branch
+            } label: {
+                Label("Copy Branch Name", systemImage: "doc.on.doc")
+            }
+        }
+        Button {
+            startRename()
+        } label: {
+            Label("Rename Session…", systemImage: "pencil")
+        }
+        // Archived sessions are read only here.
+        .disabled(isArchived || !model.link.isOnline)
+    }
+
+    /// The title menu (iOS 17–25): full session title, what the session runs
+    /// as and where, then Copy Branch Name and Rename Session….
     @ViewBuilder
     private var titleMenu: some View {
         if let s = session {
-            let who = model.agentAndLogin(s)
-            let quick = model.isQuickTasks(s.workspaceId)
             Section(title) {
-                Button {} label: {
-                    Text(who.agent)
-                    Text(who.login.map { "\($0) login" } ?? "Default login")
-                }
-                Button {} label: {
-                    Text(quick ? "Quick task" : model.workspaceName(s.workspaceId))
-                    Text(quick ? "A fresh folder of its own" : abbreviatedPath(model.workspace(s.workspaceId)?.path ?? ""))
-                }
-                if let branch = s.branch {
-                    Button {} label: {
-                        Text(branch)
-                        Text("Own worktree")
-                        Image(systemName: "arrow.triangle.branch")
-                    }
-                }
-                if let origin = s.forkedFrom {
-                    Button {
-                        model.openSessionRequest = origin.sessionId
-                    } label: {
-                        Text("Forked from \(origin.title ?? "previous session")")
-                        Text("Open original session")
-                        Image(systemName: "arrow.triangle.branch")
-                    }
-                }
+                sessionInfoItems(s)
             }
             Section {
-                if let branch = s.branch {
-                    Button {
-                        UIPasteboard.general.string = branch
-                    } label: {
-                        Label("Copy Branch Name", systemImage: "doc.on.doc")
-                    }
-                }
-                Button {
-                    startRename()
-                } label: {
-                    Label("Rename Session…", systemImage: "pencil")
-                }
-                // Archived sessions are read only here.
-                .disabled(isArchived || !model.link.isOnline)
+                sessionDetailActions(s)
             }
         }
     }
@@ -332,11 +342,7 @@ private struct SessionScreen: View {
                         }
                         showSides = true
                     } label: {
-                        if #available(iOS 26, *) {
-                            Label("Side questions", systemImage: "bubble.left.and.text.bubble.right")
-                        } else {
-                            ToolbarIcon(systemName: "bubble.left.and.text.bubble.right")
-                        }
+                        ToolbarIcon(systemName: "bubble.left.and.text.bubble.right")
                     }
                     .accessibilityLabel("Side questions")
                     .accessibilityValue("\(sides.count)")
@@ -361,28 +367,30 @@ private struct SessionScreen: View {
                     .accessibilityValue(queuedReviewCount > 0 ? "\(queuedReviewCount) queued comments" : "")
                 }
             }
-            if #available(iOS 26, *) {
-                // On iOS 26+ `.toolbarTitleMenu` enables UIKit's native overflow
-                // menu (`…`). Placing session actions in `.secondaryAction` puts
-                // them directly at the top level of that single system menu
-                // instead of nesting a custom `Menu` inside the overflow menu.
-                ToolbarItemGroup(placement: .secondaryAction) {
-                    stopTurnButton
-                }
-                ToolbarItemGroup(placement: .secondaryAction) {
-                    sessionLifecycleButtons
-                }
-            } else {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        stopTurnButton
-                        Divider()
-                        sessionLifecycleButtons
-                    } label: {
-                        ToolbarIcon(systemName: "ellipsis")
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if #available(iOS 26, *) {
+                        if let s = session {
+                            Section(title) {
+                                Menu {
+                                    sessionInfoItems(s)
+                                } label: {
+                                    Label("Session Info", systemImage: "info.circle")
+                                }
+                                sessionDetailActions(s)
+                            }
+                        }
                     }
-                    .accessibilityLabel("Session actions")
+                    Section {
+                        stopTurnButton
+                    }
+                    Section {
+                        sessionLifecycleButtons
+                    }
+                } label: {
+                    ToolbarIcon(systemName: "ellipsis")
                 }
+                .accessibilityLabel("Session actions")
             }
         }
         .archiveFlow($archiving) { dismiss() }
@@ -1322,11 +1330,12 @@ private struct EditConfirmState {
 // MARK: - Title bar
 
 extension View {
-    /// The session's title with a menu behind it and a styled subtitle.
-    /// On iOS 26+, uses the native inline title, `.toolbarTitleMenu`, and
-    /// `ToolbarItem(placement: .subtitle)` so the system navigation bar
-    /// handles alignment, truncation, and Liquid Glass spacing between the
-    /// back button and trailing controls. Falls back to a width-capped
+    /// The session's title and styled subtitle in the navigation bar.
+    /// On iOS 26+, uses the native inline `.navigationTitle`,
+    /// `.navigationSubtitle`, and `ToolbarItem(placement: .subtitle)` so the
+    /// system navigation bar handles alignment, truncation, and Liquid Glass
+    /// spacing between the back button and trailing controls without triggering
+    /// `.toolbarTitleMenu`'s overflow collapsing. Falls back to a width-capped
     /// principal `Menu` on iOS 17–25.
     @ViewBuilder
     func sessionTitleBar<M: View>(
@@ -1335,13 +1344,9 @@ extension View {
         plainSubtitle: String,
         @ViewBuilder menu: () -> M
     ) -> some View {
-        let content = menu()
         if #available(iOS 26, *) {
             navigationTitle(title)
                 .navigationSubtitle(plainSubtitle)
-                .toolbarTitleMenu {
-                    content
-                }
                 .toolbar {
                     if let subtitle {
                         ToolbarItem(placement: .subtitle) {
@@ -1354,6 +1359,7 @@ extension View {
                     }
                 }
         } else {
+            let content = menu()
             navigationTitle(title)
                 .toolbar {
                     SessionTitleItem(title: title, subtitle: subtitle, menu: content)
