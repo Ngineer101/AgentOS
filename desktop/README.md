@@ -1,7 +1,7 @@
 # AgentOS desktop
 
 The full control surface, built with [Rune](https://github.com/anomalyco/rune)
-(pinned to upstream `dev` rev `ee711cf7`). It runs on the same machine as the
+(pinned to upstream `dev` rev `3674cbcb`). It runs on the same machine as the
 host and talks
 to it over the Unix socket; if no host is running it starts `agenthostd run`.
 It can also pair with a host on another machine and reach it through the

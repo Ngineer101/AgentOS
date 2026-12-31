@@ -24,7 +24,7 @@ agenthost-updater = { path = "../crates/updater" }
 # Opt in to only the features the desktop app uses so release builds omit AVFoundation/CoreMedia
 # (`macos-media`), runtime WGSL compilation (precompiled shaders cover all built-in passes),
 # devtools, headless snapshot tooling, spellcheck/hunspell, and unused image/web backends.
-rune = { git = "https://github.com/anomalyco/rune", rev = "ee711cf77b06be23ffe9c63a3d0b4bc91f2eb4fe", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "3674cbcb7345e023666912aa901a640cc7826ddd", default-features = false, features = [
     "a11y-tree",
     "aat",
     "accessibility",
@@ -56,7 +56,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "ee711cf77b06be23ffe9c
     "webp",
     "x11",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ee711cf77b06be23ffe9c63a3d0b4bc91f2eb4fe", default-features = false, features = ["markdown", "syntax", "menu"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3674cbcb7345e023666912aa901a640cc7826ddd", default-features = false, features = ["markdown", "syntax", "menu"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "io-util", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -78,7 +78,7 @@ cpal = "0.16"
 
 [dev-dependencies]
 agenthost-host = { path = "../crates/host" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "ee711cf77b06be23ffe9c63a3d0b4bc91f2eb4fe", default-features = false, features = ["headless"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "3674cbcb7345e023666912aa901a640cc7826ddd", default-features = false, features = ["headless"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 tempfile = "3"
 # The host's test MCP server (crates/host/tests/common/mcp_server.rs), for approvals.
