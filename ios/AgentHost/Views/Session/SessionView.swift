@@ -175,14 +175,26 @@ private struct SessionScreen: View {
         return dot + Text(" \(label) · ") + detail
     }
 
-    /// The title menu: what the session runs as and where, then Copy
-    /// Branch Name and Rename Session….
+    /// Plain-text version of `subtitle` for `.navigationSubtitle` on iOS 26+
+    /// (accessibility and system bar sizing while `ToolbarItem(placement: .subtitle)`
+    /// renders the styled status dot and branch glyph).
+    private var plainSubtitle: String {
+        guard let s = session else { return "" }
+        let status = SessionStatus(state: s.state)
+        let label = s.isArchived ? "Archived" : status.label
+        let detail = s.shortBranch ?? model.agentLoginLabel(s)
+        if status == .yourTurn && !s.isArchived { return detail }
+        return "\(label) · \(detail)"
+    }
+
+    /// The title menu: full session title, what the session runs as and where,
+    /// then Copy Branch Name and Rename Session….
     @ViewBuilder
     private var titleMenu: some View {
         if let s = session {
             let who = model.agentAndLogin(s)
             let quick = model.isQuickTasks(s.workspaceId)
-            Section {
+            Section(title) {
                 Button {} label: {
                     Text(who.agent)
                     Text(who.login.map { "\($0) login" } ?? "Default login")
@@ -245,7 +257,7 @@ private struct SessionScreen: View {
         transcriptScroller
         .background(Color.black)
         .navigationBarTitleDisplayMode(.inline)
-        .sessionTitleBar(title, subtitle: subtitle) { titleMenu }
+        .sessionTitleBar(title, subtitle: subtitle, plainSubtitle: plainSubtitle) { titleMenu }
         .toolbar {
             if !sides.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -1283,35 +1295,54 @@ private struct EditConfirmState {
 // MARK: - Title bar
 
 extension View {
-    /// The session's title with a menu behind it (a small chevron by the
-    /// title) and a styled subtitle. A principal `Menu` rather than the
-    /// system title menu and `navigationSubtitle`, which drop the
-    /// subtitle's coloured status dot and branch glyph.
-    func sessionTitleBar<M: View>(_ title: String, subtitle: Text?, @ViewBuilder menu: () -> M) -> some View {
+    /// The session's title with a menu behind it and a styled subtitle.
+    /// On iOS 26+, uses the native inline title, `.toolbarTitleMenu`, and
+    /// `ToolbarItem(placement: .subtitle)` so the system navigation bar
+    /// handles alignment, truncation, and Liquid Glass spacing between the
+    /// back button and trailing controls. Falls back to a width-capped
+    /// principal `Menu` on iOS 17–25.
+    @ViewBuilder
+    func sessionTitleBar<M: View>(
+        _ title: String,
+        subtitle: Text?,
+        plainSubtitle: String,
+        @ViewBuilder menu: () -> M
+    ) -> some View {
         let content = menu()
-        return navigationTitle(title)
-            .toolbar {
-                SessionTitleItem(title: title, subtitle: subtitle, menu: content)
-            }
+        if #available(iOS 26, *) {
+            navigationTitle(title)
+                .navigationSubtitle(plainSubtitle)
+                .toolbarTitleMenu {
+                    content
+                }
+                .toolbar {
+                    if let subtitle {
+                        ToolbarItem(placement: .subtitle) {
+                            subtitle
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                }
+        } else {
+            navigationTitle(title)
+                .toolbar {
+                    SessionTitleItem(title: title, subtitle: subtitle, menu: content)
+                }
+        }
     }
 }
 
-/// The principal toolbar item of `sessionTitleBar`, without the glass
-/// capsule iOS 26 would put behind it.
+/// The principal toolbar item of `sessionTitleBar` on iOS 17–25, before
+/// native inline navigation subtitles and `ToolbarItem(placement: .subtitle)`.
 struct SessionTitleItem<M: View>: ToolbarContent {
     let title: String
     let subtitle: Text?
     let menu: M
 
     var body: some ToolbarContent {
-        if #available(iOS 26, *) {
-            item.sharedBackgroundVisibility(.hidden)
-        } else {
-            item
-        }
-    }
-
-    private var item: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             Menu {
                 menu
@@ -1336,6 +1367,8 @@ struct SessionTitleItem<M: View>: ToolbarContent {
                 }
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 8)
+                .frame(maxWidth: 200)
+                .clipped()
                 .contentShape(Rectangle())
             }
             .accessibilityHint("Shows the session's details")
