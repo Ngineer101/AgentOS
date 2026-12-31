@@ -208,7 +208,7 @@ fn skill_detail(s: &App, k: &Skill, t: &Theme, l: Lay) -> El {
         };
         places.push(check_row(t, if approved { box_el.key(format!("{}-in-{}", k.skill_id, w.workspace_id)) } else { box_el }, name, String::new()));
     }
-    let every = form_row(t, "In every workspace", None, if approved { sw.key(format!("{}-everywhere", k.skill_id)) } else { sw });
+    let every = form_row(t, "In every workspace", Some("Always on everywhere; turn off to choose per workspace.".into()), if approved { sw.key(format!("{}-everywhere", k.skill_id)) } else { sw });
     let mut on_in = vec![every];
     if !places.is_empty() {
         on_in.push(col().w_full().py(3.0).children(places));
@@ -236,7 +236,7 @@ fn skill_detail(s: &App, k: &Skill, t: &Theme, l: Lay) -> El {
     }
     side = side.child(el().h(4.0)).child(footnote(
         t,
-        "Skills in ~/.agents/skills (where npx skills add puts them), ~/.claude/skills and ~/.codex/skills are listed. None reaches a session until you approve it, and then as the copy taken when you did. Claude Code and Codex sessions get them; each workspace also has its project's own.",
+        "Skills in ~/.agents/skills (where npx skills add puts them), ~/.claude/skills and ~/.codex/skills are listed. None reaches a session until you approve it, and then as the copy taken when you did. Approved skills are on by default for all workspaces (including new ones); Claude Code and Codex sessions get them, along with each project's own.",
     ));
     col().key(format!("skill-{}", k.skill_id)).w_full().child(two_col(t, l, main, side))
 }

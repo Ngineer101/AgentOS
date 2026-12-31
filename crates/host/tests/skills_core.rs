@@ -127,13 +127,9 @@ fn a_skill_you_installed_reaches_no_session_until_you_approve_it_and_turn_it_on(
     // Agents the host gives no skills to can't read them either.
     assert_eq!(f.session(AgentKind::Opencode).deny_read, vec![f.home.join(".agents/skills")]);
 
-    // A workspace can't turn on what isn't approved.
+    // Approving enables the skill in existing workspaces by default.
     assert_eq!(f.approve("agents:seo").state, SkillState::Approved);
-    // Approved, and on nowhere yet.
-    assert!(f.session(AgentKind::Claude).plugins.is_empty());
-    assert_eq!(f.session(AgentKind::Codex).codex_off, off(dir.join("SKILL.md")));
-
-    f.turn_on(&["agents:seo"]);
+    assert_eq!(f.workspace().skills.enabled, vec!["agents:seo"]);
     let claude = f.session(AgentKind::Claude);
     assert_eq!(claude.plugins, vec![f.cfg_dir.join("plugins/skills")]);
     assert_eq!(claude.names, vec!["skills:seo"]);
@@ -150,15 +146,23 @@ fn a_skill_you_installed_reaches_no_session_until_you_approve_it_and_turn_it_on(
     let codex = f.session(AgentKind::Codex);
     assert!(codex.codex_off.is_empty() && codex.deny_read.is_empty(), "{codex:?}");
     assert_eq!(codex.names, vec!["seo"]);
+
+    // It can still be turned off per workspace, and turned back on again.
+    f.turn_on(&[]);
+    assert!(f.session(AgentKind::Claude).plugins.is_empty());
+    assert_eq!(f.session(AgentKind::Codex).codex_off, off(dir.join("SKILL.md")));
+    f.turn_on(&["agents:seo"]);
+    assert_eq!(f.session(AgentKind::Claude).names, vec!["skills:seo"]);
 }
 
 #[test]
 fn on_everywhere_needs_no_entry_in_a_workspace() {
     let f = Fixture::new();
     f.install("seo", "Audit the site.");
-    f.approve("agents:seo");
-    let s = skills::update(&f.host.ctx, SkillUpdateParams { skill_id: "agents:seo".into(), everywhere: true }).unwrap();
+    let seen = skills::read(&f.host.ctx, "agents:seo").unwrap();
+    let s = skills::approve(&f.host.ctx, SkillApproveParams { skill_id: "agents:seo".into(), hash: seen.hash, everywhere: Some(true) }).unwrap();
     assert!(s.everywhere);
+    assert!(f.workspace().skills.enabled.is_empty());
     assert_eq!(f.session(AgentKind::Claude).names, vec!["skills:seo"]);
     // Approving what it became keeps it on everywhere.
     f.install("seo", "Audit the site twice.");
@@ -458,7 +462,11 @@ async fn skills_are_listed_approved_turned_on_and_revoked_over_the_protocol() {
     let s: Skill = c.get(m::SKILL_APPROVE, json!({"skill_id": "agents:seo", "hash": seen.hash})).await;
     assert_eq!((s.state, s.everywhere), (SkillState::Approved, false));
     assert!(s.approved_at.is_some());
+    // Approving automatically enables the skill in existing workspaces.
+    assert_eq!(f.workspace().skills, WorkspaceSkills { enabled: vec!["agents:seo".into()], project: true });
 
+    let w: Workspace = c.get(m::WORKSPACE_UPDATE, json!({"workspace_id": "ws", "skills": [], "project_skills": false})).await;
+    assert_eq!(w.skills, WorkspaceSkills { enabled: vec![], project: false });
     let w: Workspace = c.get(m::WORKSPACE_UPDATE, json!({"workspace_id": "ws", "skills": ["agents:seo"], "project_skills": false})).await;
     assert_eq!(w.skills, WorkspaceSkills { enabled: vec!["agents:seo".into()], project: false });
     // Other changes to a workspace leave its skills alone.
@@ -487,4 +495,69 @@ async fn skills_are_listed_approved_turned_on_and_revoked_over_the_protocol() {
     assert!(list.iter().all(|w| w.skills.enabled.is_empty()));
     let list: SkillList = c.get(m::SKILL_LIST, json!({})).await;
     assert_eq!(list.skills[0].state, SkillState::New);
+}
+
+#[tokio::test]
+async fn new_workspaces_get_all_approved_skills_and_reapproval_keeps_workspace_choices() {
+    use agenthost_host::api::Principal;
+    use agenthost_proto::methods as m;
+    use serde_json::json;
+
+    let f = Fixture::new();
+    let mut c = Client::connect(&f.host, Principal::local()).await;
+    f.install("one", "First skill.");
+    f.install("global", "Global skill.");
+    f.install("unapproved", "Never approved.");
+
+    // Approve `one` (default: per-workspace enabled) and `global` (`everywhere: true`).
+    let seen_one: SkillContents = c.get(m::SKILL_READ, json!({"skill_id": "agents:one"})).await;
+    let _: Skill = c.get(m::SKILL_APPROVE, json!({"skill_id": "agents:one", "hash": seen_one.hash})).await;
+    let seen_global: SkillContents = c.get(m::SKILL_READ, json!({"skill_id": "agents:global"})).await;
+    let _: Skill = c
+        .get(m::SKILL_APPROVE, json!({"skill_id": "agents:global", "hash": seen_global.hash, "everywhere": true}))
+        .await;
+
+    // Turn `one` off in the existing workspace `ws`, then update and re-approve it:
+    // re-approval must keep `one` off in `ws`.
+    let w: Workspace = c.get(m::WORKSPACE_UPDATE, json!({"workspace_id": "ws", "skills": []})).await;
+    assert!(w.skills.enabled.is_empty());
+    f.install("one", "First skill v2.");
+    let seen_v2: SkillContents = c.get(m::SKILL_READ, json!({"skill_id": "agents:one"})).await;
+    let _: Skill = c.get(m::SKILL_APPROVE, json!({"skill_id": "agents:one", "hash": seen_v2.hash})).await;
+    assert!(f.workspace().skills.enabled.is_empty(), "re-approving must not override per-workspace opt-out");
+
+    // Adding a new workspace via workspace.add automatically enables all approved skills.
+    let second_dir = f._dir.path().join("second");
+    std::fs::create_dir_all(&second_dir).unwrap();
+    let added: Workspace = c.get(m::WORKSPACE_ADD, json!({"path": second_dir})).await;
+    assert_eq!(added.skills, WorkspaceSkills { enabled: vec!["agents:one".into()], project: true });
+    assert!(added.connectors.is_empty());
+
+    // Same for workspaces created via project.create.
+    let code = f.home.join("Code");
+    let proj: Workspace = c.get(m::PROJECT_CREATE, json!({"parent": code, "name": "proj-skills"})).await;
+    assert_eq!(proj.skills, WorkspaceSkills { enabled: vec!["agents:one".into()], project: true });
+    assert!(proj.connectors.is_empty());
+
+    // A session in the new workspace gets both approved skills and never the unapproved one.
+    let mut got = skills::for_session(
+        &f.host.ctx,
+        AgentKind::Claude,
+        &f.home.join(".codex"),
+        &added,
+        &second_dir,
+        &second_dir,
+        &f.cfg_dir,
+    )
+    .names;
+    got.sort();
+    assert_eq!(got, vec!["skills:global", "skills:one"]);
+
+    // And the new workspace can still turn off `agents:one` independently.
+    let updated: Workspace = c
+        .get(m::WORKSPACE_UPDATE, json!({"workspace_id": added.workspace_id, "skills": []}))
+        .await;
+    assert!(updated.skills.enabled.is_empty());
+    let proj_after = f.host.ctx.store.workspace_get(&proj.workspace_id).unwrap().unwrap();
+    assert_eq!(proj_after.skills.enabled, vec!["agents:one"]);
 }

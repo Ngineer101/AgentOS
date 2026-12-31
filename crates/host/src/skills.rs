@@ -13,7 +13,8 @@
 //!   approve them. Approving copies the folder into the host's data folder
 //!   and records its hash; sessions get that copy, so a later
 //!   `npx skills update` changes nothing until you approve what it became.
-//!   Each is on in the workspaces you choose, or in all of them.
+//!   Once approved, a skill is on by default in every workspace (including new
+//!   ones), and can be switched off per workspace or locked on everywhere.
 //! - **A project's skills** (`.agents/skills`, `.claude/skills` in its
 //!   folder) come with the project: opening a project is trusting it. A
 //!   workspace can turn them off.

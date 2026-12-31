@@ -548,4 +548,161 @@ mod tests {
         let log = host.ctx.store.events_after(&sid, 0, 100).unwrap();
         assert!(log.iter().any(|e| e.kind == EventType::ToolResult && e.payload["name"] == "create_automation" && e.payload["status"] == "completed"));
     }
+
+    #[tokio::test]
+    async fn connectors_require_explicit_workspace_opt_in_while_approved_skills_default_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::HostConfig::in_dir(dir.path());
+        cfg.home_dir = dir.path().join("home");
+        std::fs::create_dir_all(&cfg.home_dir).unwrap();
+        cfg.enable_fake_agent = true;
+        let host = crate::Host::open(cfg).unwrap();
+        let gw = Arc::new(Gateway {
+            ctx: host.ctx.clone(),
+            secrets: host.secrets.clone(),
+            sessions: Arc::downgrade(&host.sessions),
+            socket: dir.path().join("gw.sock"),
+            regs: Mutex::new(HashMap::new()),
+            approvals: Mutex::new(HashMap::new()),
+            decisions: Mutex::new(HashMap::new()),
+            waiting: Mutex::new(HashMap::new()),
+            remotes: Mutex::new(HashMap::new()),
+            http: reqwest::Client::new(),
+            oauth: Mutex::new(HashMap::new()),
+            install_lock: tokio::sync::Mutex::new(()),
+            renamed: Mutex::new(HashMap::new()),
+            browsers: host.browsers.clone(),
+            browser_ok: Mutex::new(Default::default()),
+            refresh_asked: Mutex::new(HashMap::new()),
+            refresh_tx: tokio::sync::mpsc::unbounded_channel().0,
+            token_locks: Mutex::new(HashMap::new()),
+            automations: Default::default(),
+        });
+        let existing = dir.path().join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        host.ctx
+            .store
+            .workspace_insert(&Workspace {
+                workspace_id: "ws_1".into(),
+                name: "existing".into(),
+                path: existing.display().to_string(),
+                kind: WorkspaceKind::Folder,
+                network: NetworkProfile::default(),
+                connectors: vec![],
+                skills: Default::default(),
+                memory: Default::default(),
+                created_at: 0,
+                default_agent: None,
+                default_profile_id: None,
+            })
+            .unwrap();
+
+        // Start a minimal loopback MCP server exposing one read tool.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}/mcp", listener.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            loop {
+                let Ok((s, _)) = listener.accept().await else { break };
+                tokio::spawn(async move {
+                    let svc = hyper::service::service_fn(|req: Request<hyper::body::Incoming>| async move {
+                        let body = req.into_body().collect().await.unwrap().to_bytes();
+                        let msg: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
+                        let Some(id) = msg.get("id").cloned().filter(|v| !v.is_null()) else {
+                            return Ok::<_, std::convert::Infallible>(
+                                Response::builder().status(StatusCode::ACCEPTED).body(Full::new(Bytes::new())).unwrap(),
+                            );
+                        };
+                        let result = match msg["method"].as_str().unwrap_or("") {
+                            "initialize" => json!({
+                                "protocolVersion": MCP_PROTOCOL,
+                                "capabilities": {"tools": {}},
+                                "serverInfo": {"name": "tiny-mcp", "version": "1"}
+                            }),
+                            "tools/list" => json!({"tools": [{
+                                "name": "ping",
+                                "description": "Health check",
+                                "inputSchema": {"type": "object"},
+                                "annotations": {"readOnlyHint": true}
+                            }]}),
+                            _ => json!({}),
+                        };
+                        Ok(Response::builder()
+                            .header("content-type", "application/json")
+                            .body(Full::new(Bytes::from(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string())))
+                            .unwrap())
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(s), svc)
+                        .await;
+                });
+            }
+        });
+
+        // Approve two skills: one default (per-workspace), one everywhere.
+        let skills_root = host.ctx.cfg.home_dir.join(".agents/skills");
+        for (name, everywhere) in [("local_skill", None), ("global_skill", Some(true))] {
+            let sd = skills_root.join(name);
+            std::fs::create_dir_all(&sd).unwrap();
+            std::fs::write(sd.join("SKILL.md"), format!("---\nname: {name}\ndescription: test\n---\nBody\n")).unwrap();
+            let id = format!("agents:{name}");
+            let contents = crate::skills::read(&host.ctx, &id).unwrap();
+            crate::skills::approve(&host.ctx, SkillApproveParams { skill_id: id, hash: contents.hash, everywhere }).unwrap();
+        }
+        // Leave one skill unapproved.
+        let unapproved_dir = skills_root.join("unapproved_skill");
+        std::fs::create_dir_all(&unapproved_dir).unwrap();
+        std::fs::write(unapproved_dir.join("SKILL.md"), "---\nname: unapproved_skill\n---\nBody\n").unwrap();
+
+        // Adding a connector must NOT auto-enable it in existing workspaces (ws_1 or ws_quick).
+        let added = gw
+            .call(m::CONNECTOR_ADD, json!({"url": url, "name": "Tiny"}))
+            .await
+            .unwrap();
+        let cid = added["connector_id"].as_str().unwrap().to_string();
+        assert_eq!(added["status"], "ok");
+        for w in host.ctx.store.workspace_list().unwrap() {
+            assert!(w.connectors.is_empty(), "connector auto-enabled on {}: {:?}", w.workspace_id, w.connectors);
+            assert!(gw.list_tool_defs(&w.workspace_id).is_empty(), "tools leaked to {}", w.workspace_id);
+        }
+
+        // Adding a new workspace via workspace_add gets NO connectors and ALL approved skills.
+        let extra = dir.path().join("extra_project");
+        std::fs::create_dir_all(&extra).unwrap();
+        let w_added = crate::api::workspace_add(
+            &host,
+            WorkspaceAddParams { path: extra.display().to_string(), name: None, kind: None, network: None },
+        )
+        .unwrap();
+        assert!(w_added.connectors.is_empty());
+        assert_eq!(w_added.skills, WorkspaceSkills { enabled: vec!["agents:local_skill".into()], project: true });
+        assert!(gw.list_tool_defs(&w_added.workspace_id).is_empty());
+
+        // Same for workspaces created via projects::create.
+        let code = host.ctx.cfg.home_dir.join("Code");
+        let w_proj = crate::projects::create(
+            &host,
+            ProjectCreateParams { path: None, parent: Some(code.display().to_string()), name: Some("from_phone".into()) },
+        )
+        .unwrap();
+        assert!(w_proj.connectors.is_empty());
+        assert_eq!(w_proj.skills, WorkspaceSkills { enabled: vec!["agents:local_skill".into()], project: true });
+        assert!(gw.list_tool_defs(&w_proj.workspace_id).is_empty());
+
+        // Explicitly enabling the connector on w_added exposes its tool only there.
+        let updated = crate::api::workspace_update(
+            &host,
+            WorkspaceUpdateParams {
+                workspace_id: w_added.workspace_id.clone(),
+                connectors: Some(vec![cid.clone()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.connectors, vec![cid]);
+        let defs = gw.list_tool_defs(&w_added.workspace_id);
+        assert_eq!(defs.len(), 1);
+        assert_eq!(defs[0].1["name"], "tiny__ping");
+        assert!(gw.list_tool_defs(&w_proj.workspace_id).is_empty());
+        assert!(gw.list_tool_defs(QUICK_WORKSPACE_ID).is_empty());
+    }
 }

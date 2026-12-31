@@ -62,13 +62,14 @@ pub fn os_name() -> &'static str {
     }
 }
 
-/// The built-in "Quick tasks" workspace: open web on, every connector on, at
-/// first; both can be changed like any workspace's.
+/// The built-in "Quick tasks" workspace: open web on, approved skills on,
+/// and no connectors at first; all can be changed like any workspace's.
 fn ensure_quick_workspace(store: &Store, cfg: &HostConfig) -> Result<()> {
-    let connectors = store
-        .connector_list()?
+    let enabled_skills = store
+        .skill_list()?
         .into_iter()
-        .map(|c| c.connector_id)
+        .filter(|s| !s.everywhere)
+        .map(|s| s.skill_id)
         .collect();
     store.workspace_ensure(&Workspace {
         workspace_id: QUICK_WORKSPACE_ID.into(),
@@ -79,8 +80,11 @@ fn ensure_quick_workspace(store: &Store, cfg: &HostConfig) -> Result<()> {
             presets: vec![NetworkPreset::Web],
             custom_hosts: vec![],
         },
-        connectors,
-        skills: Default::default(),
+        connectors: vec![],
+        skills: WorkspaceSkills {
+            enabled: enabled_skills,
+            project: true,
+        },
         memory: Default::default(),
         created_at: 0,
         default_agent: None,

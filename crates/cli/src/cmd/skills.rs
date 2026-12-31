@@ -177,7 +177,7 @@ pub async fn run(c: &Client, cmd: SkillCmd, json_out: bool) -> Result<()> {
             } else if s.everywhere {
                 println!("Approved {}: on in every workspace, in sessions started from now.", s.skill_id);
             } else {
-                println!("Approved {}. Turn it on with: agenthost skill on {} <workspace>  (or --everywhere)", s.skill_id, s.skill_id);
+                println!("Approved {}: on in all workspaces, in sessions started from now (turn off per workspace with: agenthost skill off {} <workspace>).", s.skill_id, s.skill_id);
             }
         }
         SkillCmd::On { skill, workspace, everywhere } => skill_switch(c, skill, workspace, everywhere, true, json_out).await?,

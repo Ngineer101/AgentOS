@@ -347,7 +347,7 @@ fn add_connector(s: &App, t: &Theme) -> El {
     if !results.is_empty() {
         c = c.child(t.group(results, if mac { 46.0 } else { 0.0 }).key("conn-results"));
     }
-    c.child(footnote(t, "Servers that need an account open your browser to sign in. New connectors are on in every workspace. For two accounts on one service, add it twice and rename each (work, personal)."))
+    c.child(footnote(t, "Servers that need an account open your browser to sign in. New connectors start off until you enable them per workspace. For two accounts on one service, add it twice and rename each (work, personal)."))
         .child(row().w_full().gap(8.0).center_y().child(manual).child(el().grow(1.0)).child(t.button("Cancel", Btn::Default, None, |s| s.close_add_connector())))
 }
 

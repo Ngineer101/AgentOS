@@ -231,13 +231,48 @@ impl Store {
     // ---- skills ----
 
     /// Approve a skill at `hash`, or approve what it has become.
+    /// A newly approved skill is turned on in every existing workspace (unless
+    /// `everywhere` is true, which already covers all workspaces without
+    /// per-workspace entries); re-approving a changed skill preserves each
+    /// workspace's existing choice.
     pub fn skill_approve(&self, skill_id: &str, hash: &str, everywhere: Option<bool>) -> Result<()> {
-        self.db().execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let was_approved = tx
+            .query_row(
+                "SELECT 1 FROM skills WHERE skill_id = ?1",
+                params![skill_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        tx.execute(
             "INSERT INTO skills (skill_id, hash, approved_at, everywhere) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(skill_id) DO UPDATE SET hash = excluded.hash, approved_at = excluded.approved_at,
              everywhere = CASE WHEN ?5 THEN excluded.everywhere ELSE everywhere END",
             params![skill_id, hash, now_ms(), everywhere.unwrap_or(false), everywhere.is_some()],
         )?;
+        if !was_approved && !everywhere.unwrap_or(false) {
+            let workspaces = {
+                let mut st = tx.prepare(&format!(
+                    "SELECT {WS_COLS} FROM workspaces WHERE removed_at IS NULL ORDER BY created_at"
+                ))?;
+                let rows = st
+                    .query_map([], row_workspace)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            };
+            for mut w in workspaces {
+                if !w.skills.enabled.iter().any(|s| s == skill_id) {
+                    w.skills.enabled.push(skill_id.to_string());
+                    tx.execute(
+                        "UPDATE workspaces SET skills = ?2 WHERE workspace_id = ?1",
+                        params![w.workspace_id, serde_json::to_string(&w.skills)?],
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 

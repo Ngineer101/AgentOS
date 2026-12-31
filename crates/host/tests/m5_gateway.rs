@@ -37,9 +37,18 @@ async fn setup() -> Setup {
         )
         .await
         .unwrap();
-    // A new connector is on in every existing workspace without being asked.
+    // A new connector starts off in every workspace until explicitly enabled.
     let list: Vec<Workspace> = c.call(m::WORKSPACE_LIST, json!({})).await.unwrap();
-    let w = list.iter().find(|w| w.workspace_id == ws).unwrap();
+    for w in &list {
+        assert!(w.connectors.is_empty(), "new connector auto-enabled on {}: {:?}", w.workspace_id, w.connectors);
+    }
+    let w: Workspace = c
+        .call(
+            m::WORKSPACE_UPDATE,
+            json!({"workspace_id": ws, "connectors": [conn.connector_id]}),
+        )
+        .await
+        .unwrap();
     assert_eq!(w.connectors, vec![conn.connector_id.clone()]);
     let sid = c
         .create_session(&ws, AgentKind::Fake)
@@ -359,4 +368,49 @@ async fn connector_token_never_enters_the_agent() {
     // Nor in the database file.
     let db = std::fs::read(s.th.host.ctx.cfg.db_path()).unwrap();
     assert!(!String::from_utf8_lossy(&db).contains(TOKEN));
+}
+
+#[tokio::test]
+async fn new_workspaces_do_not_inherit_existing_connectors() {
+    let s = setup().await;
+
+    // A workspace added after a connector already exists starts with no connectors.
+    let extra = s.th.dir.path().join("extra_ws");
+    std::fs::create_dir_all(&extra).unwrap();
+    let added: Workspace = s
+        .c
+        .call(m::WORKSPACE_ADD, json!({"path": extra}))
+        .await
+        .unwrap();
+    assert!(added.connectors.is_empty(), "{:?}", added.connectors);
+
+    // Same when created via project.create (e.g. from a phone).
+    let code = s.th.host.ctx.cfg.home_dir.join("Code");
+    let proj: Workspace = s
+        .c
+        .call(m::PROJECT_CREATE, json!({"parent": code, "name": "new-proj"}))
+        .await
+        .unwrap();
+    assert!(proj.connectors.is_empty(), "{:?}", proj.connectors);
+
+    // A session in the new workspace does not see the connector's tools.
+    let sid = s
+        .c
+        .create_session(&added.workspace_id, AgentKind::Fake)
+        .await
+        .unwrap()
+        .session_id;
+    wait_state(&s.c, &sid, SessionState::Idle, T).await;
+    let (c2, mut n2) = s.th.client().await;
+    c2.subscribe(&sid, 0).await.unwrap();
+    c2.prompt(&sid, "mcp-list").await.unwrap();
+    let (ev, _) = collect_until(&mut n2, T, turn_end).await;
+    let msg = ev
+        .iter()
+        .find(|e| e.kind == EventType::AgentMessage)
+        .unwrap()
+        .payload["text"]
+        .as_str()
+        .unwrap();
+    assert!(!msg.contains("test__echo") && !msg.contains("test__create_note"), "{msg}");
 }

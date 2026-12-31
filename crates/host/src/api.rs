@@ -1482,16 +1482,22 @@ pub fn workspace_add(h: &Host, p: WorkspaceAddParams) -> Result<Workspace, RpcEr
         path: path_s,
         kind,
         network,
-        // Every connector starts on; switch off the ones a project shouldn't use.
-        connectors: h
-            .ctx
-            .store
-            .connector_list()
-            .map_err(internal)?
-            .into_iter()
-            .map(|c| c.connector_id)
-            .collect(),
-        skills: Default::default(),
+        // Connectors are explicitly configured per workspace: new workspaces start with none.
+        connectors: vec![],
+        // All approved skills are available to new workspaces by default (those with
+        // `everywhere` on already apply without a per-workspace entry).
+        skills: WorkspaceSkills {
+            enabled: h
+                .ctx
+                .store
+                .skill_list()
+                .map_err(internal)?
+                .into_iter()
+                .filter(|s| !s.everywhere)
+                .map(|s| s.skill_id)
+                .collect(),
+            project: true,
+        },
         memory: Default::default(),
         created_at: now_ms(),
         default_agent: None,

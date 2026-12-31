@@ -50,7 +50,8 @@ that later. So the host owns the list (`crates/host/src/skills.rs`):
   data folder and records its hash; the host refuses if the folder changed
   after you were shown it. Sessions get that copy, so a later
   `npx skills update` changes nothing until you approve what it became. An
-  approved skill is on in the workspaces you choose, or in all of them.
+  approved skill is enabled by default in all workspaces (including new ones),
+  and can be turned off per workspace or locked on everywhere.
 - **A project's own skills** (`.agents/skills` and `.claude/skills` in its
   folder) come with the project, without approval: opening a project is
   trusting it, and an agent working there can read them anyway. A workspace
@@ -81,7 +82,9 @@ system ships) is turned off for Codex but not hidden from it.
 ## Leaving the sandbox, with your approval
 
 - **MCP connectors** are reached only through the host's gateway, which holds
-  the credentials and asks before write tools by default. The host fetches
+  the credentials and asks before write tools by default. Connectors are
+  explicitly configured per workspace — neither adding a connector nor adding
+  a new workspace grants access automatically. The host fetches
   each connector's tool list again by itself (when it starts, twice a day,
   and when a server restarts), so a server's new tools arrive without
   signing in again. A new tool gets the connector's policy for its kind

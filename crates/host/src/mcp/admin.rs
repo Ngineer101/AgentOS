@@ -131,19 +131,8 @@ impl ConnectorAdmin for Arc<Gateway> {
                     .store
                     .connector_insert(&c)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
-                // On in every workspace; each can switch it off.
-                for mut w in self
-                    .ctx
-                    .store
-                    .workspace_list()
-                    .map_err(|e| RpcError::internal(e.to_string()))?
-                {
-                    w.connectors.push(c.connector_id.clone());
-                    self.ctx
-                        .store
-                        .workspace_update(&w)
-                        .map_err(|e| RpcError::internal(e.to_string()))?;
-                }
+                // Connectors are explicitly configured per workspace: new connectors
+                // start off in every workspace until turned on there.
                 let g = self.clone();
                 let (id, url) = (c.connector_id.clone(), c.url.clone());
                 tokio::spawn(async move { g.fetch_connector_icon(&id, &url).await });

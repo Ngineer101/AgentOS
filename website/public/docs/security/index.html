@@ -52,13 +52,13 @@
 <p>Each agent gets a configuration the host controls, with none of your personal MCP servers, hooks or plugins. Nothing from the repository, such as its git hooks, runs outside the sandbox.</p>
 
 <h2 id="skills">Skills</h2>
-<p>Skills you installed (<code>~/.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.codex/skills</code>) reach no session until you inspect and approve them on the host's own computer. Approving copies the folder into the host's data directory and records its hash, so a later <code>npx skills update</code> cannot silently change what sessions see. <code>~/.agents/skills</code> is hidden from sandboxes, and symlinks are never followed outside a project.</p>
+<p>Skills you installed (<code>~/.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.codex/skills</code>) reach no session until you inspect and approve them on the host's own computer. Approving copies the folder into the host's data directory and records its hash, so a later <code>npx skills update</code> cannot silently change what sessions see. Once approved, skills are enabled by default in all workspaces (including new ones) and can be turned off per workspace. <code>~/.agents/skills</code> is hidden from sandboxes, and symlinks are never followed outside a project.</p>
 
 <h2 id="approval">Leaving the sandbox, with your approval</h2>
 <p>Anything that needs your credentials goes through the host, which shows you what will run and waits for you, on the desktop or your phone.</p>
 <table>
   <tr><th>What</th><th>How it is handled</th></tr>
-  <tr><td>MCP connectors</td><td>Reached only through the host's gateway, which holds the credentials and asks before write tools by default.</td></tr>
+  <tr><td>MCP connectors</td><td>Reached only through the host's gateway, which holds the credentials and asks before write tools by default. Explicitly enabled per workspace — neither adding a connector nor adding a new workspace grants access automatically.</td></tr>
   <tr><td>Installing a tool on your computer</td><td>You see the exact command and the agent's reason. It runs as you only after you approve: a registry package and plain version, no shell, one at a time, logged.</td></tr>
   <tr><td>Pushing and fetching</td><td>The sandbox can't read your git credentials. The host shows where the remote really points, asks you to approve the exact <code>git push</code>, and runs git with hooks, credential helpers and proxy overrides disabled. Fetching runs without asking only in host-created worktrees whose git config the sandbox cannot write.</td></tr>
   <tr><td>Pull requests</td><td>Opened with your GitHub CLI after you approve the title and description.</td></tr>

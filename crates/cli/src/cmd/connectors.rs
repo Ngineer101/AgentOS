@@ -120,6 +120,10 @@ pub async fn run(c: &Client, cmd: ConnCmd, json_out: bool) -> Result<()> {
                 if k.status == "needs_sign_in" {
                     sign_in(c, &k.connector_id).await?;
                 }
+                println!(
+                    "Enable it for a workspace with: agenthost workspace set <workspace> --connectors {}",
+                    k.connector_id
+                );
             }
         }
         ConnCmd::Set {

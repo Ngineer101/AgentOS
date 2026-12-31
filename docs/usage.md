@@ -71,13 +71,15 @@ Skills or here:
 ```sh
 agenthost skill list                          # what is installed, and each one's state
 agenthost skill show agents:seo-audit         # its warnings, files and SKILL.md
-agenthost skill approve agents:seo-audit      # shows it, then asks
-agenthost skill on agents:seo-audit myproject # in one workspace
-agenthost skill on agents:seo-audit --everywhere
+agenthost skill approve agents:seo-audit      # shows it, then asks (on in all workspaces by default)
+agenthost skill off agents:seo-audit myproject # turn off in one workspace
+agenthost skill on agents:seo-audit myproject # turn back on in one workspace (or --everywhere)
 agenthost skill revoke agents:seo-audit
 ```
 
-Sessions get the copy the host took when you approved. After
+Once approved, a skill is enabled by default in all workspaces (including new
+ones) and can be turned off per workspace. Sessions get the copy the host took
+when you approved. After
 `npx skills update` the skill shows as changed: Claude Code sessions keep the
 approved copy, Codex sessions get none, until you approve the change.
 Changes apply to sessions started (or restarted) afterwards.

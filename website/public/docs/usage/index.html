@@ -74,10 +74,11 @@
 <p>Install skills as you would anywhere (<code>npx skills add …</code> into <code>~/.agents/skills</code>). No session gets an installed skill until you inspect and approve it on the host, in Settings → Skills or here:</p>
 <pre><code><span class="p">$ </span>agenthost skill list<span class="c">                           # installed skills and their state</span>
 <span class="p">$ </span>agenthost skill show agents:seo-audit<span class="c">          # warnings, files and SKILL.md</span>
-<span class="p">$ </span>agenthost skill approve agents:seo-audit<span class="c">       # shows it, then asks</span>
+<span class="p">$ </span>agenthost skill approve agents:seo-audit<span class="c">       # shows it, then asks (on in all workspaces)</span>
+<span class="p">$ </span>agenthost skill off agents:seo-audit myproject<span class="c"> # turn off in one workspace</span>
 <span class="p">$ </span>agenthost skill on agents:seo-audit myproject<span class="c">  # or --everywhere</span>
 <span class="p">$ </span>agenthost skill revoke agents:seo-audit</code></pre>
-<p>Sessions get the copy taken when you approved, so a later <code>npx skills update</code> changes nothing until you approve the update. A project's own skills (<code>.claude/skills</code>, <code>.agents/skills</code>) need no approval and can be turned off per workspace with <code>--project-skills off</code>. Supported for Claude Code and Codex.</p>
+<p>Approved skills are enabled by default in all workspaces (including new ones) and can be switched off per workspace. Sessions get the copy taken when you approved, so a later <code>npx skills update</code> changes nothing until you approve the update. A project's own skills (<code>.claude/skills</code>, <code>.agents/skills</code>) need no approval and can be turned off per workspace with <code>--project-skills off</code>. Supported for Claude Code and Codex.</p>
 
 <h2 id="quick">Quick tasks</h2>
 <p>The built-in <strong>Quick tasks</strong> workspace needs no project: each session gets a fresh, empty folder of its own, with open web so the agent can look things up.</p>

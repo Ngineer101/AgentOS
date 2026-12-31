@@ -3894,7 +3894,7 @@ impl App {
                                 format!("Sign in to {name} in your browser to finish adding it.")
                             });
                         } else {
-                            self.notice = Some(format!("Added {name}."));
+                            self.notice = Some(format!("Added {name}. Enable it for the workspaces that should use it."));
                         }
                     }
                 }

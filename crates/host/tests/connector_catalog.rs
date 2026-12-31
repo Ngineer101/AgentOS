@@ -200,6 +200,12 @@ async fn renaming_keeps_live_sessions_working_and_refuses_clashes() {
         .call(m::CONNECTOR_ADD, json!({"url": "https://mcp.other.invalid/mcp", "name": "Other"}))
         .await
         .unwrap();
+    c.call::<Workspace>(
+        m::WORKSPACE_UPDATE,
+        json!({"workspace_id": ws, "connectors": [probe.connector_id]}),
+    )
+    .await
+    .unwrap();
     let s = c.create_session(&ws, AgentKind::Fake).await.unwrap();
     wait_state(&c, &s.session_id, SessionState::Idle, T).await;
     c.subscribe(&s.session_id, 0).await.unwrap();

@@ -358,6 +358,17 @@ fn an_approval_waits_inline_and_the_approve_shortcut_runs_the_tool() {
     pump(&mut app, |a| a.connectors.iter().any(|c| c.status == "ok" && !c.tools.is_empty()));
     let conn = app.connectors[0].clone();
     assert_eq!(app.sel_conn.as_deref(), Some(conn.connector_id.as_str()));
+    // Connectors are explicitly configured per workspace: enable it for Quick tasks first.
+    app.refresh(bridge::Refresh::Workspaces);
+    pump(&mut app, |a| a.workspace(QUICK_WORKSPACE_ID).is_some());
+    assert!(app.workspace(QUICK_WORKSPACE_ID).unwrap().connectors.is_empty());
+    app.act(
+        "Enable connector",
+        agenthost_proto::methods::WORKSPACE_UPDATE,
+        serde_json::json!({"workspace_id": QUICK_WORKSPACE_ID, "connectors": [conn.connector_id]}),
+        bridge::Refresh::Workspaces,
+    );
+    pump(&mut app, |a| a.workspace(QUICK_WORKSPACE_ID).is_some_and(|w| w.connectors.contains(&conn.connector_id)));
 
     app.open_new_session(true);
     app.new_agent = Some("fake".into());

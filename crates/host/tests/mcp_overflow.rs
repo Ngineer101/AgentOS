@@ -167,6 +167,12 @@ async fn oversized_tools_are_deferred_and_callable_with_full_policy_enforcement(
         .await
         .unwrap();
     assert_eq!(conn.status, "ok", "{:?}", conn.status_detail);
+    c.call::<Workspace>(
+        m::WORKSPACE_UPDATE,
+        json!({"workspace_id": ws, "connectors": [conn.connector_id]}),
+    )
+    .await
+    .unwrap();
 
     let sid = c.create_session(&ws, AgentKind::Fake).await.unwrap().session_id;
     wait_state(&c, &sid, SessionState::Idle, T).await;
@@ -282,9 +288,16 @@ async fn non_budgeted_agents_receive_all_tools_directly() {
     let th = TestHost::start().await;
     let (c, mut n) = th.client().await;
     let ws = th.workspace_id(&c).await;
-    c.call::<Connector>(
-        m::CONNECTOR_ADD,
-        json!({"url": server.url, "name": "PostHog", "auth": "bearer", "token": TOKEN}),
+    let conn: Connector = c
+        .call(
+            m::CONNECTOR_ADD,
+            json!({"url": server.url, "name": "PostHog", "auth": "bearer", "token": TOKEN}),
+        )
+        .await
+        .unwrap();
+    c.call::<Workspace>(
+        m::WORKSPACE_UPDATE,
+        json!({"workspace_id": ws, "connectors": [conn.connector_id]}),
     )
     .await
     .unwrap();
