@@ -89,6 +89,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(alert) = crate::session::confirm_edit(s, &t) {
         root = root.child(alert);
     }
+    if let Some(alert) = confirm_update(s, &t) {
+        root = root.child(alert);
+    }
     if let Some(v) = crate::session::image_viewer(s, &t) {
         root = root.child(v);
     }
@@ -397,8 +400,8 @@ fn sidebar(s: &App, t: &Theme) -> El {
     sb.child(sidebar_grip(t))
 }
 
-/// The host line at the foot of a sidebar: which host, and whether it's reached. It opens
-/// the host's status.
+/// The host line at the foot of a sidebar: which host, whether it's reached, and
+/// a compact update button when a newer signed release is available.
 pub(crate) fn host_line(s: &App, t: &Theme) -> El {
     let mac = t.mac();
     let (dot, state) = match &s.conn {
@@ -407,31 +410,136 @@ pub(crate) fn host_line(s: &App, t: &Theme) -> El {
         Conn::StartingHost => (t.warn, "Starting…"),
         Conn::Down(_) => (t.danger, "Offline"),
     };
-    let name = if s.hostname.is_empty() { s.info.as_ref().map(|i| i.host_id.clone()).unwrap_or_else(|| "This computer".into()) } else { s.hostname.clone() };
+    let name = if s.link_remote {
+        s.remote_host
+            .clone()
+            .filter(|h| !h.is_empty())
+            .or_else(|| s.info.as_ref().map(|i| i.host_id.clone()))
+            .unwrap_or_else(|| "Remote host".into())
+    } else if s.hostname.is_empty() {
+        s.info
+            .as_ref()
+            .map(|i| i.host_id.clone())
+            .unwrap_or_else(|| "This computer".into())
+    } else {
+        s.hostname.clone()
+    };
     let fsz = if mac { 12.0 } else { 13.0 };
     let mut host = row()
         .key("host-line")
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .gap(8.0)
         .center_y()
         .role("button")
         .label(format!("Host {name}: {state}"))
-        .help("Host status and checks")
+        .help("Host status, versions, and updates")
         .hover(Color::WHITE.alpha(0.04))
         .on_press(|s: &mut App| s.open_settings(Tab::General))
         .child(t.dot(dot, if mac { 7.0 } else { 8.0 }));
     host = if mac {
         host.pt(12.0)
             .pb(14.0)
-            .px(20.0)
-            .border_sides([0.5, 0.0, 0.0, 0.0], t.sep)
+            .pl(20.0)
+            .pr(if s.any_update_available() || s.update_busy() { 8.0 } else { 20.0 })
             .child(text(name).font(TextStyle::new(fsz, 400.0)).color(t.text2).truncate().shrink())
             .child(el().grow(1.0))
             .child(text(state.to_string()).font(TextStyle::new(fsz, 400.0)).color(t.text3))
     } else {
-        host.py(12.0).px(18.0).child(text(format!("{name} · {state}")).font(TextStyle::new(fsz, 400.0)).color(t.text2).truncate().shrink())
+        host.py(12.0)
+            .pl(18.0)
+            .pr(if s.any_update_available() || s.update_busy() { 8.0 } else { 18.0 })
+            .child(text(format!("{name} · {state}")).font(TextStyle::new(fsz, 400.0)).color(t.text2).truncate().shrink())
     };
-    host
+
+    let mut foot = row().w_full().center_y().child(host);
+    if s.any_update_available() || s.update_busy() {
+        let tip = s.update_tooltip();
+        let ic_ref = if s.update_busy() { &ic::SPINNER } else { &ic::ARROW_UP };
+        let btn = t
+            .icon_action_tinted(ic_ref, &tip, t.accent, |s: &mut App, _: &mut Tx| s.click_update())
+            .key("navbar-update-btn");
+        foot = foot.child(row().pr(if mac { 10.0 } else { 8.0 }).child(btn));
+    }
+    if mac {
+        foot = foot.border_sides([0.5, 0.0, 0.0, 0.0], t.sep);
+    }
+    foot
+}
+
+/// Ask before restarting the host when sessions, terminals, or browsers are open.
+fn confirm_update(s: &App, t: &Theme) -> Option<El> {
+    if !s.confirm_update {
+        return None;
+    }
+    let mac = t.mac();
+    let hu = s.host_update.as_ref()?;
+    let target = hu
+        .latest_version
+        .as_deref()
+        .or(s.desktop_update.latest_version.as_deref())
+        .unwrap_or("the latest release");
+    let title = format!("Update AgentOS to v{target}?");
+    let mut parts = vec![];
+    if hu.active_sessions > 0 {
+        parts.push(if hu.active_sessions == 1 {
+            "1 active session will pause and resume after restart".to_string()
+        } else {
+            format!("{} active sessions will pause and resume after restart", hu.active_sessions)
+        });
+    }
+    if hu.active_terminals > 0 {
+        parts.push(if hu.active_terminals == 1 {
+            "1 open terminal will close".to_string()
+        } else {
+            format!("{} open terminals will close", hu.active_terminals)
+        });
+    }
+    if hu.active_browsers > 0 {
+        parts.push(if hu.active_browsers == 1 {
+            "1 workspace browser tab will close".to_string()
+        } else {
+            format!("{} workspace browser tabs will close", hu.active_browsers)
+        });
+    }
+    let detail = if parts.is_empty() {
+        "The host will restart into the new version.".to_string()
+    } else {
+        format!("{}.", parts.join("; "))
+    };
+    let cancel = |s: &mut App| s.confirm_update = false;
+    let go = t
+        .button("Update & Restart", Btn::Primary, None, |s: &mut App| s.apply_updates())
+        .key("confirm-update-go")
+        .default_button();
+    let buttons = row()
+        .w_full()
+        .gap(8.0)
+        .child(el().grow(1.0))
+        .child(t.button("Cancel", Btn::Default, None, cancel).key("confirm-update-cancel"))
+        .child(go);
+    let mut panel = col()
+        .key("confirm-update-alert")
+        .role("alertdialog")
+        .label(title.clone())
+        .w(if mac { 360.0 } else { 400.0 })
+        .gap(if mac { 12.0 } else { 16.0 })
+        .padding(if mac { 20.0 } else { 24.0 })
+        .fill(t.float_fill)
+        .backdrop_blur(30.0)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.35))
+        .shadow(24.0, 64.0, Color::BLACK.alpha(0.55))
+        .box_shadow(rune::Shadow { y: 1.0, color: Color::WHITE.alpha(0.08), inset: true, ..Default::default() })
+        .modal(true, cancel)
+        .child(text(title).font(TextStyle::new(if mac { 13.0 } else { 16.0 }, MEDIUM)).color(t.text).wrap_anywhere())
+        .child(t.small(detail).wrap_anywhere())
+        .child(buttons);
+    panel = if mac {
+        panel.radius(t.dialog_radius).border(0.5, Color::WHITE.alpha(0.18))
+    } else {
+        panel.radius(t.dialog_radius).border(1.0, Color::BLACK.alpha(0.6))
+    };
+    Some(crate::sheet::scrim("confirm-update-layer", 0.32, cancel).center().child(panel))
 }
 
 /// The sidebar's trailing edge: drag it to resize the sidebar (kept between launches),

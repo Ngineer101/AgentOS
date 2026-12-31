@@ -229,6 +229,9 @@ pub async fn serve_connection(
                     Ok(BusMsg::DecisionChanged(d)) if conn.greeted => {
                         conn.notify(m::N_DECISION_CHANGED, serde_json::to_value(d).unwrap()).await;
                     }
+                    Ok(BusMsg::HostUpdateChanged(u)) if conn.greeted => {
+                        conn.notify(m::N_HOST_UPDATE_CHANGED, serde_json::to_value(u).unwrap()).await;
+                    }
                     Ok(BusMsg::MemoryChanged(c)) if conn.greeted => {
                         conn.notify(m::N_MEMORY_CHANGED, serde_json::to_value(c).unwrap()).await;
                     }
@@ -354,13 +357,19 @@ impl Conn {
                 self.delta_gate = hp.delta_ack.then(|| Arc::new(DeltaGate::default()));
                 to_value(HelloResult {
                     host_id: h.ctx.host_id.clone(),
-                    host_version: env!("CARGO_PKG_VERSION").into(),
+                    host_version: crate::BUILD_VERSION.into(),
                     protocol_version: PROTOCOL_VERSION,
                     capabilities: self.principal.capabilities.clone(),
                     device_id: self.principal.device_id.clone(),
                 })
             }
             m::HOST_INFO | m::HOST_CHECK => to_value(h.info()),
+            m::HOST_UPDATE_STATUS => to_value(h.updater.status(&h)),
+            m::HOST_UPDATE_CHECK => {
+                let st = h.updater.check_now(&h).await.map_err(internal)?;
+                to_value(st)
+            }
+            m::HOST_UPDATE_APPLY => to_value(h.updater.apply(h.clone())?),
 
             m::PROJECT_BROWSE => to_value(crate::projects::browse(&h, params(p)?)?),
             m::PROJECT_CREATE => to_value(crate::projects::create(&h, params(p)?)?),

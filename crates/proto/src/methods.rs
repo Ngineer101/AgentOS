@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 pub const HELLO: &str = "hello";
 pub const HOST_INFO: &str = "host.info";
 pub const HOST_CHECK: &str = "host.check";
+/// Signed host release update state and component versions (protocol 38).
+pub const HOST_UPDATE_STATUS: &str = "host.update_status";
+/// Check GitHub Releases for a newer signed host release (protocol 38).
+pub const HOST_UPDATE_CHECK: &str = "host.update_check";
+/// Download, verify, install, and restart into the latest signed release (protocol 38).
+pub const HOST_UPDATE_APPLY: &str = "host.update_apply";
 
 pub const WORKSPACE_LIST: &str = "workspace.list";
 pub const WORKSPACE_ADD: &str = "workspace.add";
@@ -384,6 +390,9 @@ pub const N_REVIEW_PIN_CHANGED: &str = "review_pin.changed";
 /// An agent decision opened or resolved (protocol 37). Params are a
 /// [`crate::DecisionChanged`]. Sent to every connection.
 pub const N_DECISION_CHANGED: &str = "decision.changed";
+/// The host's update status or download progress changed (protocol 38).
+/// Params are a [`crate::HostUpdateStatus`]. Sent to every connection.
+pub const N_HOST_UPDATE_CHANGED: &str = "host.update_changed";
 
 /// One permission a device holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
@@ -423,7 +432,7 @@ impl Capability {
 pub fn required_capability(method: &str) -> Option<Capability> {
     use Capability::*;
     Some(match method {
-        HELLO | HOST_INFO | WORKSPACE_LIST | CONNECTOR_LIST | DEVICE_LIST | SESSION_LIST
+        HELLO | HOST_INFO | HOST_UPDATE_STATUS | WORKSPACE_LIST | CONNECTOR_LIST | DEVICE_LIST | SESSION_LIST
         | SESSION_GET | APPROVAL_LIST | VOICE_STATUS | AGENT_PROFILE_LIST | BUILTIN_LIST
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_PAGES
@@ -452,7 +461,10 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | MEMORY_PAGE_SAVE | MEMORY_PAGE_DELETE | MEMORY_REVERT | MEMORY_CONSOLIDATE
         // Runs only the agent's own login command; the account is the one
         // you sign in to in your own browser.
-        | AGENT_LOGIN_START | AGENT_LOGIN_CODE | AGENT_LOGIN_CANCEL => Sessions,
+        | AGENT_LOGIN_START | AGENT_LOGIN_CODE | AGENT_LOGIN_CANCEL
+        // Hardcoded repo + compiled-in Ed25519 release key + strict upgrade-only:
+        // clients cannot pick a URL, binary, or downgrade.
+        | HOST_UPDATE_CHECK | HOST_UPDATE_APPLY => Sessions,
         // Not being asked is answering every approval yes ahead of time.
         APPROVAL_RESPOND | SESSION_SET_APPROVAL_MODE | SESSION_ALLOW_HOST => Approvals,
         HOST_CHECK | WORKSPACE_ADD | WORKSPACE_UPDATE | WORKSPACE_REMOVE | CONNECTOR_ADD
@@ -611,6 +623,9 @@ mod tests {
             AGENT_LOGIN_START,
             AGENT_LOGIN_CODE,
             AGENT_LOGIN_CANCEL,
+            HOST_UPDATE_STATUS,
+            HOST_UPDATE_CHECK,
+            HOST_UPDATE_APPLY,
         ] {
             assert!(phone.contains(&required_capability(m).unwrap()), "{m}");
         }

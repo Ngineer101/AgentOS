@@ -30,6 +30,7 @@ mod agentfile;
 mod term;
 mod terminal;
 mod toast;
+mod updater;
 mod view;
 #[cfg(test)]
 mod tests;
@@ -220,6 +221,10 @@ fn build_app(setup_fn: fn(&mut App, Waker)) -> rune::App<App> {
 }
 
 fn main() {
+    if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
+        println!("agenthost-desktop {}", updater::BUILD_VERSION);
+        return;
+    }
     if let Err(e) = rune::set_app_icon(brand::APP_ICON_PNG) {
         eprintln!("app icon: {e}");
     }

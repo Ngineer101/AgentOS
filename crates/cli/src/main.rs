@@ -28,7 +28,7 @@ use util::{print_json, print_status};
 #[derive(Parser)]
 #[command(
     name = "agenthost",
-    version,
+    version = env!("AGENTHOST_BUILD_VERSION"),
     about = "Control AgentOS, a self-hosted agent host"
 )]
 struct Cli {
@@ -50,6 +50,12 @@ struct Cli {
 enum Cmd {
     /// Host status: sandbox health, agents, relay.
     Status,
+    /// Check for or apply a signed release update on the host.
+    Update {
+        /// Only check and display version/update status without installing.
+        #[arg(long)]
+        check: bool,
+    },
     /// Manage workspaces.
     #[command(subcommand, alias = "ws")]
     Workspace(WsCmd),
@@ -242,6 +248,7 @@ async fn run(cli: Cli) -> Result<()> {
                 print_status(&info);
             }
         }
+        Cmd::Update { check } => cmd::update::run(&c, &mut notes, check, json_out).await?,
         Cmd::Project(p) => cmd::workspaces::run_project(&c, p, json_out).await?,
         Cmd::Gateway(g) => cmd::workspaces::run_gateway(&c, g, json_out).await?,
         Cmd::Agent(a) => cmd::workspaces::run_agent(&c, a, json_out).await?,

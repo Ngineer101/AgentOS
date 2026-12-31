@@ -18,6 +18,7 @@ path = "src/main.rs"
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 agenthost-proto.workspace = true
+agenthost-updater.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

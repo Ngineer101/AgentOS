@@ -3,8 +3,9 @@
 use crate::bridge::Tag;
 use crate::icons as ic;
 use crate::look::{Btn, Theme, MEDIUM};
-use crate::model::{App, Conn};
+use crate::model::{update_phase_label, App, Conn};
 use agenthost_proto::methods as m;
+use agenthost_proto::{UpdatePhase, PROTOCOL_VERSION};
 use rune::{col, el, icon, row, text, El, TextStyle};
 use serde_json::json;
 
@@ -13,6 +14,7 @@ use super::{form_row, section};
 pub(super) fn general(s: &App, t: &Theme) -> El {
     let mut c = col().key("general").w_full().gap(18.0);
     c = c.child(connection(s, t));
+    c = c.child(versions_and_updates(s, t));
     let Some(info) = &s.info else {
         return c.child(t.small("Waiting for the host…"));
     };
@@ -80,6 +82,170 @@ pub(super) fn general(s: &App, t: &Theme) -> El {
         "How your phone reaches this computer"
     };
     c.child(section(t, "Relay", Some(relay_note.into()), t.group(relay, if t.mac() { 12.0 } else { 0.0 })))
+}
+
+/// Versions of every component (this desktop app, the connected host daemon,
+/// CLI, sandbox-runtime, adapters, and installed agents) plus signed release
+/// update controls. Visible both on local full installs and paired remote laptops.
+fn versions_and_updates(s: &App, t: &Theme) -> El {
+    let mut rows = vec![];
+
+    // 1. This desktop app.
+    let du = &s.desktop_update;
+    let d_label = if crate::updater::IS_RELEASE {
+        format!("v{} · protocol {}", du.current_version, PROTOCOL_VERSION)
+    } else {
+        format!("v{} (dev) · protocol {}", du.current_version, PROTOCOL_VERSION)
+    };
+    let d_sub = if du.phase.is_busy() {
+        Some(update_phase_label(du.phase, du.progress.as_ref()))
+    } else if let Some(err) = &du.error {
+        Some(err.clone())
+    } else if du.update_available {
+        du.latest_version
+            .as_deref()
+            .map(|v| format!("Update v{v} available"))
+    } else if !du.can_update {
+        du.cannot_update_reason.clone()
+    } else {
+        du.latest_version.as_deref().map(|_| "Up to date".into())
+    };
+    let d_trailing = if du.phase.is_busy() {
+        t.small(update_phase_label(du.phase, du.progress.as_ref()))
+    } else if s.desktop_update_available() {
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(t.mono(d_label))
+            .child(
+                t.small_button("Update", |s: &mut App| s.apply_desktop_update_only())
+                    .key("settings-update-desktop"),
+            )
+    } else {
+        t.mono(d_label)
+    };
+    rows.push(form_row(t, "Desktop app", d_sub, d_trailing));
+
+    // 2. Connected host daemon (local or remote).
+    let host_title = if s.link_remote {
+        format!(
+            "Remote host ({})",
+            s.remote_host.as_deref().unwrap_or("paired")
+        )
+    } else {
+        "Host daemon (agenthostd)".into()
+    };
+    if let Some(info) = &s.info {
+        let h_label = format!("v{} · {} · protocol {}", info.version, info.os, info.protocol_version);
+        let h_sub = if let Some(hu) = &s.host_update {
+            if hu.phase.is_busy() {
+                Some(update_phase_label(hu.phase, hu.progress.as_ref()))
+            } else if let Some(err) = &hu.error {
+                Some(err.clone())
+            } else if hu.update_available {
+                hu.latest_version
+                    .as_deref()
+                    .map(|v| format!("Update v{v} available"))
+            } else if !hu.can_update {
+                hu.cannot_update_reason.clone()
+            } else {
+                hu.latest_version.as_deref().map(|_| "Up to date".into())
+            }
+        } else if info.protocol_version < 38 {
+            Some("Host is on an older protocol; update once via install.sh to enable in-app updates".into())
+        } else {
+            None
+        };
+        let h_trailing = if let Some(hu) = &s.host_update {
+            if hu.phase.is_busy() {
+                t.small(update_phase_label(hu.phase, hu.progress.as_ref()))
+            } else if s.host_update_available() {
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .child(t.mono(h_label))
+                    .child(
+                        t.small_button("Update Host", |s: &mut App| s.apply_host_update_only())
+                            .key("settings-update-host"),
+                    )
+            } else {
+                t.mono(h_label)
+            }
+        } else {
+            t.mono(h_label)
+        };
+        rows.push(form_row(t, &host_title, h_sub, h_trailing));
+
+        // 3. Host CLI (`agenthost`) version when reported.
+        if let Some(cli_ver) = s.host_update.as_ref().and_then(|u| u.cli_version.as_deref()) {
+            rows.push(form_row(t, "Host CLI (agenthost)", None, t.mono(format!("v{cli_ver}"))));
+        }
+
+        // 4. Sandbox runtime + tools.json revision + installed agent versions.
+        if let Some(rt) = &info.sandbox.runtime_version {
+            rows.push(form_row(t, "Sandbox runtime", None, t.mono(rt.clone())));
+        }
+        if let Some(rev) = s.host_update.as_ref().and_then(|u| u.tools_revision) {
+            rows.push(form_row(
+                t,
+                "Adapter manifest (tools.json)",
+                None,
+                t.mono(format!("revision {rev}")),
+            ));
+        }
+        let mut agent_vers: Vec<String> = vec![];
+        for a in &info.agents {
+            if a.profile_name.is_none() && a.installed {
+                if let Some(v) = &a.version {
+                    agent_vers.push(format!("{} {v}", a.display_name));
+                }
+            }
+        }
+        if !agent_vers.is_empty() {
+            rows.push(form_row(
+                t,
+                "Installed agents",
+                Some(agent_vers.join(" · ")),
+                el(),
+            ));
+        }
+    } else {
+        rows.push(form_row(t, &host_title, Some("Not connected".into()), t.small("—")));
+    }
+
+    // 5. Actions row: Check for Updates + Update All (when both or either ready).
+    let latest_text = s
+        .desktop_update
+        .latest_version
+        .as_deref()
+        .or_else(|| s.host_update.as_ref().and_then(|u| u.latest_version.as_deref()))
+        .map(|v| format!("Latest signed release: v{v}"));
+    let mut actions = row().gap(8.0).center_y();
+    if s.any_update_available() && !s.update_busy() {
+        actions = actions.child(
+            t.small_button("Update Now", |s: &mut App| s.click_update())
+                .key("settings-update-all"),
+        );
+    }
+    let check_label = if s.desktop_update.phase == UpdatePhase::Checking
+        || s.host_update.as_ref().is_some_and(|u| u.phase == UpdatePhase::Checking)
+    {
+        "Checking…"
+    } else {
+        "Check for Updates"
+    };
+    actions = actions.child(
+        t.small_button(check_label, |s: &mut App| s.check_for_updates())
+            .key("settings-check-updates"),
+    );
+    rows.push(form_row(t, "Updates", latest_text, actions));
+
+    section(
+        t,
+        if t.mac() { "Versions & updates" } else { "Versions & Updates" },
+        Some("Versions of this desktop app, the connected host, and its components".into()),
+        t.group(rows, if t.mac() { 12.0 } else { 0.0 }),
+    )
 }
 
 /// How this app reaches its host: the local one, or a paired remote host

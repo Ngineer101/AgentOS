@@ -56,6 +56,7 @@ final class ProtocolContractTests: XCTestCase {
 
         struct Models: Decodable {
             let hostInfo: HostInfoModel
+            let hostUpdateStatus: HostUpdateStatusModel
             let workspace: WorkspaceInfo
             let session: SessionInfo
             let event: HostEvent
@@ -98,6 +99,7 @@ final class ProtocolContractTests: XCTestCase {
 
             enum CodingKeys: String, CodingKey {
                 case hostInfo = "host_info"
+                case hostUpdateStatus = "host_update_status"
                 case workspace, session, event
                 case sessionDelta = "session_delta"
                 case connector
@@ -154,6 +156,13 @@ final class ProtocolContractTests: XCTestCase {
 
         XCTAssertEqual(m.hostInfo.hostId, "host_1")
         XCTAssertEqual(m.hostInfo.protocolVersion, fixture.constants.protocolVersion)
+        XCTAssertEqual(m.hostUpdateStatus.currentVersion, "0.1.0")
+        XCTAssertEqual(m.hostUpdateStatus.latestVersion, "0.2.0")
+        XCTAssertEqual(m.hostUpdateStatus.updateAvailable, true)
+        XCTAssertEqual(m.hostUpdateStatus.phase, .downloading)
+        XCTAssertEqual(m.hostUpdateStatus.progress?.downloadedBytes, 5_000_000)
+        XCTAssertEqual(m.hostUpdateStatus.activeSessions, 2)
+        XCTAssertEqual(m.hostUpdateStatus.toolsRevision, 1)
         XCTAssertEqual(m.hostInfo.agents.first?.agent, "claude")
         XCTAssertEqual(m.workspace.workspaceId, "ws_1")
         XCTAssertEqual(m.session.sessionId, "ses_1")
@@ -313,6 +322,9 @@ final class ProtocolContractTests: XCTestCase {
             "screen_start": RPC.screenStart,
             "screen_stop": RPC.screenStop,
             "usage_quotas": RPC.usageQuotas,
+            "host_update_status": RPC.hostUpdateStatus,
+            "host_update_check": RPC.hostUpdateCheck,
+            "host_update_apply": RPC.hostUpdateApply,
         ]
         XCTAssertEqual(expectedMethods, c.methods)
 
@@ -329,6 +341,7 @@ final class ProtocolContractTests: XCTestCase {
             "usage_quota_changed": RPC.nUsageQuotaChanged,
             "review_pin_changed": RPC.nReviewPinChanged,
             "decision_changed": RPC.nDecisionChanged,
+            "host_update_changed": RPC.nHostUpdateChanged,
         ]
         XCTAssertEqual(expectedNotifications, c.notifications)
 

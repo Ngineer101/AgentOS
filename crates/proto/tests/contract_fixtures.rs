@@ -685,6 +685,9 @@ fn build_contract() -> Value {
         ("screen_start", m::SCREEN_START),
         ("screen_stop", m::SCREEN_STOP),
         ("usage_quotas", m::USAGE_QUOTAS),
+        ("host_update_status", m::HOST_UPDATE_STATUS),
+        ("host_update_check", m::HOST_UPDATE_CHECK),
+        ("host_update_apply", m::HOST_UPDATE_APPLY),
     ]
     .into_iter()
     .collect();
@@ -702,6 +705,7 @@ fn build_contract() -> Value {
         "usage_quota_changed": m::N_USAGE_QUOTA_CHANGED,
         "review_pin_changed": m::N_REVIEW_PIN_CHANGED,
         "decision_changed": m::N_DECISION_CHANGED,
+        "host_update_changed": m::N_HOST_UPDATE_CHANGED,
     });
 
     let event_types = json!({
@@ -761,8 +765,30 @@ fn build_contract() -> Value {
         "session_states": session_states,
     });
 
+    let host_update_status = HostUpdateStatus {
+        current_version: "0.1.0".into(),
+        latest_version: Some("0.2.0".into()),
+        update_available: true,
+        release_url: Some("https://github.com/Ngineer101/AgentOS/releases/tag/v0.2.0".into()),
+        can_update: true,
+        cannot_update_reason: None,
+        phase: UpdatePhase::Downloading,
+        progress: Some(UpdateProgress {
+            downloaded_bytes: 5_000_000,
+            total_bytes: Some(10_000_000),
+        }),
+        error: None,
+        checked_at: Some(1_700_000_000_000),
+        active_sessions: 2,
+        active_terminals: 1,
+        active_browsers: 0,
+        cli_version: Some("0.1.0".into()),
+        tools_revision: Some(1),
+    };
+
     let models = json!({
         "host_info": host_info,
+        "host_update_status": host_update_status,
         "workspace": workspace,
         "session": session,
         "event": event,

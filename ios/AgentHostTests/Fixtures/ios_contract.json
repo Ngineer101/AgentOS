@@ -60,6 +60,9 @@
       "events_subscribe": "events.subscribe",
       "events_unsubscribe": "events.unsubscribe",
       "host_info": "host.info",
+      "host_update_apply": "host.update_apply",
+      "host_update_check": "host.update_check",
+      "host_update_status": "host.update_status",
       "memory_consolidate": "memory.consolidate",
       "memory_page_delete": "memory.page_delete",
       "memory_page_save": "memory.page_save",
@@ -117,6 +120,7 @@
       "decision_changed": "decision.changed",
       "device_revoked": "device.revoked",
       "event": "event",
+      "host_update_changed": "host.update_changed",
       "memory_changed": "memory.changed",
       "note_changed": "note.changed",
       "review_pin_changed": "review_pin.changed",
@@ -125,7 +129,7 @@
       "session_delta": "session.delta",
       "usage_quota_changed": "usage.quota_changed"
     },
-    "protocol_version": 37,
+    "protocol_version": 38,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -492,7 +496,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 37,
+      "protocol_version": 38,
       "relay": {
         "configured": true,
         "connected": true,
@@ -510,6 +514,24 @@
         "runtime_version": "0.9.0"
       },
       "version": "0.1.0"
+    },
+    "host_update_status": {
+      "active_browsers": 0,
+      "active_sessions": 2,
+      "active_terminals": 1,
+      "can_update": true,
+      "checked_at": 1700000000000,
+      "cli_version": "0.1.0",
+      "current_version": "0.1.0",
+      "latest_version": "0.2.0",
+      "phase": "downloading",
+      "progress": {
+        "downloaded_bytes": 5000000,
+        "total_bytes": 10000000
+      },
+      "release_url": "https://github.com/Ngineer101/AgentOS/releases/tag/v0.2.0",
+      "tools_revision": 1,
+      "update_available": true
     },
     "memory_changed": {
       "revision_id": "mrev_1",

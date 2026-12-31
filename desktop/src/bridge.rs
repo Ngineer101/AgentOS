@@ -61,6 +61,8 @@ pub enum Tag {
     Subscribed(String),
     /// `voice.status` or `voice.download`.
     Voice,
+    /// `host.update_status`, `host.update_check`, or `host.update_apply`.
+    HostUpdate,
     /// `project.browse` with no path: the project folders.
     ProjectRoots,
     /// `screen.status`, `screen.set_policy` or `screen.stop`: answered with the status.
@@ -224,6 +226,10 @@ pub enum ToHost {
     UseRemote(PathBuf),
     /// Connect back to the local host's socket.
     UseLocal,
+    /// Check GitHub Releases for a newer signed desktop app build.
+    CheckDesktopUpdate,
+    /// Download, verify, install/stage, and relaunch the desktop app.
+    ApplyDesktopUpdate,
 }
 
 /// Traffic for one of the host's terminals. Sent one after another, never side by side:
@@ -311,6 +317,10 @@ pub enum FromHost {
     Transcribed(Result<String, String>),
     /// Everything heard so far in dictation `gen`; `done` with the final text.
     LiveText { gen: u64, done: bool, result: Result<String, String> },
+    /// Desktop self-updater status changed (independent of any host connection).
+    DesktopUpdate(crate::updater::DesktopUpdateStatus),
+    /// Desktop update has spawned its relaunch helper and the current process should exit.
+    DesktopRelaunchReady,
 }
 
 pub struct Bridge {
@@ -469,6 +479,44 @@ impl Cmds {
                 if let Some(p) = self.pairing.take() {
                     p.abort();
                 }
+                Sorted::Handled
+            }
+            ToHost::CheckDesktopUpdate => {
+                let out = self.out.clone();
+                let waker = self.waker.clone();
+                tokio::spawn(async move {
+                    let st = crate::updater::check_now().await;
+                    let _ = out.send(FromHost::DesktopUpdate(st));
+                    waker();
+                });
+                Sorted::Handled
+            }
+            ToHost::ApplyDesktopUpdate => {
+                let out = self.out.clone();
+                let waker = self.waker.clone();
+                tokio::spawn(async move {
+                    let out_emit = out.clone();
+                    let waker_emit = waker.clone();
+                    let res = crate::updater::apply_now(move |st| {
+                        let _ = out_emit.send(FromHost::DesktopUpdate(st));
+                        waker_emit();
+                    })
+                    .await;
+                    match res {
+                        Ok(true) => {
+                            let _ = out.send(FromHost::DesktopRelaunchReady);
+                            waker();
+                        }
+                        Ok(false) => {}
+                        Err(e) => {
+                            let mut st = crate::updater::DesktopUpdateStatus::default();
+                            st.phase = agenthost_proto::UpdatePhase::Failed;
+                            st.error = Some(e);
+                            let _ = out.send(FromHost::DesktopUpdate(st));
+                            waker();
+                        }
+                    }
+                });
                 Sorted::Handled
             }
             cmd => Sorted::ForHost(cmd),
@@ -835,6 +883,19 @@ fn start_inner(socket: PathBuf, check_remote: bool, waker: rune::Waker, shown: c
                         None
                     },
                 ));
+                if check_remote && crate::updater::passive_checks_enabled() {
+                    let out_u = out_tx.clone();
+                    let waker_u = waker.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(crate::updater::INITIAL_CHECK_DELAY).await;
+                        loop {
+                            let st = crate::updater::check_now().await;
+                            let _ = out_u.send(FromHost::DesktopUpdate(st));
+                            waker_u();
+                            tokio::time::sleep(crate::updater::CHECK_EVERY).await;
+                        }
+                    });
+                }
                 let mut cmds = Cmds {
                     rx: cmd_rx,
                     backlog: VecDeque::new(),
@@ -983,7 +1044,7 @@ fn start_inner(socket: PathBuf, check_remote: bool, waker: rune::Waker, shown: c
                                     FromHost::Downloaded { attachment_id: id, result }
                                 }
                                 ToHost::Transcribe { wav } => FromHost::Transcribed(c.transcribe_wav(&wav, None).await.map_err(|e| format!("{e:#}"))),
-                                ToHost::Live(_) | ToHost::Term(_) | ToHost::Browser(_) | ToHost::UseRemote(_) | ToHost::UseLocal | ToHost::PairRemote { .. } | ToHost::CancelPair => unreachable!(),
+                                ToHost::Live(_) | ToHost::Term(_) | ToHost::Browser(_) | ToHost::UseRemote(_) | ToHost::UseLocal | ToHost::PairRemote { .. } | ToHost::CancelPair | ToHost::CheckDesktopUpdate | ToHost::ApplyDesktopUpdate => unreachable!(),
                             };
                             reply.send(msg);
                         });

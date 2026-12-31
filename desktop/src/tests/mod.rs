@@ -9,6 +9,7 @@ mod notes_memory;
 mod panels;
 mod remote_pairing;
 mod ui_interactions;
+mod updates;
 mod usage;
 
 use crate::bridge;

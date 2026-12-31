@@ -21,6 +21,7 @@ pub mod files;
 pub mod terminal;
 pub mod tunnel;
 pub mod types;
+pub mod update;
 pub mod usage;
 
 pub use jsonrpc::{Message, Notification, Request, Response, RpcError};
@@ -36,6 +37,7 @@ pub use skill::*;
 pub use files::*;
 pub use terminal::*;
 pub use types::*;
+pub use update::*;
 pub use usage::*;
 
 /// Version of the client protocol. `hello` refuses clients on an older version.
@@ -121,7 +123,11 @@ pub use usage::*;
 /// (`review_pin.*`, `review_pin.changed`, `review_pin.applied`) and
 /// structured untrusted agent decisions (`decision.*`, `decision.changed`,
 /// `decision.requested`, `decision.resolved`, `agenthost__ask_decision`).
-pub const PROTOCOL_VERSION: u32 = 37;
+/// 38: signed self-updates and version visibility (`host.update_status`,
+/// `host.update_check`, `host.update_apply`, `host.update_changed`). Paired
+/// devices may trigger signed upgrades from the compiled-in repository; the
+/// host verifies the Ed25519 release signature and never downgrades.
+pub const PROTOCOL_VERSION: u32 = 38;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

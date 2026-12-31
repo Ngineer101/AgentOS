@@ -46,6 +46,7 @@ pub mod store;
 pub mod terminal;
 pub mod title;
 pub mod tools_manifest;
+pub mod update;
 pub mod uploads;
 pub mod usage;
 pub mod util;
@@ -56,6 +57,11 @@ pub mod integrations;
 
 pub use config::HostConfig;
 pub use host::Host;
+
+/// Build version stamped by `scripts/release.sh` (or `CARGO_PKG_VERSION` for dev builds).
+pub const BUILD_VERSION: &str = env!("AGENTHOST_BUILD_VERSION");
+/// True when built with `AGENTHOST_RELEASE_VERSION` set (published release artifact).
+pub const IS_RELEASE: bool = matches!(env!("AGENTHOST_IS_RELEASE").as_bytes(), b"1");
 
 use std::sync::Arc;
 
@@ -76,6 +82,7 @@ pub async fn start(host: Arc<Host>) -> anyhow::Result<tokio::task::JoinHandle<()
     host.push.spawn();
     host.automations.spawn();
     host.pr_states.spawn();
+    host.updater.spawn(host.clone());
     let task = api::serve_unix(host.clone(), &socket).await?;
     let resumed = host.sessions.resume_all()?;
     tracing::info!(socket = %socket.display(), resumed, "host listening");

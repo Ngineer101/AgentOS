@@ -159,6 +159,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var connectors: [ConnectorInfo] = []
     /// What the host can show and whether this phone may watch (protocol 3).
     @Published var screenStatus: ScreenStatusModel?
+    /// Signed host update state and component versions (protocol 38).
+    @Published var hostUpdateStatus: HostUpdateStatusModel?
     /// The latest news of a sign-in of an agent (`agent.login_changed`, or
     /// what this phone started). See `AppModel+AgentLogin`.
     @Published var agentLogin: AgentLoginModel?
@@ -929,6 +931,7 @@ final class AppModel: ObservableObject {
             group.addTask { await self.refreshWorkspaces() }
             group.addTask { await self.refreshDeviceName() }
             group.addTask { await self.refreshScreen() }
+            group.addTask { await self.refreshHostUpdateStatus() }
             group.addTask { await self.refreshPushStatus() }
             group.addTask { await self.refreshConnectors() }
             if hasArchived { group.addTask { await self.refreshArchived() } }
@@ -1655,6 +1658,8 @@ final class AppModel: ObservableObject {
             catchUpIfBehind(s.sessionId, hostLastSeq: s.lastSeq)
         case RPC.nScreenChanged:
             screenStatus = try? JSONDecoder().decode(ScreenStatusModel.self, from: data)
+        case RPC.nHostUpdateChanged:
+            applyHostUpdateChanged(data)
         case RPC.nNoteChanged:
             applyNoteChanged(data)
         case RPC.nReviewPinChanged:

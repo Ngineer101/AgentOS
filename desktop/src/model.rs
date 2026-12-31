@@ -992,6 +992,15 @@ pub struct App {
     pub open_files: Vec<crate::agentfile::Opening>,
     pub next_local_id: u64,
     pub voice: Option<VoiceStatus>,
+    /// Signed host update state (protocol 38); `None` on older hosts.
+    pub host_update: Option<HostUpdateStatus>,
+    /// Desktop app's own signed release updater state.
+    pub desktop_update: crate::updater::DesktopUpdateStatus,
+    /// Asking before restarting the host while sessions/terminals/browsers are active.
+    pub confirm_update: bool,
+    /// When updating both host and desktop in one click, wait for the host to finish
+    /// installing and begin restarting before relaunching the desktop app.
+    pub pending_desktop_update_after_host: bool,
     /// Phone screen sharing (protocol 3); `None` on older hosts.
     pub screen_share: Option<ScreenStatus>,
     pub mic: Mic,
@@ -1301,6 +1310,10 @@ pub fn init() -> App {
         chat_selection: None,
         next_local_id: 1,
         voice: None,
+        host_update: None,
+        desktop_update: crate::updater::DesktopUpdateStatus::default(),
+        confirm_update: false,
+        pending_desktop_update_after_host: false,
         screen_share: None,
         mic: Mic::Idle,
         mic_level: 0.0,
@@ -2671,6 +2684,9 @@ impl App {
         self.downloads.retain(|_, d| matches!(d, crate::agentfile::Download::Saved(_)));
         self.info = None;
         self.voice = None;
+        self.host_update = None;
+        self.confirm_update = false;
+        self.pending_desktop_update_after_host = false;
         self.screen_share = None;
         self.workspaces.clear();
         self.sessions.clear();
@@ -3685,6 +3701,177 @@ impl App {
         self.call(Tag::Voice, m::VOICE_DOWNLOAD, json!({}));
     }
 
+    pub fn host_update_available(&self) -> bool {
+        self.host_update
+            .as_ref()
+            .is_some_and(|u| u.update_available && u.can_update)
+    }
+
+    pub fn desktop_update_available(&self) -> bool {
+        self.desktop_update.update_available && self.desktop_update.can_update
+    }
+
+    pub fn any_update_available(&self) -> bool {
+        self.host_update_available() || self.desktop_update_available()
+    }
+
+    pub fn update_busy(&self) -> bool {
+        self.desktop_update.phase.is_busy()
+            || self
+                .host_update
+                .as_ref()
+                .is_some_and(|u| u.phase.is_busy())
+    }
+
+    pub fn update_active_work_count(&self) -> u32 {
+        self.host_update
+            .as_ref()
+            .map(|u| u.active_sessions + u.active_terminals + u.active_browsers)
+            .unwrap_or(0)
+    }
+
+    pub fn update_tooltip(&self) -> String {
+        if self.desktop_update.phase.is_busy() {
+            return format!(
+                "Desktop update: {}",
+                update_phase_label(self.desktop_update.phase, self.desktop_update.progress.as_ref())
+            );
+        }
+        if let Some(hu) = &self.host_update {
+            if hu.phase.is_busy() {
+                return format!(
+                    "Host update: {}",
+                    update_phase_label(hu.phase, hu.progress.as_ref())
+                );
+            }
+        }
+        let d_avail = self.desktop_update_available();
+        let h_avail = self.host_update_available();
+        let d_ver = self.desktop_update.latest_version.as_deref();
+        let h_ver = self
+            .host_update
+            .as_ref()
+            .and_then(|u| u.latest_version.as_deref());
+        let ver = d_ver.or(h_ver).unwrap_or("new release");
+        match (d_avail, h_avail) {
+            (true, true) => {
+                if self.link_remote {
+                    format!("Update v{ver} available (desktop & remote host) — click to install")
+                } else {
+                    format!("Update v{ver} available (desktop & host) — click to install")
+                }
+            }
+            (true, false) => format!("Desktop update v{ver} available — click to install"),
+            (false, true) => {
+                if self.link_remote {
+                    format!("Remote host update v{ver} available — click to install")
+                } else {
+                    format!("Host update v{ver} available — click to install")
+                }
+            }
+            (false, false) => "Check for updates".into(),
+        }
+    }
+
+    pub fn check_for_updates(&mut self) {
+        if !self.desktop_update.phase.is_busy() {
+            self.desktop_update.phase = UpdatePhase::Checking;
+            self.desktop_update.error = None;
+            if let Some(b) = &self.bridge {
+                b.send(ToHost::CheckDesktopUpdate);
+            }
+        }
+        if self.conn == Conn::Connected
+            && self
+                .info
+                .as_ref()
+                .is_some_and(|i| i.protocol_version >= 38)
+        {
+            if let Some(hu) = self.host_update.as_mut() {
+                if !hu.phase.is_busy() {
+                    hu.phase = UpdatePhase::Checking;
+                    hu.error = None;
+                }
+            }
+            self.call(Tag::HostUpdate, m::HOST_UPDATE_CHECK, json!({}));
+        }
+    }
+
+    pub fn click_update(&mut self) {
+        if self.update_busy() {
+            return;
+        }
+        if !self.any_update_available() {
+            self.check_for_updates();
+            return;
+        }
+        if self.host_update_available() && self.update_active_work_count() > 0 {
+            self.confirm_update = true;
+            return;
+        }
+        self.apply_updates();
+    }
+
+    pub fn apply_updates(&mut self) {
+        self.confirm_update = false;
+        let do_host = self.host_update_available();
+        let do_desktop = self.desktop_update_available();
+        if do_host && do_desktop {
+            self.pending_desktop_update_after_host = true;
+            self.call(Tag::HostUpdate, m::HOST_UPDATE_APPLY, json!({}));
+        } else if do_host {
+            self.pending_desktop_update_after_host = false;
+            self.call(Tag::HostUpdate, m::HOST_UPDATE_APPLY, json!({}));
+        } else if do_desktop {
+            self.pending_desktop_update_after_host = false;
+            self.apply_desktop_update_only();
+        }
+    }
+
+    pub fn apply_host_update_only(&mut self) {
+        if self.host_update_available() && !self.update_busy() {
+            if self.update_active_work_count() > 0 && !self.confirm_update {
+                self.confirm_update = true;
+                return;
+            }
+            self.confirm_update = false;
+            self.pending_desktop_update_after_host = false;
+            self.call(Tag::HostUpdate, m::HOST_UPDATE_APPLY, json!({}));
+        }
+    }
+
+    pub fn apply_desktop_update_only(&mut self) {
+        if self.desktop_update_available() && !self.desktop_update.phase.is_busy() {
+            self.desktop_update.phase = UpdatePhase::Checking;
+            self.desktop_update.error = None;
+            if let Some(b) = &self.bridge {
+                b.send(ToHost::ApplyDesktopUpdate);
+            }
+        }
+    }
+
+    fn on_host_update_status(&mut self, st: HostUpdateStatus) {
+        let was_busy = self
+            .host_update
+            .as_ref()
+            .is_some_and(|u| u.phase.is_busy());
+        if st.phase == UpdatePhase::Failed {
+            self.pending_desktop_update_after_host = false;
+            if was_busy {
+                if let Some(e) = &st.error {
+                    self.error = Some(format!("Host update failed: {e}"));
+                }
+            }
+        } else if st.phase == UpdatePhase::Restarting {
+            self.notice = Some("Host updated and is restarting…".into());
+            if self.pending_desktop_update_after_host {
+                self.pending_desktop_update_after_host = false;
+                self.apply_desktop_update_only();
+            }
+        }
+        self.host_update = Some(st);
+    }
+
     /// Put dictated text at the caret, spaced from what is there.
     fn insert_dictation(&mut self, text: &str) {
         let text = text.trim();
@@ -3770,6 +3957,7 @@ impl App {
                 self.runs.clear();
                 self.refresh_all();
                 self.call(Tag::Voice, m::VOICE_STATUS, json!({}));
+                self.call(Tag::HostUpdate, m::HOST_UPDATE_STATUS, json!({}));
                 self.call(Tag::Screen, m::SCREEN_STATUS, json!({}));
                 // A new connection: the terminals' screens are drawn again from the host,
                 // and the browser's tab is attached to again.
@@ -3783,6 +3971,16 @@ impl App {
                 }
             }
             FromHost::Disconnected(e) => {
+                // If we were updating both host and desktop and the host dropped the
+                // connection to restart, immediately proceed to update & relaunch desktop.
+                if self.pending_desktop_update_after_host
+                    && self.host_update.as_ref().is_some_and(|u| {
+                        matches!(u.phase, UpdatePhase::Installing | UpdatePhase::Restarting)
+                    })
+                {
+                    self.pending_desktop_update_after_host = false;
+                    self.apply_desktop_update_only();
+                }
                 // A dictation can't finish without the host; keep the words so far.
                 if self.live.take().is_some() || matches!(self.mic, Mic::Transcribing) {
                     self.mic = Mic::Idle;
@@ -3813,6 +4011,19 @@ impl App {
                 (Tag::Voice, Ok(v)) => self.voice = parse(v),
                 // An older host without voice: no microphone button.
                 (Tag::Voice, Err(_)) => self.voice = None,
+                (Tag::HostUpdate, Ok(v)) => {
+                    if let Some(st) = parse::<HostUpdateStatus>(v) {
+                        self.on_host_update_status(st);
+                    }
+                }
+                (Tag::HostUpdate, Err(e)) => {
+                    self.pending_desktop_update_after_host = false;
+                    if e.code == agenthost_proto::jsonrpc::codes::METHOD_NOT_FOUND {
+                        self.host_update = None;
+                    } else {
+                        self.error = Some(format!("Host update: {}", e.message));
+                    }
+                }
                 (Tag::Workspaces, Ok(v)) => {
                     self.workspaces = parse(v).unwrap_or_default();
                     if let Some(p) = self.pick_added.clone() {
@@ -4482,6 +4693,19 @@ impl App {
                 (Tag::ForkPreview { .. } | Tag::SessionForked, Err(e)) => self.error = Some(format!("Could not fork the session: {}", e.message)),
                 (_, Err(e)) => self.error = Some(e.message),
             },
+            FromHost::DesktopUpdate(st) => {
+                let was_busy = self.desktop_update.phase.is_busy();
+                if st.phase == UpdatePhase::Failed && was_busy {
+                    if let Some(e) = &st.error {
+                        self.error = Some(format!("Desktop update failed: {e}"));
+                    }
+                }
+                self.desktop_update = st;
+            }
+            FromHost::DesktopRelaunchReady => {
+                #[cfg(not(test))]
+                std::process::exit(0);
+            }
             FromHost::Note(n) => self.on_note(n),
             FromHost::Uploaded { local_id, result } => {
                 for list in self.files.values_mut() {
@@ -5352,6 +5576,11 @@ impl App {
                     self.voice = Some(v);
                 }
             }
+            m::N_HOST_UPDATE_CHANGED => {
+                if let Some(st) = parse::<HostUpdateStatus>(n.params) {
+                    self.on_host_update_status(st);
+                }
+            }
             m::N_PAIRING_DONE => {
                 let ok = n.params["ok"] == json!(true);
                 let name = n.params["device_name"].as_str().unwrap_or("device").to_string();
@@ -5364,6 +5593,28 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+/// Human-readable progress text for an updater phase.
+pub fn update_phase_label(phase: UpdatePhase, progress: Option<&UpdateProgress>) -> String {
+    match phase {
+        UpdatePhase::Idle => "Idle".into(),
+        UpdatePhase::Checking => "Checking for updates…".into(),
+        UpdatePhase::Downloading => match progress {
+            Some(p) if p.total_bytes.is_some_and(|t| t > 0) => {
+                let pct = p.downloaded_bytes.saturating_mul(100) / p.total_bytes.unwrap().max(1);
+                format!("Downloading… {pct}%")
+            }
+            Some(p) if p.downloaded_bytes > 0 => {
+                format!("Downloading… {} MB", p.downloaded_bytes / 1_000_000)
+            }
+            _ => "Downloading…".into(),
+        },
+        UpdatePhase::Verifying => "Verifying signature…".into(),
+        UpdatePhase::Installing => "Installing…".into(),
+        UpdatePhase::Restarting => "Restarting…".into(),
+        UpdatePhase::Failed => "Update failed".into(),
     }
 }
 

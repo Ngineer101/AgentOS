@@ -52,6 +52,7 @@ pub struct Host {
     pub browsers: Arc<crate::browser::Browsers>,
     pub pr_states: Arc<crate::prstate::PrStates>,
     pub logins: Arc<crate::login::Logins>,
+    pub updater: Arc<crate::update::HostUpdater>,
 }
 
 pub fn os_name() -> &'static str {
@@ -97,7 +98,7 @@ impl Host {
     pub fn open(cfg: HostConfig) -> Result<Arc<Host>> {
         cfg.prepare()?;
         let store = Arc::new(Store::open(&cfg.db_path())?);
-        let host_id = store.ensure_host(os_name(), env!("CARGO_PKG_VERSION"))?;
+        let host_id = store.ensure_host(os_name(), crate::BUILD_VERSION)?;
         // Sessions from before the host titled them are named from their first message.
         match store.backfill_prompt_titles() {
             Ok(0) => {}
@@ -139,6 +140,7 @@ impl Host {
         let browsers = crate::browser::Browsers::new(ctx.clone());
         let pr_states = crate::prstate::PrStates::new(ctx.clone());
         let logins = crate::login::Logins::new(ctx.clone());
+        let updater = crate::update::HostUpdater::new(ctx.clone());
         Ok(Arc::new(Host {
             ctx,
             sessions,
@@ -152,6 +154,7 @@ impl Host {
             browsers,
             pr_states,
             logins,
+            updater,
         }))
     }
 
@@ -182,7 +185,7 @@ impl Host {
     pub fn info(&self) -> HostInfo {
         HostInfo {
             host_id: self.ctx.host_id.clone(),
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::BUILD_VERSION.into(),
             os: os_name().into(),
             protocol_version: PROTOCOL_VERSION,
             agents: self.agent_statuses(),

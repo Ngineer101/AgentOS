@@ -28,8 +28,10 @@
 #   --docker-cmd <cmd>          Container engine: docker or podman (default: auto-detect)
 #   --sign-identity <id>        macOS Developer ID Application identity (default: ad-hoc "-")
 #   --notarize-profile <name>   macOS `xcrun notarytool` keychain profile for DMG notarization
+#   --release-key <path>        Ed25519 key for signing SHA256SUMS.txt (default: ~/.config/agenthost/release-signing.key)
+#   --no-sign                   Skip signing SHA256SUMS.txt on --publish (not recommended)
 #   --dry-run                   Build artifacts in dist/<version> without uploading to GitHub
-#   --publish                   Mark the GitHub release as published (non-draft) after uploading
+#   --publish                   Sign SHA256SUMS.txt and mark the GitHub release as published
 #   -h, --help                  Show this help
 set -euo pipefail
 
@@ -44,6 +46,8 @@ native_linux=0
 docker_cmd=""
 sign_identity="-"
 notarize_profile=""
+release_key="${AGENTHOST_RELEASE_SIGNING_KEY:-$HOME/.config/agenthost/release-signing.key}"
+no_sign=0
 dry_run=0
 publish=0
 
@@ -66,6 +70,9 @@ while (( $# )); do
     --sign-identity=*) sign_identity="${a#--sign-identity=}" ;;
     --notarize-profile) notarize_profile="${1:?--notarize-profile needs a keychain profile}"; shift ;;
     --notarize-profile=*) notarize_profile="${a#--notarize-profile=}" ;;
+    --release-key) release_key="${1:?--release-key needs a file path}"; shift ;;
+    --release-key=*) release_key="${a#--release-key=}" ;;
+    --no-sign) no_sign=1 ;;
     --dry-run) dry_run=1 ;;
     --publish) publish=1 ;;
     -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -129,10 +136,10 @@ build_linux_target() {
       echo "error: --native-linux requires a Linux host" >&2; exit 1
     fi
     echo "==> building $target natively (warning: linked against this machine's glibc)"
-    cargo build --release --manifest-path "$root/Cargo.toml" -p agenthost-host -p agenthost-cli
+    AGENTHOST_RELEASE_VERSION="$version" cargo build --release --manifest-path "$root/Cargo.toml" -p agenthost-host -p agenthost-cli
     cp "$root/target/release/agenthostd" "$root/target/release/agenthost" "$out_dir/"
     if (( ! skip_desktop )); then
-      cargo build --release --manifest-path "$root/desktop/Cargo.toml"
+      AGENTHOST_RELEASE_VERSION="$version" cargo build --release --manifest-path "$root/desktop/Cargo.toml"
       cp "$root/desktop/target/release/agenthost-desktop" "$out_dir/"
     fi
   else
@@ -159,6 +166,7 @@ build_linux_target() {
     echo "==> compiling $target inside Ubuntu 22.04 container (host -j${host_jobs}, desktop -j${desktop_jobs})"
     "$docker_cmd" run --rm --platform "$docker_platform" \
       -e CARGO_INCREMENTAL=0 \
+      -e AGENTHOST_RELEASE_VERSION="$version" \
       -v "$root:/src:ro" \
       -v "$out_dir:/out" \
       -v "$cache_vol:/usr/local/cargo/registry" \
@@ -193,7 +201,7 @@ build_darwin_arm64() {
     exit 1
   fi
   echo "==> building host and CLI for darwin-arm64"
-  cargo build --release --manifest-path "$root/Cargo.toml" -p agenthost-host -p agenthost-cli
+  AGENTHOST_RELEASE_VERSION="$version" cargo build --release --manifest-path "$root/Cargo.toml" -p agenthost-host -p agenthost-cli
 
   local stage="$dist/staging-darwin-arm64"
   rm -rf "$stage"
@@ -210,7 +218,7 @@ build_darwin_arm64() {
 
   if (( ! skip_desktop )); then
     echo "==> building desktop app for darwin-arm64"
-    cargo build --release --manifest-path "$root/desktop/Cargo.toml"
+    AGENTHOST_RELEASE_VERSION="$version" cargo build --release --manifest-path "$root/desktop/Cargo.toml"
 
     local short_ver="${version#v}"
     local app="$stage/AgentOS.app"
@@ -261,6 +269,12 @@ EOF
     fi
     uploaded+=("$dmg")
     echo "==> built $dmg"
+
+    # Also archive AgentOS.app as a tar.gz for fast in-app self-updates without mounting a DMG.
+    local app_tar="$dist/AgentOS-${version}-darwin-arm64.tar.gz"
+    tar -czf "$app_tar" -C "$stage" AgentOS.app
+    uploaded+=("$app_tar")
+    echo "==> built $app_tar"
 
     # Generate a matching Homebrew Cask stanza for convenience.
     local dmg_sha
@@ -316,6 +330,10 @@ build_relay_bundle() {
 if grep -q 'pub const TOOLS_MANIFEST_PUBLIC_KEY: Option<&str> = None;' "$root/crates/host/src/tools_manifest.rs"; then
   echo "warning: TOOLS_MANIFEST_PUBLIC_KEY is not configured in crates/host/src/tools_manifest.rs." >&2
   echo "         Run \`scripts/update-tools-manifest.sh --sign-only\` once so released binaries can run \`agenthostd update-tools\`." >&2
+fi
+if grep -q 'pub const RELEASE_SIGNING_PUBLIC_KEY: Option<&str> = None;' "$root/crates/updater/src/lib.rs"; then
+  echo "warning: RELEASE_SIGNING_PUBLIC_KEY is not configured in crates/updater/src/lib.rs." >&2
+  echo "         Run \`agenthostd release-keygen\` and commit the public key so clients can verify signed releases." >&2
 fi
 
 IFS=',' read -r -a target_list <<<"$targets"
@@ -377,8 +395,42 @@ done
 LC_ALL=C sort -k2 "$merged_sums" >"$sums"
 rm -f "$existing_sums" "$merged_sums"
 
+run_hostd_for_sign() {
+  if [[ -x "$root/target/release/agenthostd" ]]; then
+    "$root/target/release/agenthostd" "$@"
+  elif [[ -x "$root/target/debug/agenthostd" ]]; then
+    "$root/target/debug/agenthostd" "$@"
+  else
+    cargo run --quiet --manifest-path "$root/Cargo.toml" -p agenthost-host --bin agenthostd -- "$@"
+  fi
+}
+
+sig_upload=()
+if (( publish && ! no_sign )); then
+  configured_pk="$(sed -nE 's/^pub const RELEASE_SIGNING_PUBLIC_KEY: Option<&str> = Some\("([^"]+)"\);/\1/p' "$root/crates/updater/src/lib.rs")"
+  if [[ -z "$configured_pk" ]]; then
+    echo "error: RELEASE_SIGNING_PUBLIC_KEY is not configured in crates/updater/src/lib.rs." >&2
+    echo "       Run \`agenthostd release-keygen\`, paste the public key into crates/updater/src/lib.rs, commit, and rebuild before --publish (or pass --no-sign)." >&2
+    exit 1
+  fi
+  if [[ ! -f "$release_key" ]]; then
+    echo "error: release signing key not found at $release_key (pass --release-key <path> or set AGENTHOST_RELEASE_SIGNING_KEY)" >&2
+    exit 1
+  fi
+  actual_pk="$(run_hostd_for_sign release-pubkey --key "$release_key")"
+  if [[ "$actual_pk" != "$configured_pk" ]]; then
+    echo "error: release signing key $release_key does not match RELEASE_SIGNING_PUBLIC_KEY in crates/updater/src/lib.rs" >&2
+    echo "  key pubkey:  $actual_pk" >&2
+    echo "  configured:  $configured_pk" >&2
+    exit 1
+  fi
+  echo "==> signing SHA256SUMS.txt for $version"
+  run_hostd_for_sign release-sign "$sums" --tag "$version" --key "$release_key"
+  sig_upload+=("${sums}.sig")
+fi
+
 echo "==> uploading artifacts to $repo release $version"
-gh release upload "$version" --repo "$repo" --clobber "${uploaded[@]}" "$sums"
+gh release upload "$version" --repo "$repo" --clobber "${uploaded[@]}" "$sums" "${sig_upload[@]}"
 
 if (( publish )); then
   echo "==> publishing GitHub release $version"

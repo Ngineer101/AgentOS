@@ -8,4 +8,5 @@ pub mod relay;
 pub mod screen;
 pub mod sessions;
 pub mod skills;
+pub mod update;
 pub mod workspaces;

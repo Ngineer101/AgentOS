@@ -79,6 +79,7 @@ dependencies = [
  "agenthost-client",
  "agenthost-host",
  "agenthost-proto",
+ "agenthost-updater",
  "alacritty_terminal",
  "base64 0.22.1",
  "bytes",
@@ -106,6 +107,7 @@ name = "agenthost-host"
 version = "0.1.0"
 dependencies = [
  "agenthost-proto",
+ "agenthost-updater",
  "anyhow",
  "async-trait",
  "base64 0.22.1",
@@ -165,6 +167,24 @@ dependencies = [
  "thiserror 2.0.21",
  "url",
  "x25519-dalek",
+]
+
+[[package]]
+name = "agenthost-updater"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "flate2",
+ "hex",
+ "rand 0.8.8",
+ "reqwest",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "url",
 ]
 
 [[package]]

@@ -10,6 +10,9 @@ struct SettingsView: View {
     @State private var showScreen = false
     /// The login being signed in from this iPhone.
     @State private var signInTarget: AgentLoginTarget?
+    @State private var confirmHostUpdate = false
+    @State private var checkingUpdate = false
+    @State private var updateError: String?
 
     var body: some View {
         List {
@@ -35,6 +38,7 @@ struct SettingsView: View {
 
             securitySection
             agentsSection
+            versionsSection
             deviceSection
 
             Section {
@@ -55,6 +59,9 @@ struct SettingsView: View {
         .task {
             if model.archivedSessions == nil { await model.refreshArchived() }
             if model.hostSupportsAutomations && model.automations == nil { await model.refreshAutomations() }
+            if model.hostSupportsUpdate && model.hostUpdateStatus == nil {
+                await model.refreshHostUpdateStatus()
+            }
         }
         .fullScreenCover(isPresented: $showScreen) {
             HostScreenView().environmentObject(model)
@@ -67,6 +74,15 @@ struct SettingsView: View {
             Button("Unpair", role: .destructive) { model.unpair() }
         } message: {
             Text("You will need to scan a new QR code on the computer to use this host again.")
+        }
+        .confirmationDialog(
+            "Update \(model.hostName) to v\(model.hostUpdateStatus?.latestVersion ?? "latest")?",
+            isPresented: $confirmHostUpdate,
+            titleVisibility: .visible
+        ) {
+            Button("Update & Restart Host") { triggerHostUpdate() }
+        } message: {
+            Text(hostUpdateConfirmMessage)
         }
     }
 
@@ -283,6 +299,12 @@ struct SettingsView: View {
         AgentBadge(agent: a.agent)
         VStack(alignment: .leading, spacing: 2) {
             Text(a.label)
+            if let ver = a.version, !ver.isEmpty, a.installed {
+                Text(ver)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             if !a.available, !signIn, let fix = a.fix {
                 Text(fix)
                     .font(.caption2.monospaced())
@@ -304,6 +326,157 @@ struct SettingsView: View {
         if !a.installed { return "Not installed" }
         if !a.loggedIn { return "Not logged in" }
         return a.problem ?? "Unavailable"
+    }
+
+    private var appVersionString: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "v\(short) (\(build))"
+    }
+
+    private var hostUpdateConfirmMessage: String {
+        guard let st = model.hostUpdateStatus else {
+            return "The host will download the signed release and restart."
+        }
+        var parts: [String] = []
+        if st.activeSessions > 0 {
+            parts.append(st.activeSessions == 1
+                ? "1 active session will pause and resume after restart"
+                : "\(st.activeSessions) active sessions will pause and resume after restart")
+        }
+        if st.activeTerminals > 0 {
+            parts.append(st.activeTerminals == 1
+                ? "1 open terminal will close"
+                : "\(st.activeTerminals) open terminals will close")
+        }
+        if st.activeBrowsers > 0 {
+            parts.append(st.activeBrowsers == 1
+                ? "1 workspace browser tab will close"
+                : "\(st.activeBrowsers) workspace browser tabs will close")
+        }
+        return parts.isEmpty
+            ? "The host will download the signed release and restart."
+            : parts.joined(separator: "; ") + "."
+    }
+
+    private func triggerHostUpdate() {
+        updateError = nil
+        Task {
+            do {
+                _ = try await model.applyHostUpdate()
+            } catch {
+                updateError = userMessage(for: error)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var versionsSection: some View {
+        Section {
+            LabeledContent("iOS App") {
+                Text("\(appVersionString) · p\(RPC.hostUpdateProtocolVersion)")
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            if let info = model.hostInfo {
+                LabeledContent("Host Daemon") {
+                    Text("v\(info.version) · \(info.os) · p\(info.protocolVersion)")
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                if let cli = model.hostUpdateStatus?.cliVersion {
+                    LabeledContent("Host CLI") {
+                        Text("v\(cli)")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let rt = info.sandbox.runtimeVersion {
+                    LabeledContent("Sandbox Runtime") {
+                        Text(rt)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let rev = model.hostUpdateStatus?.toolsRevision {
+                    LabeledContent("Adapter Manifest") {
+                        Text("rev \(rev)")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if model.hostSupportsUpdate {
+                if let st = model.hostUpdateStatus {
+                    if st.phase.isBusy {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text(st.phaseDescription)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if st.updateAvailable, let latest = st.latestVersion {
+                        if st.canUpdate {
+                            Button {
+                                if st.activeWorkCount > 0 {
+                                    confirmHostUpdate = true
+                                } else {
+                                    triggerHostUpdate()
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    SettingsIcon(systemName: "arrow.up.circle.fill", color: .blue)
+                                    Text("Update Host to v\(latest)")
+                                }
+                            }
+                            .disabled(!model.link.isOnline)
+                        } else {
+                            LabeledContent("Host Update") {
+                                Text("v\(latest) available")
+                                    .foregroundStyle(Palette.orange)
+                            }
+                            if let reason = st.cannotUpdateReason {
+                                Text(reason).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    } else if let latest = st.latestVersion {
+                        LabeledContent("Latest Release") {
+                            Text("v\(latest) · Up to date")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let err = st.error ?? updateError {
+                        Text(err).font(.footnote).foregroundStyle(Palette.red)
+                    }
+                }
+                Button {
+                    checkingUpdate = true
+                    updateError = nil
+                    Task {
+                        do {
+                            _ = try await model.checkForHostUpdate()
+                        } catch {
+                            updateError = userMessage(for: error)
+                        }
+                        checkingUpdate = false
+                    }
+                } label: {
+                    HStack {
+                        Text(checkingUpdate ? "Checking for Updates…" : "Check for Host Updates")
+                        if checkingUpdate {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(!model.link.isOnline || checkingUpdate || model.hostUpdateStatus?.phase.isBusy == true)
+            }
+        } header: {
+            GroupHeader("Versions & Updates")
+        } footer: {
+            Text("Host updates verify the signed release checksums on the server before installing and restarting.")
+        }
     }
 
     private var deviceSection: some View {

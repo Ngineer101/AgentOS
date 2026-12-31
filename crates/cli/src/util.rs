@@ -163,7 +163,14 @@ pub fn print_agents(agents: &[AgentStatus]) {
 }
 
 pub fn print_status(info: &HostInfo) {
-    println!("host {}  v{}  {}", info.host_id, info.version, info.os);
+    println!(
+        "host {}  v{}  {}  (protocol {}, cli v{})",
+        info.host_id,
+        info.version,
+        info.os,
+        info.protocol_version,
+        env!("AGENTHOST_BUILD_VERSION")
+    );
     let sb = &info.sandbox;
     println!(
         "\nsandbox: {} {}",

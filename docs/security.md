@@ -230,6 +230,24 @@ Release archives installed by `install.sh` are built locally via
 `scripts/release.sh` (not in GitHub Actions) and verified against
 `SHA256SUMS.txt` before extraction.
 
+## Signed in-app updates (`host.update_*`)
+
+Both the desktop app and `agenthostd` can check for and apply signed releases
+from GitHub Releases when explicitly triggered by the user:
+
+- **Dedicated release signing key:** `scripts/release.sh --publish` signs the
+  merged `SHA256SUMS.txt` with a separate offline Ed25519 release-signing key
+  (`~/.config/agenthost/release-signing.key`, distinct from the `tools.json`
+  key). The signature covers a domain separator, the exact release tag, and
+  the raw checksums file, preventing tag-swap replay attacks.
+- **Upgrade-only and hardcoded source:** clients (including paired remote
+  desktops and iPhones) cannot pass a URL, custom archive, or downgrade target.
+  Updaters fetch only from the compiled-in repository, verify the Ed25519
+  signature and archive SHA-256, require a strictly newer semver version,
+  sanity-check extracted binaries, and swap them atomically.
+- **Dev builds stay untouched:** self-updates are enabled only on release
+  builds stamped by `scripts/release.sh`.
+
 ## Updating agent adapters (`tools.json`)
 
 To pick up new models and adapter fixes without releasing a new `agenthostd`
