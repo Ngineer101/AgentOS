@@ -253,6 +253,71 @@ private struct SessionScreen: View {
         return path
     }
 
+    @ViewBuilder
+    private var stopTurnButton: some View {
+        Button {
+            Task { await run { try await model.cancel(sessionId) } }
+        } label: {
+            Label("Stop Turn", systemImage: "stop.circle")
+        }
+        .disabled(!model.link.isOnline || !isBusy)
+    }
+
+    @ViewBuilder
+    private var sessionLifecycleButtons: some View {
+        if canFork {
+            Button {
+                forkRequest = ForkRequest(sessionId: sessionId)
+            } label: {
+                Label("Fork Session", systemImage: "arrow.triangle.branch")
+            }
+            .disabled(!model.link.isOnline)
+        }
+        if canHandoff, let s = session {
+            Menu {
+                ForEach(model.handoffLogins(s)) { login in
+                    Button {
+                        Task { await run { try await model.handoff(sessionId, to: login) } }
+                    } label: {
+                        if login.available {
+                            Text(login.label)
+                        } else {
+                            Text(login.label)
+                            Text(login.problem.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "Not available")
+                        }
+                    }
+                    .disabled(!login.available)
+                }
+            } label: {
+                Label("Continue With", systemImage: "arrow.left.arrow.right")
+            }
+            .disabled(!model.link.isOnline)
+        }
+        if canResume {
+            Button {
+                resume()
+            } label: {
+                Label("Resume", systemImage: "play")
+            }
+            .disabled(!model.link.isOnline || resuming)
+        }
+        if isArchived {
+            Button {
+                Task { await run { try await model.unarchive(sessionId) } }
+            } label: {
+                Label("Unarchive", systemImage: "tray.and.arrow.up")
+            }
+            .disabled(!model.link.isOnline)
+        } else {
+            Button {
+                archiving = session
+            } label: {
+                Label("Archive", systemImage: "archivebox")
+            }
+            .disabled(!model.link.isOnline || session == nil)
+        }
+    }
+
     var body: some View {
         transcriptScroller
         .background(Color.black)
@@ -267,7 +332,11 @@ private struct SessionScreen: View {
                         }
                         showSides = true
                     } label: {
-                        ToolbarIcon(systemName: "bubble.left.and.text.bubble.right")
+                        if #available(iOS 26, *) {
+                            Label("Side questions", systemImage: "bubble.left.and.text.bubble.right")
+                        } else {
+                            ToolbarIcon(systemName: "bubble.left.and.text.bubble.right")
+                        }
                     }
                     .accessibilityLabel("Side questions")
                     .accessibilityValue("\(sides.count)")
@@ -292,70 +361,28 @@ private struct SessionScreen: View {
                     .accessibilityValue(queuedReviewCount > 0 ? "\(queuedReviewCount) queued comments" : "")
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        Task { await run { try await model.cancel(sessionId) } }
-                    } label: {
-                        Label("Stop Turn", systemImage: "stop.circle")
-                    }
-                    .disabled(!model.link.isOnline || !isBusy)
-                    Divider()
-                    if canFork {
-                        Button {
-                            forkRequest = ForkRequest(sessionId: sessionId)
-                        } label: {
-                            Label("Fork Session", systemImage: "arrow.triangle.branch")
-                        }
-                        .disabled(!model.link.isOnline)
-                    }
-                    if canHandoff, let s = session {
-                        Menu {
-                            ForEach(model.handoffLogins(s)) { login in
-                                Button {
-                                    Task { await run { try await model.handoff(sessionId, to: login) } }
-                                } label: {
-                                    if login.available {
-                                        Text(login.label)
-                                    } else {
-                                        Text(login.label)
-                                        Text(login.problem.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "Not available")
-                                    }
-                                }
-                                .disabled(!login.available)
-                            }
-                        } label: {
-                            Label("Continue With", systemImage: "arrow.left.arrow.right")
-                        }
-                        .disabled(!model.link.isOnline)
-                    }
-                    if canResume {
-                        Button {
-                            resume()
-                        } label: {
-                            Label("Resume", systemImage: "play")
-                        }
-                        .disabled(!model.link.isOnline || resuming)
-                    }
-                    if isArchived {
-                        Button {
-                            Task { await run { try await model.unarchive(sessionId) } }
-                        } label: {
-                            Label("Unarchive", systemImage: "tray.and.arrow.up")
-                        }
-                        .disabled(!model.link.isOnline)
-                    } else {
-                        Button {
-                            archiving = session
-                        } label: {
-                            Label("Archive", systemImage: "archivebox")
-                        }
-                        .disabled(!model.link.isOnline || session == nil)
-                    }
-                } label: {
-                    ToolbarIcon(systemName: "ellipsis")
+            if #available(iOS 26, *) {
+                // On iOS 26+ `.toolbarTitleMenu` enables UIKit's native overflow
+                // menu (`…`). Placing session actions in `.secondaryAction` puts
+                // them directly at the top level of that single system menu
+                // instead of nesting a custom `Menu` inside the overflow menu.
+                ToolbarItemGroup(placement: .secondaryAction) {
+                    stopTurnButton
                 }
-                .accessibilityLabel("Session actions")
+                ToolbarItemGroup(placement: .secondaryAction) {
+                    sessionLifecycleButtons
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        stopTurnButton
+                        Divider()
+                        sessionLifecycleButtons
+                    } label: {
+                        ToolbarIcon(systemName: "ellipsis")
+                    }
+                    .accessibilityLabel("Session actions")
+                }
             }
         }
         .archiveFlow($archiving) { dismiss() }
