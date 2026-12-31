@@ -35,7 +35,7 @@ pub const DEFAULT_REPO: &str = "Ngineer101/AgentOS";
 /// Separate from `tools.json`'s `TOOLS_MANIFEST_PUBLIC_KEY`. Bootstrap with
 /// `agenthostd release-keygen` (or `scripts/release.sh --publish`) and commit
 /// the public key here once.
-pub const RELEASE_SIGNING_PUBLIC_KEY: Option<&str> = None;
+pub const RELEASE_SIGNING_PUBLIC_KEY: Option<&str> = Some("ekvQuZf7hijHvVx+GnjuiY8+8ZyMSE/e3bFG8XRttWM=");
 
 /// Domain-separation prefix signed before `<tag>\n<raw SHA256SUMS.txt>`.
 pub const RELEASE_SIGNING_DOMAIN: &[u8] = b"agenthost-release-sums-v1\n";
