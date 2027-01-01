@@ -320,6 +320,7 @@ impl Renderer {
                 let label = p["option_label"]
                     .as_str()
                     .or(p["option_id"].as_str())
+                    .or(p["note"].as_str())
                     .unwrap_or(if p["deferred"] == true { "deferred" } else { "answered" });
                 println!("\x1b[2m[decision resolved: {label}]\x1b[0m");
             }

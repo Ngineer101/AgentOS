@@ -8,6 +8,7 @@ mod login_and_palette;
 mod notes_memory;
 mod panels;
 mod remote_pairing;
+mod rich_and_pins;
 mod ui_interactions;
 mod updates;
 mod usage;

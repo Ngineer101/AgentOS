@@ -10,6 +10,7 @@ pub mod hookseal;
 pub mod jsonrpc;
 pub mod login;
 pub mod memory;
+pub mod message_pin;
 pub mod methods;
 pub mod model_gateway;
 pub mod note;
@@ -29,6 +30,7 @@ pub use automation::*;
 pub use browser::*;
 pub use login::*;
 pub use memory::*;
+pub use message_pin::*;
 pub use model_gateway::*;
 pub use note::*;
 pub use review::*;
@@ -127,7 +129,11 @@ pub use usage::*;
 /// `host.update_check`, `host.update_apply`, `host.update_changed`). Paired
 /// devices may trigger signed upgrades from the compiled-in repository; the
 /// host verifies the Ed25519 release signature and never downgrades.
-pub const PROTOCOL_VERSION: u32 = 38;
+/// 39: rich session chat UI and message/section pins (`message_pin.*`,
+/// `message_pin.changed`), plus upgraded structured agent choices supporting
+/// multi-select, custom "Other", and multi-question cards (`AgentDecision` /
+/// `DecisionAnswerParams`).
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

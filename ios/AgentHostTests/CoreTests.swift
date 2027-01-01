@@ -306,4 +306,129 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(failed.first?.0, 5)
         XCTAssertEqual(failed.first?.1, 3)
     }
+
+    // MARK: - Rich Markdown blocks, Mermaid diagrams, and resolved decisions
+
+    func testMarkdownParserParsesRichBlocksAndOrdinals() {
+        let src = """
+        ## Deployment Plan
+
+        > [!TIP]
+        > Pin this section before continuing.
+
+        <details>
+        <summary>Advanced flags</summary>
+        Set `RUST_LOG=debug`.
+        </details>
+
+        ```steps
+        title: Release Checks
+        - [x] Run clippy
+        - [ ] Tag release | Push signed tag
+        ```
+
+        ```summary
+        title: Status
+        Rust: Passing | ok | v39
+        ```
+
+        ```compare
+        ### SQLite (Recommended)
+        Single file store.
+        + Zero setup
+        - Single writer
+        ```
+
+        ```mermaid
+        flowchart LR
+          A[Host] --> B[iOS]
+        ```
+
+        ```chips
+        - Run tests | Execute full test suite
+        - Ship it
+        ```
+        """
+        let doc = MarkdownParser.document(src)
+        XCTAssertEqual(doc.sectionOrdinals[0], 0)
+        XCTAssertTrue(doc.blocks.contains { if case .callout(.tip, _) = $0 { return true }; return false })
+        XCTAssertTrue(doc.blocks.contains { if case .details("Advanced flags", _, false) = $0 { return true }; return false })
+        XCTAssertTrue(doc.blocks.contains {
+            if case let .steps(title, items, _, true) = $0 {
+                return title == "Release Checks" && items.count == 2 && items[0].defaultDone && !items[1].defaultDone
+            }
+            return false
+        })
+        XCTAssertTrue(doc.blocks.contains {
+            if case let .summary(title, rows, _, true) = $0 {
+                return title == "Status" && rows.first?.tone == .ok && rows.first?.badge == "v39"
+            }
+            return false
+        })
+        XCTAssertTrue(doc.blocks.contains {
+            if case let .compare(opts, _, true) = $0 {
+                return opts.count == 1 && opts[0].recommended && opts[0].points.count == 2
+            }
+            return false
+        })
+        XCTAssertTrue(doc.blocks.contains { if case .mermaid(_, true) = $0 { return true }; return false })
+        XCTAssertTrue(doc.blocks.contains {
+            if case let .chips(chips, true) = $0 {
+                return chips.count == 2 && chips[0].prompt == "Execute full test suite" && chips[1].prompt == "Ship it"
+            }
+            return false
+        })
+        // Five fenced blocks indexed 0..4 for cross-platform `fence:N` pin anchors.
+        XCTAssertEqual(doc.fenceOrdinals.values.sorted(), [0, 1, 2, 3, 4])
+    }
+
+    func testMermaidParserHandlesCoreDiagramTypes() {
+        if case let .flowchart(fc) = MermaidParser.parse("flowchart LR\n  A[Start] -->|ok| B((Done))") {
+            XCTAssertEqual(fc.direction, .leftRight)
+            XCTAssertEqual(fc.nodes.count, 2)
+            XCTAssertEqual(fc.edges.first?.label, "ok")
+        } else {
+            XCTFail("expected flowchart")
+        }
+
+        if case let .sequence(seq) = MermaidParser.parse("sequenceDiagram\n  Client->>Host: message_pin.add\n  Host-->>Client: ok") {
+            XCTAssertEqual(seq.participants.count, 2)
+            XCTAssertEqual(seq.messages.count, 2)
+            XCTAssertTrue(seq.messages[1].dashed)
+        } else {
+            XCTFail("expected sequence diagram")
+        }
+
+        if case let .pie(pie) = MermaidParser.parse("pie title Time\n  \"Rust\" : 60\n  \"Swift\" : 40") {
+            XCTAssertEqual(pie.title, "Time")
+            XCTAssertEqual(pie.slices.count, 2)
+        } else {
+            XCTFail("expected pie diagram")
+        }
+    }
+
+    func testBuildRowsPairsResolvedDecisionEvents() {
+        let events: [HostEvent] = [
+            HostEvent(sessionId: "s", seq: 1, type: EventKind.decisionRequested, payload: .object([
+                "decision_id": .string("dec_1"),
+                "title": .string("Choose layout"),
+            ]), ts: 10),
+            HostEvent(sessionId: "s", seq: 2, type: EventKind.decisionResolved, payload: .object([
+                "decision_id": .string("dec_1"),
+                "option_labels": .array([.string("Native cards"), .string("Mermaid")]),
+                "note": .string("Keep ticks local"),
+            ]), ts: 20),
+        ]
+        let rows = buildRows(events)
+        XCTAssertEqual(rows.count, 1)
+        if case let .decisionResolved(seq, title, labels, _, note, deferred, _, _) = rows[0] {
+            XCTAssertEqual(seq, 1)
+            XCTAssertEqual(title, "Choose layout")
+            XCTAssertEqual(labels, ["Native cards", "Mermaid"])
+            XCTAssertEqual(note, "Keep ticks local")
+            XCTAssertFalse(deferred)
+        } else {
+            XCTFail("expected decisionResolved row, got \(rows)")
+        }
+    }
 }

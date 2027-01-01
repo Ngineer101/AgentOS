@@ -13,7 +13,7 @@ use agenthost_proto::*;
 use rune::{col, el, icon, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use rune_kit::{Kit, Markdown, MarkdownStyle};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// "create_issue" → "create issue".
 pub fn humanize(tool: &str) -> String {
@@ -28,11 +28,26 @@ pub fn humanize(tool: &str) -> String {
 /// pointer is over the table. Without it a wide table still scrolls, with no bar.
 /// Each finished code block has a Copy button in its top right corner.
 pub(crate) fn reply(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: &Kit) -> El {
-    reply_markdown(src, streaming, width, t, k).build(k)
+    reply_markdown(src, streaming, width, None, t, k).build(k)
+}
+
+/// Render a reply (or pinned excerpt) with full interactive rich blocks (`steps`, `chips`,
+/// `summary`, `compare`, Mermaid diagrams, callouts, `<details>`, local task checkboxes).
+pub(crate) fn reply_in_context(
+    s: &App,
+    session_id: Option<&str>,
+    event_seq: Option<i64>,
+    src: &str,
+    streaming: bool,
+    width: Option<f32>,
+    t: &Theme,
+    k: &Kit,
+) -> El {
+    reply_markdown(src, streaming, width, Some((s, session_id, event_seq)), t, k).build(k)
 }
 
 /// A small square Copy button for a corner of what it copies.
-fn copy_chip(label: &str, t: &Theme) -> El {
+pub(crate) fn copy_chip(label: &str, t: &Theme) -> El {
     row()
         .size(24.0, 24.0)
         .center()
@@ -48,21 +63,27 @@ fn copy_chip(label: &str, t: &Theme) -> El {
         .child(icon(&ic::COPY, 13.0).color(t.text2))
 }
 
-/// A finished reply in the transcript, keyed `key`: [`reply`], and while the pointer is over
-/// it (or the keyboard is in it) a Copy button at the right of each table and each heading,
-/// which copies the table, or the heading's whole section, as the Markdown it was written in
-/// (see [`crate::mdcopy`]).
-///
-/// The buttons float over the reply, each at the top of its block as last laid out, so the
-/// reply itself draws exactly as [`reply`] draws it.
-pub(crate) fn reply_with_copy(key: &str, src: &str, width: Option<f32>, t: &Theme, k: &Kit) -> El {
+/// A finished reply in the transcript, keyed `key`: [`reply_in_context`], and while the pointer
+/// is over it (or the keyboard is in it) Copy and Pin buttons at the right of each table and
+/// each heading, plus a subtle whole-reply Copy/Pin action strip.
+pub(crate) fn reply_with_copy(
+    s: &App,
+    session_id: Option<&str>,
+    event_seq: Option<i64>,
+    key: &str,
+    src: &str,
+    width: Option<f32>,
+    t: &Theme,
+    k: &Kit,
+) -> El {
     use crate::mdcopy::Kind;
     let parts = crate::mdcopy::parts(src);
-    if parts.is_empty() {
-        return reply(src, false, width, t, k).key(key);
-    }
     let name = |kind: Kind, i: usize| format!("{}{i}", if kind == Kind::Table { "table-" } else { "section-" });
-    let md = reply_markdown(src, false, width, t, k).block_keys(parts.iter().enumerate().map(|(i, p)| (p.at, name(p.kind, i)))).build(k).key("md");
+    let mut md_builder = reply_markdown(src, false, width, Some((s, session_id, event_seq)), t, k);
+    if !parts.is_empty() {
+        md_builder = md_builder.block_keys(parts.iter().enumerate().map(|(i, p)| (p.at, name(p.kind, i))));
+    }
+    let md = md_builder.build(k).key("md");
     let own = rune::memo::layout(key);
     let mut c = col().key(key).w_full().hover_group().child(md);
     for (i, p) in parts.into_iter().enumerate() {
@@ -74,7 +95,7 @@ pub(crate) fn reply_with_copy(key: &str, src: &str, width: Option<f32>, t: &Them
             // Level with the heading's first line.
             Kind::Section => ("Copy section as Markdown", "Copied section as Markdown", ((r[3].min(30.0) - 24.0) / 2.0).max(0.0), 0.0),
         };
-        let source = p.source;
+        let source = p.source.clone();
         c = c.child(
             copy_chip(label, t)
                 .key(format!("copy-{name}"))
@@ -86,23 +107,167 @@ pub(crate) fn reply_with_copy(key: &str, src: &str, width: Option<f32>, t: &Them
                 })
                 .pin(None, Some((r[1] - own[1] + top).round()), Some(right), None),
         );
+        if let (Some(sid), Some(seq)) = (session_id, event_seq) {
+            let anchor = p.anchor();
+            let pinned = s.find_message_pin(sid, seq, Some(&anchor)).is_some();
+            let pin_label = match (p.kind, pinned) {
+                (Kind::Table, true) => "Unpin table",
+                (Kind::Table, false) => "Pin table",
+                (Kind::Section, true) => "Unpin section",
+                (Kind::Section, false) => "Pin section",
+            };
+            let pin_title = p.pin_title();
+            let pin_src = p.source;
+            let sid_owned = sid.to_string();
+            let chip = crate::pins::pin_chip(pinned, pin_label, t)
+                .key(format!("pin-{name}"))
+                .group_opacity(if pinned { 0.85 } else { 0.0 }, 1.0)
+                .on_press(move |s: &mut App| {
+                    s.toggle_message_pin(
+                        &sid_owned,
+                        seq,
+                        Some(anchor.clone()),
+                        MessagePinKind::Section,
+                        Some(pin_title.clone()),
+                        Some(pin_src.clone()),
+                    );
+                })
+                .pin(None, Some((r[1] - own[1] + top).round()), Some(right + 28.0), None);
+            c = c.child(chip);
+        }
+    }
+    if let (Some(sid), Some(seq)) = (session_id, event_seq) {
+        let pinned = s.find_message_pin(sid, seq, None).is_some();
+        let sid_owned = sid.to_string();
+        let full_src = src.to_string();
+        let copy_src = src.to_string();
+        let mut bar = row()
+            .key(format!("reply-actions-{seq}"))
+            .w_full()
+            .pt(4.0)
+            .gap(4.0)
+            .center_y()
+            .group_opacity(if pinned { 0.9 } else { 0.0 }, 1.0);
+        bar = bar.child(
+            copy_chip("Copy reply", t)
+                .key(format!("reply-copy-{seq}"))
+                .help("Copy reply as Markdown")
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    tx.copy(copy_src.clone());
+                    s.notice = Some("Copied reply".into());
+                }),
+        );
+        bar = bar.child(
+            crate::pins::pin_chip(
+                pinned,
+                if pinned { "Unpin reply" } else { "Pin reply to session" },
+                t,
+            )
+            .key(format!("reply-pin-{seq}"))
+            .on_press(move |s: &mut App| {
+                s.toggle_message_pin(
+                    &sid_owned,
+                    seq,
+                    None,
+                    MessagePinKind::Reply,
+                    None,
+                    Some(full_src.clone()),
+                );
+            }),
+        );
+        if pinned {
+            bar = bar.child(
+                text("Pinned")
+                    .font(TextStyle::new(t.fs_small, MEDIUM))
+                    .color(t.accent_text)
+                    .ml(4.0),
+            );
+        }
+        c = c.child(bar);
     }
     c
 }
 
 /// A finished reply's row, built once and kept between commits: what it shows depends only on
-/// its text, the look and the column's width (its own layout reads are tracked by the memo),
+/// its text, the look, the column's width, and any local/pinned state belonging to this event,
 /// so a long session doesn't build every reply again for each word of the one arriving.
-fn settled_reply(e: &Event, t: &Theme, k: &Kit) -> El {
+fn settled_reply(s: &App, session_id: &str, e: &Event, t: &Theme, k: &Kit) -> El {
     let key = format!("ev-{}", e.seq);
     let src = e.payload["text"].as_str().unwrap_or("");
     let width = text_width("transcript-rows");
-    if std::env::var_os("NO_MEMO").is_some() { return reply_with_copy(&key, src, width, t, k); }
-    rune::memo(key.clone(), (src, t.look as u8, width.map(f32::to_bits)), || reply_with_copy(&key, src, width, t, k))
+    if std::env::var_os("NO_MEMO").is_some() {
+        return reply_with_copy(s, Some(session_id), Some(e.seq), &key, src, width, t, k);
+    }
+    let step_state: Vec<(&str, bool)> = if s.step_checks.is_empty() {
+        Vec::new()
+    } else {
+        let step_prefix = format!("{session_id}:{}:", e.seq);
+        let mut v: Vec<(&str, bool)> = s
+            .step_checks
+            .iter()
+            .filter(|(k, _)| k.starts_with(&step_prefix))
+            .map(|(k, v)| (k.as_str(), *v))
+            .collect();
+        v.sort_by_key(|(k, _)| *k);
+        v
+    };
+
+    let task_state: Vec<(usize, bool)> = if s.task_checks.is_empty() {
+        Vec::new()
+    } else {
+        let mut v: Vec<(usize, bool)> = s
+            .task_checks
+            .get(&(session_id.to_string(), e.seq))
+            .map(|m| m.iter().map(|(&o, &c)| (o, c)).collect())
+            .unwrap_or_default();
+        v.sort_by_key(|(o, _)| *o);
+        v
+    };
+
+    let detail_state: Vec<&str> = if s.expanded.is_empty() {
+        Vec::new()
+    } else {
+        let detail_prefix = format!("ev-{}-details-", e.seq);
+        let mut v: Vec<&str> = s
+            .expanded
+            .iter()
+            .filter(|k| k.starts_with(&detail_prefix))
+            .map(String::as_str)
+            .collect();
+        v.sort();
+        v
+    };
+
+    let pins = s.session_message_pins(session_id);
+    let pin_state: Vec<Option<&str>> = if pins.is_empty() {
+        Vec::new()
+    } else {
+        let mut v: Vec<Option<&str>> = pins
+            .iter()
+            .filter(|p| p.event_seq == e.seq)
+            .map(|p| p.block_anchor.as_deref())
+            .collect();
+        v.sort();
+        v
+    };
+
+    let state_digest = rune::memo::digest(&(step_state, task_state, detail_state, pin_state, s.can_prompt()));
+    rune::memo(
+        key.clone(),
+        (src, t.look as u8, width.map(f32::to_bits), state_digest),
+        || reply_with_copy(s, Some(session_id), Some(e.seq), &key, src, width, t, k),
+    )
 }
 
 /// [`reply`], before it is built.
-fn reply_markdown(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: &Kit) -> Markdown {
+fn reply_markdown(
+    src: &str,
+    streaming: bool,
+    width: Option<f32>,
+    ctx: Option<(&App, Option<&str>, Option<i64>)>,
+    t: &Theme,
+    k: &Kit,
+) -> Markdown {
     let mut st = MarkdownStyle::from_kit(k)
         .text(t.text)
         .body_font(TextStyle::new(t.fs_msg, 400.0).lh((t.fs_msg * 1.6).round()))
@@ -111,11 +276,37 @@ fn reply_markdown(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: 
         .code_block_font(TextStyle::new(t.fs_mono, 400.0).mono().lh((t.fs_mono * 1.55).round()))
         .table_scroll_bar(Color::WHITE.alpha(0.30), Color::WHITE.alpha(0.50));
     if let Some(w) = width {
-        st = st.text_width(w);
+        st = st.text_width(w).diagram_max_width(w);
     }
+
+    let render_src = if let Some((s, Some(sid), Some(seq))) = ctx {
+        if let Some(ov) = s.task_checks.get(&(sid.to_string(), seq)) {
+            crate::rich::apply_task_overrides(src, ov)
+        } else {
+            src.to_string()
+        }
+    } else {
+        src.to_string()
+    };
+
+    let render_ctx = match ctx {
+        Some((s, Some(sid), Some(seq))) => crate::rich::ReplyRenderCtx::for_event(s, sid, seq),
+        _ => crate::rich::ReplyRenderCtx::plain(),
+    };
+
     let chip = copy_chip("Copy code", t);
-    Markdown::new(src)
+    let t_code = t.clone();
+    let code_ctx = render_ctx.clone();
+    let t_diag = t.clone();
+    let diag_ctx = render_ctx.clone();
+    let t_alert = t.clone();
+
+    let mut md = Markdown::new(render_src)
         .style(st)
+        .alerts(true)
+        .alert_title(move |title, kind| crate::rich::alert_title_view(title, kind, &t_alert))
+        .alert_title_key(t.look as u8)
+        .renderers(crate::rich::build_renderers(render_ctx, t))
         .selectable(true)
         .streaming(streaming)
         .scroll_wide(true)
@@ -127,14 +318,164 @@ fn reply_markdown(src: &str, streaming: bool, width: Option<f32>, t: &Theme, k: 
                 return card;
             }
             let code = c.source.to_string();
-            let copy = chip.clone().key("copy").on_press(move |s: &mut App, tx: &mut Tx| copy_code(s, &code, tx)).pin(None, Some(6.0), Some(6.0), None);
-            col().key(format!("code-{}", c.index)).w_full().child(card).child(copy)
+            let copy = chip
+                .clone()
+                .key("copy")
+                .on_press(move |s: &mut App, tx: &mut Tx| copy_code(s, &code, tx))
+                .pin(None, Some(6.0), Some(6.0), None);
+            let mut wrap = col()
+                .key(format!("code-{}", c.index))
+                .w_full()
+                .child(card)
+                .child(copy);
+            if let (Some(sid), Some(seq)) = (code_ctx.session_id.clone(), code_ctx.event_seq) {
+                let anchor = format!("fence:{}", c.index);
+                let pinned = code_ctx.pinned_anchors.contains(&anchor);
+                let lang = c.language.unwrap_or("");
+                let pin_title = if lang.is_empty() {
+                    "Code block".to_string()
+                } else {
+                    format!("Code ({lang})")
+                };
+                let pin_excerpt = format!("```{lang}\n{}\n```", c.source.trim_end());
+                wrap = wrap.child(
+                    crate::pins::pin_chip(
+                        pinned,
+                        if pinned { "Unpin code block" } else { "Pin code block" },
+                        &t_code,
+                    )
+                    .key("pin")
+                    .on_press(move |s: &mut App| {
+                        s.toggle_message_pin(
+                            &sid,
+                            seq,
+                            Some(anchor.clone()),
+                            MessagePinKind::Section,
+                            Some(pin_title.clone()),
+                            Some(pin_excerpt.clone()),
+                        );
+                    })
+                    .pin(None, Some(6.0), Some(34.0), None),
+                );
+            }
+            wrap
+        })
+        .diagram_frame(move |card, d| {
+            if d.open {
+                return col().key(format!("diagram-{}", d.index)).w_full().child(card);
+            }
+            let src_copy = d.source.to_string();
+            let src_expand = d.source.to_string();
+            let expand_sid = diag_ctx.session_id.clone().unwrap_or_default();
+            let expand_seq = diag_ctx.event_seq.unwrap_or(0);
+            let expand_btn = row()
+                .size(24.0, 24.0)
+                .center()
+                .radius(t_diag.btn_radius)
+                .fill(t_diag.window)
+                .border(if t_diag.mac() { 0.5 } else { 1.0 }, t_diag.card_border)
+                .role("button")
+                .label("Expand diagram")
+                .help("Open diagram larger")
+                .focusable(true)
+                .hover(Color::WHITE.alpha(0.08))
+                .press(Color::WHITE.alpha(0.14))
+                .key(format!("diagram-expand-{}", d.index))
+                .on_press(move |s: &mut App| {
+                    s.viewing_diagram = Some((expand_sid.clone(), expand_seq, src_expand.clone()));
+                })
+                .child(icon(&ic::EXPAND, 12.0).color(t_diag.text2));
+            let copy_btn = copy_chip("Copy Mermaid", &t_diag)
+                .key("diagram-copy")
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    tx.copy(src_copy.clone());
+                    s.notice = Some("Copied Mermaid source".into());
+                });
+            let mut bar = row().gap(4.0).center_y().child(expand_btn).child(copy_btn);
+            if let (Some(sid), Some(seq)) = (diag_ctx.session_id.clone(), diag_ctx.event_seq) {
+                let anchor = format!("fence:{}", d.index);
+                let pinned = diag_ctx.pinned_anchors.contains(&anchor);
+                let pin_excerpt = format!("```mermaid\n{}\n```", d.source.trim());
+                bar = bar.child(
+                    crate::pins::pin_chip(
+                        pinned,
+                        if pinned { "Unpin diagram" } else { "Pin diagram" },
+                        &t_diag,
+                    )
+                    .key("diagram-pin")
+                    .on_press(move |s: &mut App| {
+                        s.toggle_message_pin(
+                            &sid,
+                            seq,
+                            Some(anchor.clone()),
+                            MessagePinKind::Section,
+                            Some("Diagram".into()),
+                            Some(pin_excerpt.clone()),
+                        );
+                    }),
+                );
+            }
+            col()
+                .key(format!("diagram-{}", d.index))
+                .w_full()
+                .child(card)
+                .child(bar.pin(None, Some(8.0), Some(8.0), None))
         })
         .on_link(|s: &mut App, url: &str| {
             if is_web_link(url) {
                 s.open_queue.push(url.to_string());
             }
-        })
+        });
+
+    if let Some((s, Some(sid), Some(seq))) = ctx {
+        let expanded_details: HashMap<usize, bool> = s
+            .expanded
+            .iter()
+            .filter_map(|k| {
+                let rest = k.strip_prefix(&format!("ev-{seq}-details-"))?;
+                let idx = rest.parse::<usize>().ok()?;
+                Some((idx, true))
+            })
+            .collect();
+        let closed_details: HashSet<usize> = s
+            .expanded
+            .iter()
+            .filter_map(|k| {
+                let rest = k.strip_prefix(&format!("ev-{seq}-details-closed-"))?;
+                rest.parse::<usize>().ok()
+            })
+            .collect();
+        md = md.details(
+            move |idx, default_open| {
+                if expanded_details.contains_key(&idx) {
+                    true
+                } else if closed_details.contains(&idx) {
+                    false
+                } else {
+                    default_open
+                }
+            },
+            move |s: &mut App, idx, next_open, _: &mut Tx| {
+                let open_k = format!("ev-{seq}-details-{idx}");
+                let closed_k = format!("ev-{seq}-details-closed-{idx}");
+                if next_open {
+                    s.expanded.remove(&closed_k);
+                    s.expanded.insert(open_k);
+                } else {
+                    s.expanded.remove(&open_k);
+                    s.expanded.insert(closed_k);
+                }
+            },
+        );
+        if !streaming {
+            let sid_task = sid.to_string();
+            md = md.on_task(move |s: &mut App, _block_key, offset, checked| {
+                s.toggle_task_check(&sid_task, seq, offset, checked);
+            });
+        }
+    }
+
+    md
 }
 
 /// Put a code block's text on the clipboard and say so.
@@ -585,6 +926,36 @@ fn row_text(events: &[Event], what: &Row) -> Option<String> {
     .filter(|t| !t.trim().is_empty())
 }
 
+/// What `P` pins when a transcript row is picked with the keyboard.
+fn row_pin_target(events: &[Event], what: &Row) -> Option<(i64, MessagePinKind, String)> {
+    match what {
+        Row::Moved { prompt, .. } | Row::Waiting { prompt, .. } => {
+            let e = events.get(*prompt)?;
+            let txt = e.payload["text"].as_str().unwrap_or("").trim();
+            (!txt.is_empty()).then(|| (e.seq, MessagePinKind::Prompt, txt.to_string()))
+        }
+        Row::Event { at, .. } => {
+            let e = events.get(*at)?;
+            match e.kind {
+                EventType::Prompt => {
+                    let txt = e.payload["text"].as_str().unwrap_or("").trim();
+                    (!txt.is_empty()).then(|| (e.seq, MessagePinKind::Prompt, txt.to_string()))
+                }
+                EventType::AgentMessage => {
+                    let txt = e.payload["text"].as_str().unwrap_or("").trim();
+                    (!txt.is_empty()).then(|| (e.seq, MessagePinKind::Reply, txt.to_string()))
+                }
+                EventType::DecisionRequested | EventType::DecisionResolved => {
+                    let title = e.payload["title"].as_str().unwrap_or("Choice").trim();
+                    Some((e.seq, MessagePinKind::Decision, title.to_string()))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// What Return opens and closes on a picked row: its steps, its thought, its output.
 fn row_toggle(events: &[Event], what: &Row) -> Option<String> {
     match what {
@@ -654,6 +1025,13 @@ pub fn message_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
                 s.reply_to_selection(tx);
             }
         }
+        _ if letter('p') => {
+            if let Some((seq, kind, excerpt)) = picked.as_ref().and_then(|r| row_pin_target(events, r)) {
+                s.toggle_message_pin(&id, seq, None, kind, None, Some(excerpt));
+            } else {
+                s.notice = Some("Nothing to pin here.".into());
+            }
+        }
         // Typing carries on in the message box.
         _ => {
             s.msg_sel = None;
@@ -672,7 +1050,7 @@ fn picked_row(inner: El, toggles: bool, t: &Theme) -> El {
     if toggles {
         keys = keys.child(hint(if mac { "↩" } else { "Enter" }, "Open"));
     }
-    keys = keys.child(hint("C", "Copy")).child(hint("R", "Reply")).child(hint("↑↓", "Move")).child(hint(if mac { "esc" } else { "Esc" }, "Done"));
+    keys = keys.child(hint("C", "Copy")).child(hint("P", "Pin")).child(hint("R", "Reply")).child(hint("↑↓", "Move")).child(hint(if mac { "esc" } else { "Esc" }, "Done"));
     col().w_full().child(col().key("message-picked").w_full().radius(t.card_radius).box_shadow(ring).child(inner)).child(keys)
 }
 
@@ -701,6 +1079,22 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
             move |s: &App, i| match built.get(i) {
                 Some((key, what)) => {
                     let inner = transcript_row(s, &sid, what, &theme, &kit);
+                    let highlighted = key
+                        .strip_prefix("row-ev-")
+                        .and_then(|n| n.parse::<i64>().ok())
+                        .is_some_and(|seq| s.is_event_highlighted(&sid, seq));
+                    let inner = if highlighted {
+                        let ring = rune::Shadow { spread: 2.0, color: theme.accent.alpha(0.65), ..Default::default() };
+                        col()
+                            .w_full()
+                            .padding(4.0)
+                            .radius(theme.card_radius)
+                            .fill(theme.accent.alpha(0.08))
+                            .box_shadow(ring)
+                            .child(inner)
+                    } else {
+                        inner
+                    };
                     let inner = if s.msg_sel.as_deref() == Some(key.as_str()) {
                         let events = s.transcripts.get(&sid).map(|t| t.events.as_slice()).unwrap_or(&[]);
                         picked_row(inner, row_toggle(events, what).is_some(), &theme)
@@ -752,18 +1146,21 @@ pub fn screen(s: &App, id: &str, t: &Theme, k: &Kit) -> El {
         .key("session")
         .w_full()
         .grow(1.0)
-        .min_h(0.0)
-        .child(transcript);
+        .min_h(0.0);
+    if let Some(bar) = crate::pins::pinned_bar(s, id, t) {
+        out = out.child(bar.key("session-pinned-slot"));
+    }
+    out = out.child(transcript);
     if !pending_decisions.is_empty() {
         let mut cards = col().w_full().gap(10.0).pt(8.0);
         for d in pending_decisions {
             cards = cards.child(decision_card(s, d, t));
         }
-        out = out.child(column(t, cards));
+        out = out.child(column(t, cards).key("session-pending-decisions"));
     }
     out
-        .child(composer(s, sess, t))
-        .child(drop_overlay(s, t).unwrap_or_else(el))
+        .child(composer(s, sess, t).key("session-composer-slot"))
+        .child(drop_overlay(s, t).unwrap_or_else(|| el().key("session-drop-slot")))
 }
 
 /// Over the chat while files dragged from another app are over the window: they will go
@@ -2267,12 +2664,13 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
     }
     let events: &[Event] = s.transcripts.get(id).map(|t| t.events.as_slice()).unwrap_or(&[]);
     let prompts: Vec<&Event> = events.iter().filter(|e| e.kind == EventType::Prompt).collect();
-    // Worth having once there is somewhere to go.
-    if prompts.len() < NAV_FROM {
+    let pins = s.active_session_message_pins(id);
+    // Worth having once there is somewhere to go (or pins exist).
+    if prompts.len() < NAV_FROM && pins.is_empty() {
         return None;
     }
     let vp = cx.layout_with("transcript", |r| r)?;
-    let between = if prompts.len() >= NAV_LONG { 3 } else { 1 };
+    let between = if prompts.len() >= NAV_LONG { 3 } else if prompts.len() >= NAV_FROM { 1 } else { 0 };
     // Everything in whole device pixels: on a display scaled by a fraction (1.2×, 1.5×) a
     // 2 pt line would otherwise come out a pixel thicker in some rows than in others.
     let scale = cx.env().scale.max(0.5);
@@ -2280,7 +2678,9 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
     let (row_h, line_h) = (px(12.0), px(2.0));
     let line_top = px((12.0 - 2.0) / 2.0);
     let said = |e: &Event| clip(&one_line(e.payload["text"].as_str().unwrap_or("")), 60);
-    let line = |key: String, tip: String, keys: String, f: Box<dyn Fn(&mut App, &mut Tx)>| {
+    let line = |key: String, tip: String, keys: String, accent: bool, f: Box<dyn Fn(&mut App, &mut Tx)>| {
+        let base_fill = if accent { t.accent_text } else { Color::WHITE.alpha(0.28) };
+        let hover_fill = if accent { t.accent_text } else { Color::WHITE };
         let hit = row()
             .key(key)
             .size(NAV_W, row_h)
@@ -2291,18 +2691,39 @@ pub fn to_top_button(s: &App, t: &Theme, cx: &mut rune::Cx<App>) -> Option<El> {
             .help_side(rune::Side::Right)
             .hover_group()
             .on_press(move |s: &mut App, tx: &mut Tx| f(s, tx))
-            .child(el().w(px(12.0)).h(line_h).mt(line_top).radius(line_h / 2.0).fill(Color::WHITE.alpha(0.28)).group_color(Color::WHITE).group_opacity(0.55, 1.0));
+            .child(el().w(px(if accent { 14.0 } else { 12.0 })).h(line_h).mt(line_top).radius(line_h / 2.0).fill(base_fill).group_color(hover_fill).group_opacity(if accent { 0.85 } else { 0.55 }, 1.0));
         t.help_keys(hit, &keys)
     };
     let mut c = col().key("transcript-nav").gap(0.0).role("navigation").label("Places in this conversation");
-    c = c.child(line("to-top".into(), "First message".into(), crate::commands::label(s.look, crate::commands::Cmd::ScrollTop), Box::new(|s, tx| s.scroll_transcript(true, tx))));
-    for i in 1..=between {
-        let p = prompts[(prompts.len() - 1) * i / (between + 1)];
-        let key = format!("row-ev-{}", p.seq);
-        c = c.child(line(format!("nav-{i}"), said(p), String::new(), Box::new(move |_, tx| tx.scroll_into_view(key.clone()))));
+    let mut count = 0usize;
+    if prompts.len() >= NAV_FROM {
+        c = c.child(line("to-top".into(), "First message".into(), crate::commands::label(s.look, crate::commands::Cmd::ScrollTop), false, Box::new(|s, tx| s.scroll_transcript(true, tx))));
+        count += 1;
+        for i in 1..=between {
+            let p = prompts[(prompts.len() - 1) * i / (between + 1)];
+            let key = format!("row-ev-{}", p.seq);
+            c = c.child(line(format!("nav-{i}"), said(p), String::new(), false, Box::new(move |_, tx| tx.scroll_into_view(key.clone()))));
+            count += 1;
+        }
     }
-    c = c.child(line("to-bottom".into(), "Latest message".into(), crate::commands::label(s.look, crate::commands::Cmd::ScrollBottom), Box::new(|s, tx| s.scroll_transcript(false, tx))));
-    let h = row_h * (between + 2) as f32;
+    for pin in pins.iter().take(5) {
+        let sid_owned = id.to_string();
+        let seq = pin.event_seq;
+        let tip = format!("Pinned: {}", clip(&pin.title, 56));
+        c = c.child(line(
+            format!("nav-pin-{}", pin.pin_id),
+            tip,
+            String::new(),
+            true,
+            Box::new(move |s, tx| s.jump_to_message(&sid_owned, seq, tx)),
+        ));
+        count += 1;
+    }
+    if prompts.len() >= NAV_FROM {
+        c = c.child(line("to-bottom".into(), "Latest message".into(), crate::commands::label(s.look, crate::commands::Cmd::ScrollBottom), false, Box::new(|s, tx| s.scroll_transcript(false, tx))));
+        count += 1;
+    }
+    let h = row_h * count as f32;
     Some(c.pin(Some(px(vp[0] + NAV_LEFT)), Some(px(vp[1] + (vp[3] - h) / 2.0)), None, None))
 }
 
@@ -2576,29 +2997,56 @@ fn prompt_row(s: &App, session: &str, e: &Event, under: Option<El>, editable: bo
         c = c.child(u);
     } else {
         let chip = crate::memory::chip(s, e, t);
-        if chip.is_some() || editable {
-            let mut meta = row().gap(8.0).center_y();
-            if let Some(ch) = chip {
-                meta = meta.child(ch);
-            }
-            if editable {
-                if is_editing {
-                    meta = meta.child(text("Editing…").font(TextStyle::new(t.fs_small, MEDIUM)).color(t.accent_text));
-                } else {
-                    let sid = session.to_string();
-                    let seq = e.seq;
-                    meta = meta.child(
-                        t.icon_act(&ic::PENCIL, "Edit and resend from here", move |s: &mut App| {
-                            s.begin_edit_prompt(&sid, seq);
-                        })
-                        .key(format!("edit-sent-{seq}")),
-                    );
-                }
-            }
-            c = c.child(meta);
+        let pinned = s.find_message_pin(session, e.seq, None).is_some();
+        let mut meta = row().gap(8.0).center_y();
+        if let Some(ch) = chip {
+            meta = meta.child(ch);
         }
+        if editable {
+            if is_editing {
+                meta = meta.child(text("Editing…").font(TextStyle::new(t.fs_small, MEDIUM)).color(t.accent_text));
+            } else {
+                let sid = session.to_string();
+                let seq = e.seq;
+                meta = meta.child(
+                    t.icon_act(&ic::PENCIL, "Edit and resend from here", move |s: &mut App| {
+                        s.begin_edit_prompt(&sid, seq);
+                    })
+                    .key(format!("edit-sent-{seq}")),
+                );
+            }
+        }
+        let sid_pin = session.to_string();
+        let seq_pin = e.seq;
+        let prompt_txt = str_of(&p["text"]);
+        let pin_btn = row()
+            .key(format!("pin-prompt-{seq_pin}"))
+            .size(22.0, 22.0)
+            .center()
+            .radius(t.btn_radius)
+            .fill(if pinned { t.accent.alpha(0.16) } else { Color::TRANSPARENT })
+            .role("button")
+            .label(if pinned { "Unpin prompt" } else { "Pin prompt" })
+            .help(if pinned { "Unpin prompt" } else { "Pin prompt to session" })
+            .focusable(true)
+            .hover(Color::WHITE.alpha(0.08))
+            .press(Color::WHITE.alpha(0.14))
+            .group_opacity(if pinned { 1.0 } else { 0.0 }, 1.0)
+            .on_press(move |s: &mut App| {
+                s.toggle_message_pin(
+                    &sid_pin,
+                    seq_pin,
+                    None,
+                    MessagePinKind::Prompt,
+                    None,
+                    Some(prompt_txt.clone()),
+                );
+            })
+            .child(icon(&ic::PIN, 12.0).color(if pinned { t.accent_text } else { t.text3 }));
+        meta = meta.child(pin_btn);
+        c = c.child(meta);
     }
-    row().w_full().child(el().grow(1.0)).child(c)
+    row().w_full().hover_group().child(el().grow(1.0)).child(c)
 }
 
 fn fate_label(label: &str, t: &Theme) -> El {
@@ -2648,7 +3096,7 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
     Some(match e.kind {
         EventType::Prompt => prompt_row(s, &sess.session_id, e, None, editable, t, k),
         // (Its key is the row's: `screen` and `activity` give it the same one again.)
-        EventType::AgentMessage => settled_reply(e, t, k),
+        EventType::AgentMessage => settled_reply(s, &sess.session_id, e, t, k),
         EventType::AgentThought => {
             let key = format!("th-{}", e.seq);
             let open = s.expanded.contains(&key);
@@ -2717,7 +3165,16 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
         EventType::DecisionRequested => {
             if let Some(did) = p["decision_id"].as_str() {
                 if let Some(pending) = s.decisions.iter().find(|d| d.decision_id == did) {
-                    return Some(decision_card(s, pending, t));
+                    return Some(col().w_full().child(decision_card(s, pending, t)));
+                }
+                // Check if this decision has a matching `DecisionResolved` event in the transcript.
+                if let Some(res_ev) = s.transcripts.get(&sess.session_id).and_then(|tr| {
+                    active_events(&tr.events).into_iter().rev().find(|ev| {
+                        ev.kind == EventType::DecisionResolved
+                            && ev.payload["decision_id"].as_str() == Some(did)
+                    })
+                }) {
+                    return Some(col().w_full().child(resolved_decision_card(s, &sess.session_id, e, res_ev, t)));
                 }
             }
             let title = p["title"].as_str().unwrap_or("Agent asked for a choice");
@@ -2733,20 +3190,20 @@ fn event_row(s: &App, sess: &Session, e: &Event, next_ts: Option<i64>, results: 
             row().w_full().py(2.0).child(badge)
         }
         EventType::DecisionResolved => {
-            let label = p["option_label"]
-                .as_str()
-                .or(p["option_id"].as_str())
-                .unwrap_or(if p["deferred"] == true { "Deferred" } else { "Answered" });
-            let badge = row()
-                .key(format!("decision-res-{}", e.seq))
-                .gap(6.0)
-                .px(10.0)
-                .py(3.0)
-                .center_y()
-                .radius(t.box_radius)
-                .fill(Color::WHITE.alpha(0.05))
-                .child(text(format!("Choice resolved: {}", clip(label, 80))).font(TextStyle::new(t.fs_small, 400.0)).color(t.text2));
-            row().w_full().py(2.0).child(badge)
+            // If the matching `DecisionRequested` event is in the active transcript, it already
+            // renders the unified resolved card, so avoid duplicating a second pill below it.
+            if let Some(did) = p["decision_id"].as_str() {
+                let has_req = s.transcripts.get(&sess.session_id).is_some_and(|tr| {
+                    active_events(&tr.events).into_iter().any(|ev| {
+                        ev.kind == EventType::DecisionRequested
+                            && ev.payload["decision_id"].as_str() == Some(did)
+                    })
+                });
+                if has_req {
+                    return None;
+                }
+            }
+            return Some(col().w_full().child(resolved_decision_card(s, &sess.session_id, e, e, t)));
         }
         EventType::PinBatchApplied => {
             let count = p["count"].as_u64().unwrap_or(0);
@@ -3319,18 +3776,19 @@ fn install_card(s: &App, agent: &str, pending: &PendingApproval, t: &Theme) -> E
     card.child(buttons.child(el().grow(1.0)).child(deny).child(approve))
 }
 
-/// A structured multiple-choice question from an agent (`agenthost__ask_decision`),
+/// A structured choice or multi-question card from an agent (`agenthost__ask_decision`),
 /// rendered inline in the session transcript or above the composer.
 /// Visually distinct from host approvals (blue accent, pure prompt reply — zero host privilege).
 fn decision_card(s: &App, d: &AgentDecision, t: &Theme) -> El {
-    let chosen_id = s
-        .decision_option_pick
-        .get(&d.decision_id)
-        .cloned()
-        .or_else(|| d.options.iter().find(|o| o.recommended).map(|o| o.id.clone()))
-        .or_else(|| d.options.first().map(|o| o.id.clone()));
-
+    let mac = t.mac();
     let badge_h = 20.0;
+    let badge_label = if !d.questions.is_empty() {
+        format!("Agent questions ({})", d.questions.len())
+    } else if d.multi_select {
+        "Multi-select choice".to_string()
+    } else {
+        "Agent choice".to_string()
+    };
     let badge = row()
         .h(badge_h)
         .px(8.0)
@@ -3338,7 +3796,7 @@ fn decision_card(s: &App, d: &AgentDecision, t: &Theme) -> El {
         .radius(badge_h / 2.0)
         .fill(t.accent.alpha(0.15))
         .border(0.5, t.accent.alpha(0.35))
-        .child(text("Agent choice").font(TextStyle::new(10.5, MEDIUM)).color(t.accent_text));
+        .child(text(badge_label).font(TextStyle::new(10.5, MEDIUM)).color(t.accent_text));
 
     let header = col()
         .w_full()
@@ -3354,63 +3812,50 @@ fn decision_card(s: &App, d: &AgentDecision, t: &Theme) -> El {
         .child(text(&d.title).font(TextStyle::new(t.fs + 2.0, MEDIUM)).color(t.text).wrap())
         .child(text(&d.summary).font(t.font_small()).color(t.text2).wrap());
 
-    let mut opts = col().w_full().gap(6.0);
-    for (i, opt) in d.options.iter().enumerate() {
-        let selected = chosen_id.as_deref() == Some(opt.id.as_str());
-        let did = d.decision_id.clone();
-        let oid = opt.id.clone();
-        let mut title_row = row()
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .child(t.radio(selected, true))
-            .child(text(&opt.label).font(TextStyle::new(t.fs, MEDIUM)).color(t.text).grow(1.0).min_w(0.0).wrap());
-        if opt.recommended {
-            let bh = 18.0;
-            title_row = title_row.child(
-                row()
-                    .h(bh)
-                    .px(7.0)
-                    .center()
-                    .radius(bh / 2.0)
-                    .fill(t.ok.alpha(0.14))
-                    .child(text("Recommended").font(TextStyle::new(10.5, MEDIUM)).color(t.ok)),
-            );
-        }
-        let mut opt_card = col()
-            .key(format!("decision-opt-{}-{}", d.decision_id, opt.id))
-            .w_full()
-            .padding(10.0)
-            .gap(5.0)
-            .radius(t.box_radius)
-            .fill(if selected { t.accent.alpha(0.10) } else { t.card })
-            .border(if selected { 1.5 } else { 0.5 }, if selected { t.accent } else { t.card_border })
-            .hover(t.row_hover)
-            .role("button")
-            .label(format!("Option {}: {}", i + 1, opt.label))
-            .focusable(true)
-            .on_press(move |s: &mut App| {
-                s.decision_option_pick.insert(did.clone(), oid.clone());
-            })
-            .child(title_row);
-        if !opt.summary.is_empty() {
-            opt_card = opt_card.child(text(&opt.summary).font(t.font_small()).color(t.text2).wrap());
-        }
-        if !opt.impact.is_empty() {
-            let mut chips = row().w_full().gap(6.0);
-            for tag in opt.impact.iter().take(3) {
-                chips = chips.child(
-                    row()
-                        .px(6.0)
-                        .py(2.0)
-                        .radius(t.btn_radius)
-                        .fill(t.control)
-                        .child(text(tag).font(TextStyle::new(10.5, 400.0)).color(t.text2)),
+    let mut body = col().w_full().gap(10.0);
+    if !d.questions.is_empty() {
+        for (qi, q) in d.questions.iter().enumerate() {
+            let key = format!("{}:{}", d.decision_id, q.id);
+            let mut q_head = row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    text(format!("{}. {}", qi + 1, q.prompt))
+                        .font(TextStyle::new(t.fs, MEDIUM))
+                        .color(t.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
                 );
+            if q.multi_select {
+                q_head = q_head.child(t.faint("Select any"));
             }
-            opt_card = opt_card.child(chips);
+            let opts = decision_options_list(
+                s,
+                &d.decision_id,
+                &key,
+                &q.options,
+                q.multi_select,
+                q.allow_other,
+                t,
+            );
+            let mut q_col = col().w_full().gap(6.0).child(q_head).child(opts);
+            if qi + 1 < d.questions.len() {
+                q_col = q_col.pb(8.0).border_sides([0.0, 0.0, if mac { 0.5 } else { 1.0 }, 0.0], t.sep);
+            }
+            body = body.child(q_col);
         }
-        opts = opts.child(opt_card);
+    } else {
+        body = body.child(decision_options_list(
+            s,
+            &d.decision_id,
+            &d.decision_id,
+            &d.options,
+            d.multi_select,
+            d.allow_other,
+            t,
+        ));
     }
 
     let note = t
@@ -3419,22 +3864,30 @@ fn decision_card(s: &App, d: &AgentDecision, t: &Theme) -> El {
         .grow(1.0)
         .min_w(0.0);
 
-    let did_defer = d.decision_id.clone();
-    let did_confirm = d.decision_id.clone();
-    let confirm_opt = chosen_id.clone();
+    let d_defer = d.clone();
+    let d_confirm = d.clone();
+    let confirm_label = if !d.questions.is_empty() {
+        "Send Answers"
+    } else if d.multi_select {
+        "Confirm Selection"
+    } else {
+        "Confirm Choice"
+    };
 
     let actions = row()
         .w_full()
         .gap(8.0)
         .center_y()
         .child(
-            t.button("Defer", Btn::Default, None, move |s: &mut App| s.answer_decision(&did_defer, None, true))
-                .key(format!("decision-defer-{}", d.decision_id)),
+            t.button("Defer", Btn::Default, None, move |s: &mut App| {
+                s.answer_decision_full(&d_defer, true);
+            })
+            .key(format!("decision-defer-{}", d.decision_id)),
         )
         .child(note)
         .child(
-            t.button("Confirm Choice", Btn::Primary, None, move |s: &mut App| {
-                s.answer_decision(&did_confirm, confirm_opt.clone(), false);
+            t.button(confirm_label, Btn::Primary, None, move |s: &mut App| {
+                s.answer_decision_full(&d_confirm, false);
             })
             .key(format!("decision-confirm-{}", d.decision_id)),
         );
@@ -3449,10 +3902,321 @@ fn decision_card(s: &App, d: &AgentDecision, t: &Theme) -> El {
             .fill(t.boxed)
             .border(1.0, t.accent.alpha(0.35))
             .child(header)
-            .child(opts)
+            .child(body)
             .child(actions),
         1,
     )
+}
+
+fn decision_checkbox(checked: bool, t: &Theme) -> El {
+    row()
+        .size(16.0, 16.0)
+        .center()
+        .radius(4.0)
+        .fill(if checked { t.accent } else { Color::TRANSPARENT })
+        .border(if checked { 0.0 } else { 1.2 }, if checked { t.accent } else { t.text3 })
+        .child(if checked { icon(&ic::CHECK, 10.0).color(Color::WHITE) } else { el() })
+}
+
+fn decision_options_list(
+    s: &App,
+    decision_id: &str,
+    state_key: &str,
+    options: &[DecisionOption],
+    multi_select: bool,
+    allow_other: bool,
+    t: &Theme,
+) -> El {
+    let selected_ids = s.decision_selected_ids(state_key, options, multi_select, allow_other);
+    let mut opts = col().w_full().gap(6.0);
+    for (i, opt) in options.iter().enumerate() {
+        let selected = selected_ids.iter().any(|x| x == &opt.id);
+        let sk = state_key.to_string();
+        let oid = opt.id.clone();
+        let opts_clone = options.to_vec();
+        let indicator = if multi_select {
+            decision_checkbox(selected, t)
+        } else {
+            t.radio(selected, true)
+        };
+        let mut title_row = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(indicator)
+            .child(text(&opt.label).font(TextStyle::new(t.fs, MEDIUM)).color(t.text).grow(1.0).min_w(0.0).wrap());
+        if opt.recommended {
+            let bh = 18.0;
+            title_row = title_row.child(
+                row()
+                    .h(bh)
+                    .px(7.0)
+                    .center()
+                    .radius(bh / 2.0)
+                    .fill(t.ok.alpha(0.14))
+                    .child(text("Recommended").font(TextStyle::new(10.5, MEDIUM)).color(t.ok)),
+            );
+        }
+        // Keep legacy single-question key `decision-opt-{did}-{oid}` intact for existing tests.
+        let opt_key = if state_key == decision_id {
+            format!("decision-opt-{decision_id}-{}", opt.id)
+        } else {
+            format!("decision-opt-{state_key}-{}", opt.id)
+        };
+        let mut opt_card = col()
+            .key(opt_key)
+            .w_full()
+            .padding(10.0)
+            .gap(5.0)
+            .radius(t.box_radius)
+            .fill(if selected { t.accent.alpha(0.10) } else { t.card })
+            .border(if selected { 1.5 } else { 0.5 }, if selected { t.accent } else { t.card_border })
+            .hover(t.row_hover)
+            .role(if multi_select { "checkbox" } else { "radio" })
+            .checked(selected)
+            .label(format!("Option {}: {}", i + 1, opt.label))
+            .focusable(true)
+            .on_press(move |s: &mut App| {
+                s.decision_toggle_option(&sk, &oid, multi_select, &opts_clone);
+            })
+            .child(title_row);
+        if !opt.summary.is_empty() {
+            opt_card = opt_card.child(text(&opt.summary).font(t.font_small()).color(t.text2).wrap());
+        }
+        if !opt.impact.is_empty() || !opt.files.is_empty() {
+            let mut chips = row().w_full().gap(6.0).flex_wrap();
+            for tag in opt.impact.iter().take(4) {
+                chips = chips.child(
+                    row()
+                        .px(6.0)
+                        .py(2.0)
+                        .radius(t.btn_radius)
+                        .fill(t.control)
+                        .child(text(tag).font(TextStyle::new(10.5, 400.0)).color(t.text2)),
+                );
+            }
+            for path in opt.files.iter().take(4) {
+                let p_open = path.clone();
+                let short = path.rsplit('/').next().unwrap_or(path);
+                chips = chips.child(
+                    row()
+                        .px(6.0)
+                        .py(2.0)
+                        .gap(4.0)
+                        .center_y()
+                        .radius(t.btn_radius)
+                        .fill(t.accent.alpha(0.10))
+                        .role("button")
+                        .label(format!("Open {path}"))
+                        .help(path.clone())
+                        .hover(t.accent.alpha(0.18))
+                        .on_press(move |s: &mut App| s.open_file(&p_open))
+                        .child(icon(&ic::DOC, 10.5).color(t.accent_text))
+                        .child(text(short).font(TextStyle::new(10.5, 400.0).mono()).color(t.accent_text)),
+                );
+            }
+            opt_card = opt_card.child(chips);
+        }
+        opts = opts.child(opt_card);
+    }
+
+    if allow_other {
+        let other_on = s.decision_other_active.contains(state_key);
+        let sk_toggle = state_key.to_string();
+        let sk_edit = state_key.to_string();
+        let indicator = if multi_select {
+            decision_checkbox(other_on, t)
+        } else {
+            t.radio(other_on, true)
+        };
+        let mut other_card = col()
+            .key(format!("decision-other-{state_key}"))
+            .w_full()
+            .padding(10.0)
+            .gap(6.0)
+            .radius(t.box_radius)
+            .fill(if other_on { t.accent.alpha(0.10) } else { t.card })
+            .border(if other_on { 1.5 } else { 0.5 }, if other_on { t.accent } else { t.card_border })
+            .hover(t.row_hover)
+            .role(if multi_select { "checkbox" } else { "radio" })
+            .checked(other_on)
+            .label("Other")
+            .focusable(true)
+            .on_press(move |s: &mut App| s.decision_toggle_other(&sk_toggle, multi_select))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .center_y()
+                    .child(indicator)
+                    .child(text("Other…").font(TextStyle::new(t.fs, MEDIUM)).color(t.text)),
+            );
+        if other_on {
+            let empty_edit = rune::TextEdit::new("");
+            let edit_ref = s.decision_other_text.get(state_key).unwrap_or(&empty_edit);
+            let input = rune::text_input(edit_ref, TextStyle::new(t.fs, 400.0).lh((t.fs * 1.35).round()))
+                .single_line()
+                .key(format!("decision-other-input-{state_key}"))
+                .label("Custom answer")
+                .w_full()
+                .color(t.text)
+                .placeholder("Write your own answer…", t.text3)
+                .caret(t.text, t.accent.alpha(0.35))
+                .on_edit(move |s: &mut App| {
+                    s.decision_other_text
+                        .entry(sk_edit.clone())
+                        .or_insert_with(|| rune::TextEdit::new(""))
+                });
+            let mut field = row()
+                .w_full()
+                .h(if t.mac() { 26.0 } else { 34.0 })
+                .px(8.0)
+                .center_y()
+                .radius(t.btn_radius)
+                .fill(t.field)
+                .child(input);
+            if t.mac() {
+                field = field.border(0.5, t.field_border);
+            }
+            other_card = other_card.child(field);
+        }
+        opts = opts.child(other_card);
+    }
+
+    opts
+}
+
+/// Compact historical summary card once a structured agent decision is resolved.
+fn resolved_decision_card(s: &App, session_id: &str, req: &Event, res: &Event, t: &Theme) -> El {
+    let mac = t.mac();
+    let rp = &res.payload;
+    let title = req.payload["title"]
+        .as_str()
+        .or(rp["title"].as_str())
+        .unwrap_or("Agent choice");
+    let deferred = rp["deferred"] == true;
+    let timed_out = rp["timed_out"] == true;
+    let withdrawn = rp["withdrawn"] == true;
+
+    let mut summary_lines: Vec<String> = Vec::new();
+    let mut rows_el = col().w_full().gap(4.0);
+    if withdrawn {
+        rows_el = rows_el.child(t.faint("Withdrawn by the agent"));
+        summary_lines.push("Withdrawn by the agent".into());
+    } else if timed_out {
+        rows_el = rows_el.child(t.faint("Timed out without a response"));
+        summary_lines.push("Timed out".into());
+    } else if deferred {
+        rows_el = rows_el.child(t.small("Deferred"));
+        summary_lines.push("Deferred".into());
+    } else if let Some(arr) = rp["answers"].as_array().filter(|a| !a.is_empty()) {
+        for a in arr {
+            let prompt = a["prompt"].as_str().unwrap_or("");
+            let mut picks: Vec<String> = a["option_labels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            if let Some(other) = a["other"].as_str().filter(|s| !s.is_empty()) {
+                picks.push(other.to_string());
+            }
+            let val = if picks.is_empty() { "No selection".to_string() } else { picks.join(", ") };
+            summary_lines.push(format!("- **{prompt}**: {val}"));
+            rows_el = rows_el.child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .items_start()
+                    .child(text(prompt).font(t.font_small()).color(t.text2).w(180.0).shrink().wrap_anywhere())
+                    .child(text(val).font(TextStyle::new(t.fs_small, MEDIUM)).color(t.text).grow(1.0).min_w(0.0).wrap_anywhere()),
+            );
+        }
+    } else {
+        let labels: Vec<String> = rp["option_labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        let chosen = if !labels.is_empty() {
+            labels
+        } else if let Some(one) = rp["option_label"].as_str().or(rp["option_id"].as_str()) {
+            vec![one.to_string()]
+        } else {
+            vec!["Answered".to_string()]
+        };
+        summary_lines.push(format!("Chosen: {}", chosen.join(", ")));
+        let mut pills = row().w_full().gap(6.0).flex_wrap();
+        for lbl in chosen {
+            pills = pills.child(
+                row()
+                    .h(22.0)
+                    .px(8.0)
+                    .center()
+                    .radius(11.0)
+                    .fill(t.ok.alpha(0.14))
+                    .child(text(lbl).font(TextStyle::new(11.5, MEDIUM)).color(t.ok)),
+            );
+        }
+        rows_el = rows_el.child(pills);
+    }
+
+    if let Some(note) = rp["note"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
+        summary_lines.push(format!("Note: {note}"));
+        rows_el = rows_el.child(text(format!("“{note}”")).font(t.font_small()).color(t.text2).wrap_anywhere());
+    }
+
+    let pinned = s.find_message_pin(session_id, req.seq, None).is_some();
+    let sid_pin = session_id.to_string();
+    let req_seq = req.seq;
+    let pin_title = title.to_string();
+    let pin_excerpt = format!("**{title}**\n\n{}", summary_lines.join("\n"));
+
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(icon(if deferred || timed_out || withdrawn { &ic::CLOCK } else { &ic::CHECK }, 13.0).color(if deferred || timed_out || withdrawn { t.text3 } else { t.ok }))
+        .child(
+            text(clip(title, 100))
+                .font(TextStyle::new(t.fs, MEDIUM))
+                .color(t.text)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap_anywhere(),
+        )
+        .child(
+            crate::pins::pin_chip(
+                pinned,
+                if pinned { "Unpin choice" } else { "Pin choice" },
+                t,
+            )
+            .key(format!("pin-decision-{}", req.seq))
+            .group_opacity(if pinned { 0.9 } else { 0.0 }, 1.0)
+            .on_press(move |s: &mut App| {
+                s.toggle_message_pin(
+                    &sid_pin,
+                    req_seq,
+                    None,
+                    MessagePinKind::Decision,
+                    Some(pin_title.clone()),
+                    Some(pin_excerpt.clone()),
+                );
+            }),
+        );
+
+    col()
+        .key(format!("decision-resolved-card-{}", req.seq))
+        .w_full()
+        .hover_group()
+        .padding(if mac { 10.0 } else { 12.0 })
+        .gap(6.0)
+        .radius(t.card_radius)
+        .fill(t.card)
+        .border(if mac { 0.5 } else { 1.0 }, t.card_border)
+        .child(head)
+        .child(rows_el)
 }
 
 /// An approval waiting inline: what the agent wants, its arguments, Deny and Approve.

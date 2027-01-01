@@ -295,7 +295,31 @@ fn transcript(active: &[&Event], started: &HashSet<i64>) -> String {
                 ));
             }
             EventType::DecisionResolved => {
-                if let Some(label) = p["option_label"].as_str().or(p["option_id"].as_str()) {
+                if let Some(arr) = p["answers"].as_array().filter(|a| !a.is_empty()) {
+                    let parts: Vec<String> = arr
+                        .iter()
+                        .filter_map(|a| {
+                            let prompt = a["prompt"].as_str().unwrap_or("");
+                            let mut picks: Vec<String> = a["option_labels"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect();
+                            if let Some(other) = a["other"].as_str().filter(|s| !s.is_empty()) {
+                                picks.push(other.to_string());
+                            }
+                            if picks.is_empty() {
+                                None
+                            } else {
+                                Some(format!("{prompt}: {}", picks.join(", ")))
+                            }
+                        })
+                        .collect();
+                    if !parts.is_empty() {
+                        t.push_str(&format!("\n(User answered: {})\n", one_line(&parts.join("; "), 240)));
+                    }
+                } else if let Some(label) = p["option_label"].as_str().or(p["option_id"].as_str()) {
                     t.push_str(&format!("\n(User chose option: {})\n", one_line(label, 200)));
                 }
             }

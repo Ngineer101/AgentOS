@@ -69,6 +69,10 @@
       "memory_pages": "memory.pages",
       "memory_revert": "memory.revert",
       "memory_revisions": "memory.revisions",
+      "message_pin_add": "message_pin.add",
+      "message_pin_list": "message_pin.list",
+      "message_pin_remove": "message_pin.remove",
+      "message_pin_update": "message_pin.update",
       "note_create": "note.create",
       "note_delete": "note.delete",
       "note_list": "note.list",
@@ -122,6 +126,7 @@
       "event": "event",
       "host_update_changed": "host.update_changed",
       "memory_changed": "memory.changed",
+      "message_pin_changed": "message_pin.changed",
       "note_changed": "note.changed",
       "review_pin_changed": "review_pin.changed",
       "screen_changed": "screen.changed",
@@ -129,7 +134,7 @@
       "session_delta": "session.delta",
       "usage_quota_changed": "usage.quota_changed"
     },
-    "protocol_version": 38,
+    "protocol_version": 39,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -142,6 +147,7 @@
   },
   "models": {
     "agent_decision": {
+      "allow_other": true,
       "created_at": 1700000000000,
       "decision_id": "dec_1",
       "options": [
@@ -169,6 +175,27 @@
           ],
           "label": "Fast 0-RTT reconnect",
           "summary": "Buffer frames client-side during reconnect."
+        }
+      ],
+      "questions": [
+        {
+          "id": "rollout",
+          "multi_select": true,
+          "options": [
+            {
+              "id": "desktop",
+              "label": "Desktop",
+              "recommended": true,
+              "summary": "macOS & GNOME"
+            },
+            {
+              "id": "ios",
+              "label": "iOS",
+              "recommended": true,
+              "summary": "iPhone app"
+            }
+          ],
+          "prompt": "Target rollout platforms"
         }
       ],
       "session_id": "ses_1",
@@ -410,6 +437,7 @@
     },
     "decision_changed": {
       "decision": {
+        "allow_other": true,
         "created_at": 1700000000000,
         "decision_id": "dec_1",
         "options": [
@@ -437,6 +465,27 @@
             ],
             "label": "Fast 0-RTT reconnect",
             "summary": "Buffer frames client-side during reconnect."
+          }
+        ],
+        "questions": [
+          {
+            "id": "rollout",
+            "multi_select": true,
+            "options": [
+              {
+                "id": "desktop",
+                "label": "Desktop",
+                "recommended": true,
+                "summary": "macOS & GNOME"
+              },
+              {
+                "id": "ios",
+                "label": "iOS",
+                "recommended": true,
+                "summary": "iPhone app"
+              }
+            ],
+            "prompt": "Target rollout platforms"
           }
         ],
         "session_id": "ses_1",
@@ -496,7 +545,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 38,
+      "protocol_version": 39,
       "relay": {
         "configured": true,
         "connected": true,
@@ -643,6 +692,32 @@
       ],
       "summary": "Consolidated 2 sessions",
       "workspace_id": "ws_1"
+    },
+    "message_pin": {
+      "block_anchor": "section:0",
+      "created_at": 1700000000000,
+      "event_seq": 12,
+      "excerpt": "## Deployment Steps\n\n1. Run migrations\n2. Restart host",
+      "kind": "section",
+      "pin_id": "mpin_1",
+      "session_id": "ses_1",
+      "title": "Deployment Steps",
+      "updated_at": 1700000000000
+    },
+    "message_pin_changed": {
+      "pin": {
+        "block_anchor": "section:0",
+        "created_at": 1700000000000,
+        "event_seq": 12,
+        "excerpt": "## Deployment Steps\n\n1. Run migrations\n2. Restart host",
+        "kind": "section",
+        "pin_id": "mpin_1",
+        "session_id": "ses_1",
+        "title": "Deployment Steps",
+        "updated_at": 1700000000000
+      },
+      "pin_id": "mpin_1",
+      "session_id": "ses_1"
     },
     "note": {
       "created_at": 1700000000000,

@@ -125,6 +125,7 @@ impl App {
             PanelTab::Changes => self.changes_available().then_some(PanelTab::Changes),
             PanelTab::Files => self.files_available().then_some(PanelTab::Files),
             PanelTab::Side => matches!(&self.screen, Screen::Session(id) if self.has_side(id)).then_some(PanelTab::Side),
+            PanelTab::Pinned => matches!(&self.screen, Screen::Session(id) if self.has_message_pins(id)).then_some(PanelTab::Pinned),
         }
     }
 
@@ -139,7 +140,7 @@ impl App {
         match tab {
             PanelTab::Terminal => self.terminal_shown(),
             PanelTab::Changes | PanelTab::Files => self.files_sync(),
-            PanelTab::Side | PanelTab::Browser => {}
+            PanelTab::Side | PanelTab::Pinned | PanelTab::Browser => {}
         }
     }
 
@@ -157,7 +158,7 @@ impl App {
     /// Each is the look's until its edge has been dragged.
     pub fn panel_width(&self, t: &Theme) -> f32 {
         let w = match self.panel_shown() {
-            Some(PanelTab::Side) | None => self.side_w.unwrap_or(crate::side::width(t)),
+            Some(PanelTab::Side | PanelTab::Pinned) | None => self.side_w.unwrap_or(crate::side::width(t)),
             Some(_) => self.panel_w.unwrap_or(if t.mac() { 520.0 } else { 560.0 }),
         };
         w.clamp(PANEL_MIN_W, PANEL_MAX_W)
@@ -167,7 +168,7 @@ impl App {
     /// back: the width of the tab on screen. `save` on release keeps it between launches.
     pub fn resize_panel(&mut self, w: Option<f32>, save: bool) {
         let w = w.map(|w| w.clamp(PANEL_MIN_W, PANEL_MAX_W));
-        let side = self.panel_shown() == Some(PanelTab::Side);
+        let side = matches!(self.panel_shown(), Some(PanelTab::Side | PanelTab::Pinned));
         if side {
             self.side_w = w;
         } else {

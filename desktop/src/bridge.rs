@@ -43,6 +43,10 @@ pub enum Tag {
     ReviewPinSaved(String),
     /// `review_pin.apply` for a session.
     ReviewPinApplied(String),
+    /// `message_pin.list` for a session (protocol 39).
+    MessagePins(String),
+    /// `message_pin.add` / `message_pin.update` for a session (protocol 39).
+    MessagePinSaved(String),
     PairStart,
     SessionCreated,
     /// `session.fork_preview` for this session (and optional cursor): decides whether

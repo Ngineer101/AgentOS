@@ -34,6 +34,8 @@ pub enum Cmd {
     HandoffSession,
     /// Show or hide the side-question pane.
     ToggleSide,
+    /// Show or hide pinned messages for the open session.
+    TogglePinned,
     /// Show or hide the terminal (the right panel's Terminal tab).
     ToggleTerminal,
     /// Show or hide the workspace's browser (the right panel's Browser tab).
@@ -88,7 +90,7 @@ pub enum Cmd {
 }
 
 /// Every command the palette lists, in the order it shows them with nothing typed.
-pub const ALL: [Cmd; 44] = [
+pub const ALL: [Cmd; 45] = [
     Cmd::NewSession,
     Cmd::QuickTask,
     Cmd::Search,
@@ -115,6 +117,7 @@ pub const ALL: [Cmd; 44] = [
     Cmd::ToggleChanges,
     Cmd::ToggleFiles,
     Cmd::ToggleSide,
+    Cmd::TogglePinned,
     Cmd::NextPanelTab,
     Cmd::PrevPanelTab,
     Cmd::NewTab,
@@ -159,6 +162,7 @@ pub fn title(s: &App, cmd: Cmd) -> String {
         Cmd::ForkSession => "Fork Session",
         Cmd::HandoffSession => "Continue With Another Agent…",
         Cmd::ToggleSide => "Show or Hide Side Questions",
+        Cmd::TogglePinned => "Show or Hide Pinned Messages",
         Cmd::ToggleTerminal => "Show or Hide the Terminal",
         Cmd::ToggleBrowser => "Show or Hide the Browser",
         Cmd::ToggleChanges => "Show or Hide Changes",
@@ -223,6 +227,7 @@ pub fn words(cmd: Cmd) -> &'static str {
         Cmd::ToggleChanges => "diff git review",
         Cmd::ToggleFiles => "explorer tree folder",
         Cmd::ToggleSide => "btw aside",
+        Cmd::TogglePinned => "pinned messages bookmark steps",
         Cmd::HidePanel => "close inspector",
         Cmd::FocusComposer => "prompt input type leave terminal",
         Cmd::ToggleSidebar => "sessions list",
@@ -254,7 +259,7 @@ pub fn glyph(cmd: Cmd) -> &'static rune::Icon {
         Cmd::Attach => &ic::CLIP,
         Cmd::Dictate => &ic::MIC,
         Cmd::Model => &ic::SPARKLE,
-        Cmd::Pin => &ic::PIN,
+        Cmd::Pin | Cmd::TogglePinned => &ic::PIN,
         Cmd::Archive => &ic::ARCHIVE,
         Cmd::ForkSession | Cmd::CopyBranch => &ic::BRANCH,
         Cmd::HandoffSession => &ic::HANDOFF,
@@ -304,6 +309,7 @@ pub fn available(s: &App, cmd: Cmd) -> bool {
         Cmd::ToggleChanges => s.changes_available(),
         Cmd::ToggleFiles => s.files_available(),
         Cmd::ToggleSide => session.is_some_and(|x| s.has_side(&x.session_id)),
+        Cmd::TogglePinned => session.is_some_and(|x| s.has_message_pins(&x.session_id)),
         Cmd::HidePanel => tab.is_some(),
         Cmd::NewTab => s.terminal_allowed() || s.browser_allowed(),
         Cmd::CloseTab => matches!(tab, Some(PanelTab::Terminal | PanelTab::Browser)),
@@ -316,7 +322,7 @@ pub fn available(s: &App, cmd: Cmd) -> bool {
     }
 }
 
-const KEYED: [Cmd; 43] = [
+const KEYED: [Cmd; 44] = [
     Cmd::Archive,
     Cmd::ForkSession,
     Cmd::NewSession,
@@ -333,6 +339,7 @@ const KEYED: [Cmd; 43] = [
     Cmd::ToggleSidebar,
     Cmd::Settings,
     Cmd::ToggleSide,
+    Cmd::TogglePinned,
     Cmd::ToggleTerminal,
     Cmd::ToggleBrowser,
     Cmd::ToggleChanges,
@@ -382,6 +389,7 @@ pub fn chord(look: Look, cmd: Cmd) -> Option<String> {
         Cmd::Settings => if mac { "super+," } else { "ctrl+," }.into(),
         // Pages, Keynote and Numbers show their inspector with ⌥⌘I; GNOME pairs it with F9.
         Cmd::ToggleSide => if mac { "super+alt+i" } else { "shift+f9" }.into(),
+        Cmd::TogglePinned => if mac { "super+shift+p" } else { "ctrl+shift+p" }.into(),
         // Where editors keep it: Control and the key under Escape, on both.
         Cmd::ToggleTerminal => "ctrl+`".into(),
         Cmd::ToggleBrowser => if mac { "super+shift+b" } else { "ctrl+shift+b" }.into(),
@@ -438,6 +446,7 @@ pub fn label(look: Look, cmd: Cmd) -> String {
         Cmd::ToggleSidebar => if mac { "⌃⌘S" } else { "F9" },
         Cmd::Settings => if mac { "⌘," } else { "Ctrl+," },
         Cmd::ToggleSide => if mac { "⌥⌘I" } else { "Shift+F9" },
+        Cmd::TogglePinned => if mac { "⇧⌘P" } else { "Ctrl+Shift+P" },
         Cmd::ToggleTerminal => if mac { "⌃`" } else { "Ctrl+`" },
         Cmd::ToggleBrowser => if mac { "⇧⌘B" } else { "Ctrl+Shift+B" },
         Cmd::ToggleChanges => if mac { "⇧⌘G" } else { "Ctrl+Shift+G" },
@@ -679,6 +688,18 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                     s.panel_open = false;
                 } else {
                     s.show_panel(PanelTab::Side);
+                }
+            }
+        }
+        Cmd::TogglePinned => {
+            if session.is_some_and(|x| s.has_message_pins(&x.session_id)) {
+                if s.agent_visible() {
+                    s.close_agent();
+                    s.show_panel(PanelTab::Pinned);
+                } else if s.panel_shown() == Some(PanelTab::Pinned) {
+                    s.panel_open = false;
+                } else {
+                    s.show_panel(PanelTab::Pinned);
                 }
             }
         }

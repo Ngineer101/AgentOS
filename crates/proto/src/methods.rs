@@ -95,6 +95,11 @@ pub const REVIEW_PIN_ADD: &str = "review_pin.add";
 pub const REVIEW_PIN_UPDATE: &str = "review_pin.update";
 pub const REVIEW_PIN_REMOVE: &str = "review_pin.remove";
 pub const REVIEW_PIN_APPLY: &str = "review_pin.apply";
+/// Session message and section/block pins (protocol 39).
+pub const MESSAGE_PIN_LIST: &str = "message_pin.list";
+pub const MESSAGE_PIN_ADD: &str = "message_pin.add";
+pub const MESSAGE_PIN_UPDATE: &str = "message_pin.update";
+pub const MESSAGE_PIN_REMOVE: &str = "message_pin.remove";
 /// Structured choices surfaced by sandboxed agents (`agenthost__ask_decision`,
 /// protocol 37). Separate from `approval.*` — never executes host commands.
 pub const DECISION_LIST: &str = "decision.list";
@@ -393,6 +398,9 @@ pub const N_DECISION_CHANGED: &str = "decision.changed";
 /// The host's update status or download progress changed (protocol 38).
 /// Params are a [`crate::HostUpdateStatus`]. Sent to every connection.
 pub const N_HOST_UPDATE_CHANGED: &str = "host.update_changed";
+/// A session message or section pin was added, renamed, or removed (protocol 39).
+/// Params are a [`crate::MessagePinChanged`]. Sent to every connection.
+pub const N_MESSAGE_PIN_CHANGED: &str = "message_pin.changed";
 
 /// One permission a device holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
@@ -437,7 +445,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SCREEN_STATUS | PUSH_STATUS | AUTOMATION_LIST | AUTOMATION_GET | AUTOMATION_RUNS
         | AUTOMATION_CHECK_SCHEDULE | NOTE_LIST | SKILL_LIST | MODEL_GATEWAY_LIST | MEMORY_PAGES
         | MEMORY_REVISIONS | APPROVAL_SETTINGS | STATS_GET | USAGE_GET | USAGE_SESSION
-        | USAGE_QUOTAS | REVIEW_PIN_LIST | DECISION_LIST => Read,
+        | USAGE_QUOTAS | REVIEW_PIN_LIST | MESSAGE_PIN_LIST | DECISION_LIST => Read,
         SESSION_CREATE | SESSION_PROMPT | SESSION_CANCEL | SESSION_PROMPT_REMOVE | SESSION_EDIT_PREVIEW | SESSION_EDIT_PROMPT | SESSION_QUEUE_RESUME | SESSION_END | SESSION_ARCHIVE
         | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_HANDOFF | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
@@ -457,6 +465,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | AUTOMATION_CREATE | AUTOMATION_UPDATE | AUTOMATION_DELETE | AUTOMATION_RUN_NOW
         | NOTE_CREATE | NOTE_UPDATE | NOTE_DELETE
         | REVIEW_PIN_ADD | REVIEW_PIN_UPDATE | REVIEW_PIN_REMOVE | REVIEW_PIN_APPLY
+        | MESSAGE_PIN_ADD | MESSAGE_PIN_UPDATE | MESSAGE_PIN_REMOVE
         | DECISION_ANSWER
         | MEMORY_PAGE_SAVE | MEMORY_PAGE_DELETE | MEMORY_REVERT | MEMORY_CONSOLIDATE
         // Runs only the agent's own login command; the account is the one
@@ -608,6 +617,10 @@ mod tests {
             REVIEW_PIN_UPDATE,
             REVIEW_PIN_REMOVE,
             REVIEW_PIN_APPLY,
+            MESSAGE_PIN_LIST,
+            MESSAGE_PIN_ADD,
+            MESSAGE_PIN_UPDATE,
+            MESSAGE_PIN_REMOVE,
             DECISION_LIST,
             DECISION_ANSWER,
             MEMORY_PAGES,

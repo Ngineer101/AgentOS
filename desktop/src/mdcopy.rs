@@ -10,11 +10,48 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub kind: Kind,
+    /// 0-based ordinal among parts of the same [`Kind`] in document order.
+    pub ordinal: usize,
     /// Byte offset of its first line in the reply: what [`rune_kit::Markdown::block_keys`]
     /// names a block by.
     pub at: usize,
     /// Its Markdown, without the blank lines after it.
     pub source: String,
+}
+
+impl Part {
+    /// Stable cross-platform section/block anchor matching iOS (`"section:0"`, `"table:0"`).
+    pub fn anchor(&self) -> String {
+        match self.kind {
+            Kind::Section => format!("section:{}", self.ordinal),
+            Kind::Table => format!("table:{}", self.ordinal),
+        }
+    }
+
+    /// Short display title for pinning this section or table.
+    pub fn pin_title(&self) -> String {
+        match self.kind {
+            Kind::Section => {
+                let first = self.source.lines().next().unwrap_or("").trim();
+                let t = first.trim_start_matches('#').trim().replace("**", "").replace('`', "");
+                if t.is_empty() { "Pinned section".into() } else { t }
+            }
+            Kind::Table => {
+                let first = self.source.lines().next().unwrap_or("").trim();
+                let cols: Vec<&str> = cells(first)
+                    .into_iter()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .take(3)
+                    .collect();
+                if cols.is_empty() {
+                    "Pinned table".into()
+                } else {
+                    format!("Table: {}", cols.join(" · "))
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,10 +177,24 @@ pub fn parts(src: &str) -> Vec<Part> {
         i += 1;
     }
     let slice = |from: usize, to: usize| src[lines[from].0..end_of(to)].trim_end().to_string();
-    let mut out: Vec<Part> = tables.iter().map(|&(a, b)| Part { kind: Kind::Table, at: lines[a].0, source: slice(a, b) }).collect();
+    let mut out: Vec<Part> = tables
+        .iter()
+        .enumerate()
+        .map(|(ordinal, &(a, b))| Part {
+            kind: Kind::Table,
+            ordinal,
+            at: lines[a].0,
+            source: slice(a, b),
+        })
+        .collect();
     for (n, &(line, level)) in headings.iter().enumerate() {
         let to = headings[n + 1..].iter().find(|h| h.1 <= level).map(|h| h.0).unwrap_or(lines.len());
-        out.push(Part { kind: Kind::Section, at: lines[line].0, source: slice(line, to) });
+        out.push(Part {
+            kind: Kind::Section,
+            ordinal: n,
+            at: lines[line].0,
+            source: slice(line, to),
+        });
     }
     out.sort_by_key(|p| p.at);
     out

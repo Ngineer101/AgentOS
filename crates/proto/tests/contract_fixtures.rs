@@ -1,4 +1,5 @@
 //! Golden JSON contract fixtures shared with the iOS test suite.
+#![recursion_limit = "256"]
 //!
 //! `ios/AgentHostTests/Fixtures/ios_contract.json` is produced directly from
 //! the live Rust protocol types and constants in `agenthost-proto`. Swift's
@@ -604,6 +605,32 @@ fn build_contract() -> Value {
             },
         ],
         created_at: 1_700_000_000_000,
+        multi_select: false,
+        allow_other: true,
+        questions: vec![DecisionQuestion {
+            id: "rollout".into(),
+            prompt: "Target rollout platforms".into(),
+            multi_select: true,
+            allow_other: false,
+            options: vec![
+                DecisionOption {
+                    id: "desktop".into(),
+                    label: "Desktop".into(),
+                    summary: "macOS & GNOME".into(),
+                    impact: vec![],
+                    recommended: true,
+                    files: vec![],
+                },
+                DecisionOption {
+                    id: "ios".into(),
+                    label: "iOS".into(),
+                    summary: "iPhone app".into(),
+                    impact: vec![],
+                    recommended: true,
+                    files: vec![],
+                },
+            ],
+        }],
     };
 
     let decision_changed = DecisionChanged {
@@ -611,6 +638,25 @@ fn build_contract() -> Value {
         decision_id: "dec_1".into(),
         decision: Some(agent_decision.clone()),
         resolved: false,
+    };
+
+    let message_pin = MessagePin {
+        pin_id: "mpin_1".into(),
+        session_id: "ses_1".into(),
+        event_seq: 12,
+        block_anchor: Some("section:0".into()),
+        kind: MessagePinKind::Section,
+        title: "Deployment Steps".into(),
+        excerpt: "## Deployment Steps\n\n1. Run migrations\n2. Restart host".into(),
+        created_at: 1_700_000_000_000,
+        updated_at: 1_700_000_000_000,
+    };
+
+    let message_pin_changed = MessagePinChanged {
+        session_id: "ses_1".into(),
+        pin_id: "mpin_1".into(),
+        pin: Some(message_pin.clone()),
+        removed: false,
     };
 
     let methods: std::collections::BTreeMap<&str, &str> = [
@@ -673,6 +719,10 @@ fn build_contract() -> Value {
         ("review_pin_update", m::REVIEW_PIN_UPDATE),
         ("review_pin_remove", m::REVIEW_PIN_REMOVE),
         ("review_pin_apply", m::REVIEW_PIN_APPLY),
+        ("message_pin_list", m::MESSAGE_PIN_LIST),
+        ("message_pin_add", m::MESSAGE_PIN_ADD),
+        ("message_pin_update", m::MESSAGE_PIN_UPDATE),
+        ("message_pin_remove", m::MESSAGE_PIN_REMOVE),
         ("decision_list", m::DECISION_LIST),
         ("decision_answer", m::DECISION_ANSWER),
         ("push_status", m::PUSH_STATUS),
@@ -704,6 +754,7 @@ fn build_contract() -> Value {
         "screen_changed": m::N_SCREEN_CHANGED,
         "usage_quota_changed": m::N_USAGE_QUOTA_CHANGED,
         "review_pin_changed": m::N_REVIEW_PIN_CHANGED,
+        "message_pin_changed": m::N_MESSAGE_PIN_CHANGED,
         "decision_changed": m::N_DECISION_CHANGED,
         "host_update_changed": m::N_HOST_UPDATE_CHANGED,
     });
@@ -826,6 +877,8 @@ fn build_contract() -> Value {
         "usage_quotas_report": usage_quotas_report,
         "review_pin": review_pin,
         "review_pin_changed": review_pin_changed,
+        "message_pin": message_pin,
+        "message_pin_changed": message_pin_changed,
         "agent_decision": agent_decision,
         "decision_changed": decision_changed,
     });

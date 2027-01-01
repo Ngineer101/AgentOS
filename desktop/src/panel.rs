@@ -21,6 +21,7 @@ impl PanelTab {
             PanelTab::Changes => "Changes",
             PanelTab::Files => "Files",
             PanelTab::Side => "Side Questions",
+            PanelTab::Pinned => "Pinned",
             PanelTab::Browser => "Browser",
         }
     }
@@ -31,6 +32,7 @@ impl PanelTab {
             PanelTab::Changes => "panel-tab-changes",
             PanelTab::Files => "panel-tab-files",
             PanelTab::Side => "panel-tab-side",
+            PanelTab::Pinned => "panel-tab-pinned",
             PanelTab::Browser => "panel-tab-browser",
         }
     }
@@ -41,6 +43,7 @@ impl PanelTab {
             PanelTab::Changes => &ic::DIFF,
             PanelTab::Files => &ic::FOLDER,
             PanelTab::Side => &ic::BUBBLE,
+            PanelTab::Pinned => &ic::PIN,
             PanelTab::Browser => &ic::GLOBE,
         }
     }
@@ -62,6 +65,9 @@ pub fn tabs(s: &App) -> Vec<PanelTab> {
     if matches!(&s.screen, Screen::Session(id) if s.has_side(id)) {
         v.push(PanelTab::Side);
     }
+    if matches!(&s.screen, Screen::Session(id) if s.has_message_pins(id)) {
+        v.push(PanelTab::Pinned);
+    }
     v
 }
 
@@ -70,7 +76,17 @@ pub fn pane(s: &App, shown: PanelTab, t: &Theme, k: &Kit) -> El {
     // The header band, level with the window's toolbar: the tabs, and a button to hide.
     let mut bar = row().key("panel-tabs").gap(if mac { 2.0 } else { 4.0 }).center_y().role("tablist").focus_group();
     for tab in tabs(s) {
-        let count = if tab == PanelTab::Changes { s.changed_files().filter(|n| *n > 0) } else { None };
+        let count = match tab {
+            PanelTab::Changes => s.changed_files().filter(|n| *n > 0),
+            PanelTab::Pinned => match &s.screen {
+                Screen::Session(id) => {
+                    let n = s.active_session_message_pins(id).len();
+                    (n > 0).then_some(n)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
         bar = bar.child(tab_button(t, tab, tab == shown, count));
     }
     let hide = t.icon_button(&ic::CLOSE, 10.0, &format!("Hide {}", shown.title()), |s: &mut App, _: &mut Tx| s.hide_panel()).key("panel-hide");
@@ -83,6 +99,8 @@ pub fn pane(s: &App, shown: PanelTab, t: &Theme, k: &Kit) -> El {
     let body = match (shown, &s.screen) {
         (PanelTab::Side, Screen::Session(id)) => crate::side::content(s, id, t, k),
         (PanelTab::Side, _) => col(),
+        (PanelTab::Pinned, Screen::Session(id)) => crate::pins::panel_content(s, id, t, k),
+        (PanelTab::Pinned, _) => col(),
         (PanelTab::Terminal, _) => crate::terminal::body(s, t),
         (PanelTab::Changes, _) => crate::files::changes(s, t, k),
         (PanelTab::Files, _) => crate::files::files(s, t, k),
@@ -113,6 +131,7 @@ fn tab_button(t: &Theme, tab: PanelTab, on: bool, count: Option<usize>) -> El {
         PanelTab::Changes => Some(crate::commands::Cmd::ToggleChanges),
         PanelTab::Files => Some(crate::commands::Cmd::ToggleFiles),
         PanelTab::Side => Some(crate::commands::Cmd::ToggleSide),
+        PanelTab::Pinned => Some(crate::commands::Cmd::TogglePinned),
     };
     let side = if mac { 28.0 } else { 34.0 };
     let mut r = row()

@@ -270,6 +270,19 @@ CREATE TABLE IF NOT EXISTS review_pins (
     updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS review_pins_by_session ON review_pins(session_id, created_at);
+CREATE TABLE IF NOT EXISTS message_pins (
+    pin_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    event_seq INTEGER NOT NULL,
+    block_anchor TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'reply',
+    title TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(session_id, event_seq, block_anchor)
+);
+CREATE INDEX IF NOT EXISTS message_pins_by_session ON message_pins(session_id, created_at);
 "#;
 
 /// Columns added after the first release, for databases created before them.

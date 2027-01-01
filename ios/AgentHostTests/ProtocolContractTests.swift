@@ -94,6 +94,8 @@ final class ProtocolContractTests: XCTestCase {
             let usageQuotasReport: UsageQuotasReportModel
             let reviewPin: ReviewPinModel
             let reviewPinChanged: ReviewPinChangedModel
+            let messagePin: MessagePinModel
+            let messagePinChanged: MessagePinChangedModel
             let agentDecision: AgentDecisionModel
             let decisionChanged: DecisionChangedModel
 
@@ -135,6 +137,8 @@ final class ProtocolContractTests: XCTestCase {
                 case usageQuotasReport = "usage_quotas_report"
                 case reviewPin = "review_pin"
                 case reviewPinChanged = "review_pin_changed"
+                case messagePin = "message_pin"
+                case messagePinChanged = "message_pin_changed"
                 case agentDecision = "agent_decision"
                 case decisionChanged = "decision_changed"
             }
@@ -227,8 +231,15 @@ final class ProtocolContractTests: XCTestCase {
         XCTAssertEqual(m.reviewPin.pinId, "pin_1")
         XCTAssertEqual(m.reviewPin.status, .queued)
         XCTAssertEqual(m.reviewPinChanged.pinId, "pin_1")
+        XCTAssertEqual(m.messagePin.pinId, "mpin_1")
+        XCTAssertEqual(m.messagePin.eventSeq, 12)
+        XCTAssertEqual(m.messagePin.blockAnchor, "section:0")
+        XCTAssertEqual(m.messagePin.kind, .section)
+        XCTAssertEqual(m.messagePinChanged.pinId, "mpin_1")
         XCTAssertEqual(m.agentDecision.decisionId, "dec_1")
         XCTAssertEqual(m.agentDecision.options.count, 2)
+        XCTAssertEqual(m.agentDecision.allowOther, true)
+        XCTAssertEqual(m.agentDecision.questions?.count, 1)
         XCTAssertEqual(m.decisionChanged.decisionId, "dec_1")
     }
 
@@ -310,6 +321,10 @@ final class ProtocolContractTests: XCTestCase {
             "review_pin_update": RPC.reviewPinUpdate,
             "review_pin_remove": RPC.reviewPinRemove,
             "review_pin_apply": RPC.reviewPinApply,
+            "message_pin_list": RPC.messagePinList,
+            "message_pin_add": RPC.messagePinAdd,
+            "message_pin_update": RPC.messagePinUpdate,
+            "message_pin_remove": RPC.messagePinRemove,
             "decision_list": RPC.decisionList,
             "decision_answer": RPC.decisionAnswer,
             "push_status": RPC.pushStatus,
@@ -340,6 +355,7 @@ final class ProtocolContractTests: XCTestCase {
             "screen_changed": RPC.nScreenChanged,
             "usage_quota_changed": RPC.nUsageQuotaChanged,
             "review_pin_changed": RPC.nReviewPinChanged,
+            "message_pin_changed": RPC.nMessagePinChanged,
             "decision_changed": RPC.nDecisionChanged,
             "host_update_changed": RPC.nHostUpdateChanged,
         ]

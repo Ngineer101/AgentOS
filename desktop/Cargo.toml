@@ -56,7 +56,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "3674cbcb7345e02366691
     "webp",
     "x11",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3674cbcb7345e023666912aa901a640cc7826ddd", default-features = false, features = ["markdown", "syntax", "menu"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3674cbcb7345e023666912aa901a640cc7826ddd", default-features = false, features = ["markdown", "syntax", "menu", "mermaid"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "io-util", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

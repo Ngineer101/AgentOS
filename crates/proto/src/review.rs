@@ -23,8 +23,10 @@ pub const MAX_REVIEW_PINS_PER_SESSION: usize = 64;
 pub const MAX_DECISION_TITLE: usize = 160;
 /// Maximum bytes of an agent decision's summary.
 pub const MAX_DECISION_SUMMARY: usize = 1200;
-/// Maximum choices on one agent decision.
-pub const MAX_DECISION_OPTIONS: usize = 4;
+/// Maximum choices on one agent decision question.
+pub const MAX_DECISION_OPTIONS: usize = 6;
+/// Maximum structured sub-questions on one agent decision card (protocol 39).
+pub const MAX_DECISION_QUESTIONS: usize = 4;
 
 /// Lifecycle state of a spatial review pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -156,6 +158,18 @@ pub struct DecisionOption {
     pub files: Vec<String>,
 }
 
+/// One sub-question inside a multi-question [`AgentDecision`] (protocol 39).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DecisionQuestion {
+    pub id: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multi_select: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_other: bool,
+    pub options: Vec<DecisionOption>,
+}
+
 /// A structured choice surfaced by an agent (`agenthost__ask_decision`).
 ///
 /// Untrusted prompt-reply data only: never executes a host command, never
@@ -166,8 +180,28 @@ pub struct AgentDecision {
     pub session_id: String,
     pub title: String,
     pub summary: String,
+    #[serde(default)]
     pub options: Vec<DecisionOption>,
     pub created_at: i64,
+    /// Allow selecting multiple preset options in single-question mode (protocol 39).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multi_select: bool,
+    /// Allow a custom free-form "Other" answer alongside preset options (protocol 39).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_other: bool,
+    /// Multi-question mode: 2–4 structured sub-questions answered together in one card (protocol 39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<DecisionQuestion>,
+}
+
+/// Answer to one sub-question in a multi-question [`AgentDecision`] (protocol 39).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DecisionQuestionAnswer {
+    pub question_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub option_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -179,11 +213,17 @@ pub struct DecisionListParams {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DecisionAnswerParams {
     pub decision_id: String,
-    /// Chosen option id from `AgentDecision::options`, or `None` when answering
-    /// with a free-form `note` or deferring.
+    /// Chosen single option id from `AgentDecision::options` (single-select mode),
+    /// or `None` when answering with `option_ids`, `answers`, free-form `note`, or deferring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option_id: Option<String>,
-    /// Optional steering note sent back with the choice.
+    /// Chosen option ids when `multi_select` is true in single-question mode (protocol 39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub option_ids: Vec<String>,
+    /// Per-question answers when `AgentDecision::questions` is non-empty (protocol 39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<DecisionQuestionAnswer>,
+    /// Optional steering note (or custom "Other" text in single-question mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// Defer/dismiss this decision without choosing an option.

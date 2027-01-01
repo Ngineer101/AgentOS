@@ -22,6 +22,7 @@ struct TranscriptRowView: View {
     var canFork: Bool = false
     var editablePrompts: Set<Int64> = []
     var editingPromptSeq: Int64? = nil
+    var highlightedSeq: Int64? = nil
     var onApproval: (PendingApprovalModel) -> Void
     var onSubagent: (String) -> Void = { _ in }
     /// "Sign In to …" under a session that failed for want of a login.
@@ -29,21 +30,94 @@ struct TranscriptRowView: View {
     var onForkCursor: (String) -> Void = { _ in }
     var onOpenSession: (String) -> Void = { _ in }
     var onEditPrompt: (Int64, String, [AttachmentInfo]) -> Void = { _, _, _ in }
+    var onQuickReply: ((String) -> Void)? = nil
+
+    private var canPin: Bool {
+        model.hostSupportsMessagePins || model.isDemo
+    }
+
+    private var isHighlighted: Bool {
+        highlightedSeq == row.eventSeq
+    }
 
     var body: some View {
+        rowContent
+            .padding(isHighlighted ? 6 : 0)
+            .background(
+                isHighlighted ? Color.accentColor.opacity(0.14) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(isHighlighted ? Color.accentColor.opacity(0.65) : Color.clear, lineWidth: 1.5)
+            )
+            .animation(.easeInOut(duration: 0.25), value: isHighlighted)
+    }
+
+    @ViewBuilder
+    private var rowContent: some View {
         switch row {
         case let .prompt(seq, text, attachments, device, ts):
             let canEdit = editablePrompts.contains(seq)
             let isEditing = editingPromptSeq == seq
+            let isPinned = model.findMessagePin(sessionId: sessionId, eventSeq: seq, blockAnchor: nil) != nil
             VStack(alignment: .trailing, spacing: 4) {
                 if !text.isEmpty {
                     PromptBubble(text: text)
+                        .contextMenu {
+                            if canPin {
+                                Button {
+                                    Task {
+                                        await model.toggleMessagePin(
+                                            sessionId: sessionId,
+                                            eventSeq: seq,
+                                            blockAnchor: nil,
+                                            kind: .prompt,
+                                            title: nil,
+                                            excerpt: text
+                                        )
+                                    }
+                                } label: {
+                                    Label(isPinned ? "Unpin Message" : "Pin Message", systemImage: isPinned ? "pin.slash" : "pin")
+                                }
+                            }
+                            Button {
+                                UIPasteboard.general.string = text
+                            } label: {
+                                Label("Copy", systemImage: "doc.on.doc")
+                            }
+                            if canEdit {
+                                Button {
+                                    onEditPrompt(seq, text, attachments)
+                                } label: {
+                                    Label("Edit", systemImage: "pencil")
+                                }
+                            }
+                        }
                 }
                 if !attachments.isEmpty {
                     PromptAttachmentsView(sessionId: sessionId, attachments: attachments, sentAt: dateFromMillis(ts))
                         .padding(.vertical, 2)
                 }
                 HStack(spacing: 8) {
+                    if isPinned {
+                        Button {
+                            Task {
+                                await model.toggleMessagePin(
+                                    sessionId: sessionId,
+                                    eventSeq: seq,
+                                    blockAnchor: nil,
+                                    kind: .prompt,
+                                    title: nil,
+                                    excerpt: text
+                                )
+                            }
+                        } label: {
+                            Label("Pinned", systemImage: "pin.fill")
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
                     if isEditing {
                         Text("Editing…")
                             .foregroundStyle(Color.accentColor)
@@ -94,9 +168,91 @@ struct TranscriptRowView: View {
             .padding(.leading, 72)
             .frame(maxWidth: .infinity, alignment: .trailing)
 
-        case let .agentMessage(_, text):
-            MarkdownView(text: text)
-                .equatable()
+        case let .agentMessage(seq, text):
+            let eventPins = model.messagePins(for: sessionId).filter { $0.eventSeq == seq }
+            let wholePinned = eventPins.contains { $0.blockAnchor == nil }
+            let pinnedAnchors = Set(eventPins.compactMap(\.blockAnchor))
+            let pinCtx: MarkdownPinContext? = canPin ? MarkdownPinContext(
+                sessionId: sessionId,
+                eventSeq: seq,
+                pinnedAnchors: pinnedAnchors,
+                onTogglePin: { anchor, title, excerpt in
+                    Task {
+                        await model.toggleMessagePin(
+                            sessionId: sessionId,
+                            eventSeq: seq,
+                            blockAnchor: anchor,
+                            kind: .section,
+                            title: title,
+                            excerpt: excerpt
+                        )
+                    }
+                }
+            ) : nil
+            VStack(alignment: .leading, spacing: 6) {
+                if wholePinned {
+                    Button {
+                        Task {
+                            await model.toggleMessagePin(
+                                sessionId: sessionId,
+                                eventSeq: seq,
+                                blockAnchor: nil,
+                                kind: .reply,
+                                title: nil,
+                                excerpt: text
+                            )
+                        }
+                    } label: {
+                        Label("Pinned reply", systemImage: "pin.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                MarkdownView(text: text, pinnedAnchors: pinnedAnchors)
+                    .equatable()
+                    .environment(\.markdownPinContext, pinCtx)
+                    .environment(\.markdownQuickReply, onQuickReply)
+            }
+            .contextMenu {
+                if canPin {
+                    Button {
+                        Task {
+                            await model.toggleMessagePin(
+                                sessionId: sessionId,
+                                eventSeq: seq,
+                                blockAnchor: nil,
+                                kind: .reply,
+                                title: nil,
+                                excerpt: text
+                            )
+                        }
+                    } label: {
+                        Label(wholePinned ? "Unpin Reply" : "Pin Reply", systemImage: wholePinned ? "pin.slash" : "pin")
+                    }
+                }
+                Button {
+                    UIPasteboard.general.string = text
+                } label: {
+                    Label("Copy Reply", systemImage: "doc.on.doc")
+                }
+            }
+
+        case let .decisionResolved(seq, title, labels, answers, note, deferred, timedOut, withdrawn):
+            ResolvedDecisionRow(
+                sessionId: sessionId,
+                seq: seq,
+                title: title,
+                labels: labels,
+                answers: answers,
+                note: note,
+                deferred: deferred,
+                timedOut: timedOut,
+                withdrawn: withdrawn
+            )
 
         case let .agentFile(_, file, ts):
             AgentFileView(sessionId: sessionId, file: file, sentAt: dateFromMillis(ts))

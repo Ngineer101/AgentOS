@@ -18,9 +18,75 @@ enum MarkdownBlock: Equatable {
     /// `closed` is false while a fence is still open (a reply streaming in).
     case code(language: String?, code: String, closed: Bool)
     case quote([MarkdownBlock])
+    /// GitHub-style callout (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`).
+    case callout(kind: MarkdownCalloutKind, blocks: [MarkdownBlock])
+    /// Collapsible `<details><summary>...</summary>...</details>` block.
+    case details(summary: String, blocks: [MarkdownBlock], defaultOpen: Bool)
+    /// Interactive checkable steps fence (```` ```steps ```` / ```` ```checklist ````).
+    case steps(title: String?, items: [MarkdownStepItem], raw: String, closed: Bool)
+    /// Tappable follow-up quick-reply chips (```` ```chips ```` / ```` ```actions ````).
+    case chips([MarkdownQuickChip], closed: Bool)
+    /// Key-value / metric summary card (```` ```summary ```` / ```` ```metrics ```` / ```` ```kv ````).
+    case summary(title: String?, rows: [MarkdownSummaryRow], raw: String, closed: Bool)
+    /// Option / trade-off comparison cards (```` ```compare ```` / ```` ```options ````).
+    case compare(options: [MarkdownCompareOption], raw: String, closed: Bool)
+    /// Native Mermaid diagram (```` ```mermaid ````).
+    case mermaid(source: String, closed: Bool)
     case list(MarkdownList)
     case table(MarkdownTable)
     case rule
+}
+
+enum MarkdownCalloutKind: String, Equatable {
+    case note, tip, important, warning, caution
+
+    var title: String {
+        switch self {
+        case .note: return "Note"
+        case .tip: return "Tip"
+        case .important: return "Important"
+        case .warning: return "Warning"
+        case .caution: return "Caution"
+        }
+    }
+}
+
+struct MarkdownStepItem: Equatable {
+    var title: String
+    var detail: String? = nil
+    var defaultDone: Bool = false
+}
+
+struct MarkdownQuickChip: Equatable {
+    var label: String
+    var prompt: String
+}
+
+enum MarkdownSummaryTone: Equatable {
+    case neutral, ok, warn, danger, accent
+}
+
+struct MarkdownSummaryRow: Equatable {
+    var key: String
+    var value: String
+    var badge: String? = nil
+    var tone: MarkdownSummaryTone = .neutral
+}
+
+enum MarkdownComparePointKind: Equatable {
+    case pro, con, note
+}
+
+struct MarkdownComparePoint: Equatable {
+    var kind: MarkdownComparePointKind
+    var text: String
+}
+
+struct MarkdownCompareOption: Equatable {
+    var title: String
+    var recommended: Bool
+    var summary: String? = nil
+    var points: [MarkdownComparePoint]
 }
 
 struct MarkdownList: Equatable {
@@ -66,13 +132,15 @@ struct MarkdownTable: Equatable {
     }
 }
 
-/// A parsed reply: its blocks, and for each heading among them (by its index
-/// in `blocks`) its section as Markdown, which is what the heading's Copy
-/// button copies: the heading and everything under it, up to the next
-/// heading of its level or above.
+/// A parsed reply: its blocks, each heading's Markdown section, and stable
+/// cross-platform block ordinals (`section:N`, `table:N`, `fence:N`) matching
+/// Desktop's `mdcopy` & Rune fence indices so pinned sections resolve identically.
 struct MarkdownDocument: Equatable {
     var blocks: [MarkdownBlock]
     var sections: [Int: String] = [:]
+    var sectionOrdinals: [Int: Int] = [:]
+    var tableOrdinals: [Int: Int] = [:]
+    var fenceOrdinals: [Int: Int] = [:]
 }
 
 enum MarkdownParser {
@@ -98,8 +166,27 @@ enum MarkdownParser {
         var starts: [Int] = []
         var blocks = parseBlocks(lines, hard: false, starts: &starts)
         var heads: [(block: Int, level: Int)] = []
+        var sectionOrdinals: [Int: Int] = [:]
+        var tableOrdinals: [Int: Int] = [:]
+        var fenceOrdinals: [Int: Int] = [:]
+        var secOrd = 0
+        var tblOrd = 0
+        var fenceOrd = 0
         for (i, b) in blocks.enumerated() {
-            if case let .heading(level, _) = b { heads.append((i, level)) }
+            switch b {
+            case let .heading(level, _):
+                heads.append((i, level))
+                sectionOrdinals[i] = secOrd
+                secOrd += 1
+            case .table:
+                tableOrdinals[i] = tblOrd
+                tblOrd += 1
+            case .code, .mermaid, .steps, .chips, .summary, .compare:
+                fenceOrdinals[i] = fenceOrd
+                fenceOrd += 1
+            default:
+                break
+            }
         }
         var sections: [Int: String] = [:]
         for (n, h) in heads.enumerated() where h.block < starts.count {
@@ -118,7 +205,13 @@ enum MarkdownParser {
         if streaming, !blocks.isEmpty {
             closeLast(&blocks)
         }
-        return MarkdownDocument(blocks: blocks, sections: sections)
+        return MarkdownDocument(
+            blocks: blocks,
+            sections: sections,
+            sectionOrdinals: sectionOrdinals,
+            tableOrdinals: tableOrdinals,
+            fenceOrdinals: fenceOrdinals
+        )
     }
 
     /// A message someone typed, for drawing as Markdown with every word
@@ -542,6 +635,12 @@ enum MarkdownParser {
                 i = parseQuote(lines, i, hard: hard, into: &out)
                 continue
             }
+            if !hard, let nextIdx = parseDetails(lines, i, into: &out) {
+                flush()
+                blockStarts.append(i)
+                i = nextIdx
+                continue
+            }
             if let m = listMarker(line), para.isEmpty || listCanInterrupt(m) {
                 flush()
                 blockStarts.append(i)
@@ -606,7 +705,40 @@ enum MarkdownParser {
             }
             while let last = body.last, isBlank(last) { body.removeLast() }
         }
-        out.append(.code(language: f.language, code: body.joined(separator: "\n"), closed: closed))
+        let joined = body.joined(separator: "\n")
+        let langLower = f.language?.lowercased()
+        switch langLower {
+        case "mermaid":
+            out.append(.mermaid(source: joined, closed: closed))
+        case "steps", "checklist":
+            let parsed = parseSteps(joined)
+            if !parsed.items.isEmpty {
+                out.append(.steps(title: parsed.title, items: parsed.items, raw: "```steps\n\(joined)\n```", closed: closed))
+            } else {
+                out.append(.code(language: f.language, code: joined, closed: closed))
+            }
+        case "chips", "actions", "replies":
+            let chips = parseChips(joined)
+            if !chips.isEmpty || !closed {
+                out.append(.chips(chips, closed: closed))
+            }
+        case "summary", "metrics", "kv":
+            let parsed = parseSummary(joined)
+            if !parsed.rows.isEmpty {
+                out.append(.summary(title: parsed.title, rows: parsed.rows, raw: "```summary\n\(joined)\n```", closed: closed))
+            } else {
+                out.append(.code(language: f.language, code: joined, closed: closed))
+            }
+        case "compare", "options":
+            let opts = parseCompare(joined)
+            if !opts.isEmpty {
+                out.append(.compare(options: opts, raw: "```compare\n\(joined)\n```", closed: closed))
+            } else {
+                out.append(.code(language: f.language, code: joined, closed: closed))
+            }
+        default:
+            out.append(.code(language: f.language, code: joined, closed: closed))
+        }
         return j
     }
 
@@ -628,8 +760,287 @@ enum MarkdownParser {
             }
             j += 1
         }
+        // Detect GitHub-style callout alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`).
+        if let firstNonBlank = inner.firstIndex(where: { !isBlank($0) }) {
+            let head = inner[firstNonBlank].trimmingCharacters(in: .whitespaces)
+            let kindMap: [(String, MarkdownCalloutKind)] = [
+                ("[!NOTE]", .note),
+                ("[!TIP]", .tip),
+                ("[!IMPORTANT]", .important),
+                ("[!WARNING]", .warning),
+                ("[!CAUTION]", .caution),
+            ]
+            if let (_, kind) = kindMap.first(where: { head.uppercased() == $0.0 }) {
+                let remaining = Array(inner.dropFirst(firstNonBlank + 1))
+                out.append(.callout(kind: kind, blocks: parseBlocks(remaining, hard: hard)))
+                return j
+            }
+        }
         out.append(.quote(parseBlocks(inner, hard: hard)))
         return j
+    }
+
+    /// Parse `<details [open]><summary>Title</summary> ... </details>`.
+    private static func parseDetails(_ lines: [String], _ start: Int, into out: inout [MarkdownBlock]) -> Int? {
+        let head = lines[start].trimmingCharacters(in: .whitespaces)
+        let lower = head.lowercased()
+        guard lower.hasPrefix("<details"),
+              lower == "<details>" || lower.hasPrefix("<details ")
+        else { return nil }
+        let defaultOpen = lower.contains("open")
+        var summary = "Details"
+        var bodyLines: [String] = []
+        var j = start + 1
+        // Handle single-line `<details><summary>Title</summary>` opening.
+        if let sStart = head.range(of: "<summary>", options: .caseInsensitive),
+           let sEnd = head.range(of: "</summary>", options: .caseInsensitive),
+           sStart.upperBound <= sEnd.lowerBound
+        {
+            let title = String(head[sStart.upperBound..<sEnd.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty { summary = title }
+            let after = String(head[sEnd.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if !after.isEmpty && !after.lowercased().hasPrefix("</details>") {
+                bodyLines.append(after)
+            }
+            if lower.contains("</details>") {
+                out.append(.details(summary: summary, blocks: parseBlocks(bodyLines, hard: false), defaultOpen: defaultOpen))
+                return j
+            }
+        }
+        var depth = 1
+        while j < lines.count {
+            let raw = lines[j]
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            let tl = t.lowercased()
+            if tl.hasPrefix("<details") {
+                depth += 1
+                bodyLines.append(raw)
+            } else if tl.hasPrefix("</details>") {
+                depth -= 1
+                if depth == 0 {
+                    j += 1
+                    break
+                }
+                bodyLines.append(raw)
+            } else if bodyLines.isEmpty, let sStart = t.range(of: "<summary>", options: .caseInsensitive) {
+                if let sEnd = t.range(of: "</summary>", options: .caseInsensitive), sStart.upperBound <= sEnd.lowerBound {
+                    let title = String(t[sStart.upperBound..<sEnd.lowerBound]).trimmingCharacters(in: .whitespaces)
+                    if !title.isEmpty { summary = title }
+                } else {
+                    let title = String(t[sStart.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    if !title.isEmpty { summary = title }
+                }
+            } else {
+                bodyLines.append(raw)
+            }
+            j += 1
+        }
+        out.append(.details(summary: summary, blocks: parseBlocks(bodyLines, hard: false), defaultOpen: defaultOpen))
+        return j
+    }
+
+    // MARK: - Rich Fence Parsers (aligned with desktop/src/rich.rs)
+
+    static func parseSteps(_ src: String) -> (title: String?, items: [MarkdownStepItem]) {
+        var title: String? = nil
+        var items: [MarkdownStepItem] = []
+        for raw in splitLines(src) {
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { continue }
+            if title == nil && items.isEmpty {
+                if t.hasPrefix("#") {
+                    let h = t.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+                    if !h.isEmpty { title = h; continue }
+                }
+                if let colon = t.firstIndex(of: ":") {
+                    let k = String(t[..<colon]).trimmingCharacters(in: .whitespaces)
+                    let v = String(t[t.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                    if k.lowercased() == "title" && !v.isEmpty {
+                        title = v
+                        continue
+                    }
+                }
+            }
+            let indented = raw.hasPrefix("  ") || raw.hasPrefix("\t")
+            if indented && !looksLikeStepPrefix(t), !items.isEmpty {
+                if let existing = items[items.count - 1].detail {
+                    items[items.count - 1].detail = existing + "\n" + t
+                } else {
+                    items[items.count - 1].detail = t
+                }
+                continue
+            }
+            let (done, rest) = stripStepPrefix(t)
+            if rest.isEmpty { continue }
+            if let sep = rest.range(of: " :: ") ?? rest.range(of: " | ") {
+                let head = String(rest[..<sep.lowerBound]).trimmingCharacters(in: .whitespaces)
+                let tail = String(rest[sep.upperBound...]).trimmingCharacters(in: .whitespaces)
+                items.append(MarkdownStepItem(title: head.isEmpty ? rest : head, detail: tail.isEmpty ? nil : tail, defaultDone: done))
+            } else {
+                items.append(MarkdownStepItem(title: rest, detail: nil, defaultDone: done))
+            }
+        }
+        return (title, items)
+    }
+
+    private static func looksLikeStepPrefix(_ s: String) -> Bool {
+        for p in ["- [ ]", "- [x]", "- [X]", "* [ ]", "* [x]", "* [X]", "[ ]", "[x]", "[X]", "- ", "* "] {
+            if s.hasPrefix(p) { return true }
+        }
+        return stripOrderedPrefix(s) != nil
+    }
+
+    private static func stripOrderedPrefix(_ s: String) -> String? {
+        let digits = s.prefix(while: { $0.isASCII && $0.isNumber })
+        guard !digits.isEmpty && digits.count <= 4 else { return nil }
+        let after = s.dropFirst(digits.count)
+        guard after.first == "." || after.first == ")" else { return nil }
+        let rest = after.dropFirst()
+        guard rest.first == " " else { return nil }
+        return String(rest.drop(while: { $0 == " " }))
+    }
+
+    private static func stripStepPrefix(_ s: String) -> (Bool, String) {
+        for p in ["- [x] ", "- [X] ", "* [x] ", "* [X] ", "[x] ", "[X] "] {
+            if s.hasPrefix(p) { return (true, String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)) }
+        }
+        for p in ["- [ ] ", "* [ ] ", "[ ] "] {
+            if s.hasPrefix(p) { return (false, String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)) }
+        }
+        for p in ["- ", "* "] {
+            if s.hasPrefix(p) { return (false, String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)) }
+        }
+        if let r = stripOrderedPrefix(s) {
+            return (false, r.trimmingCharacters(in: .whitespaces))
+        }
+        return (false, s)
+    }
+
+    static func parseChips(_ src: String) -> [MarkdownQuickChip] {
+        var out: [MarkdownQuickChip] = []
+        for raw in splitLines(src) {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            } else if let r = stripOrderedPrefix(line) {
+                line = r.trimmingCharacters(in: .whitespaces)
+            }
+            if line.isEmpty { continue }
+            if let bar = line.firstIndex(of: "|") {
+                let lbl = String(line[..<bar]).trimmingCharacters(in: .whitespaces)
+                let prm = String(line[line.index(after: bar)...]).trimmingCharacters(in: .whitespaces)
+                if !lbl.isEmpty && !prm.isEmpty {
+                    out.append(MarkdownQuickChip(label: lbl, prompt: prm))
+                } else {
+                    out.append(MarkdownQuickChip(label: line, prompt: line))
+                }
+            } else {
+                out.append(MarkdownQuickChip(label: line, prompt: line))
+            }
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+
+    static func parseSummary(_ src: String) -> (title: String?, rows: [MarkdownSummaryRow]) {
+        var title: String? = nil
+        var rows: [MarkdownSummaryRow] = []
+        for raw in splitLines(src) {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            if title == nil && rows.isEmpty {
+                if line.hasPrefix("#") {
+                    let h = line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+                    if !h.isEmpty { title = h; continue }
+                }
+                if let colon = line.firstIndex(of: ":") {
+                    let k = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+                    let v = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                    if k.lowercased() == "title" && !v.isEmpty {
+                        title = v
+                        continue
+                    }
+                }
+            }
+            if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            }
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+            let rest = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty && !rest.isEmpty else { continue }
+            let parts = rest.split(separator: "|", omittingEmptySubsequences: false)
+                .map { String($0).trimmingCharacters(in: .whitespaces) }
+            let val = parts.first ?? rest
+            var tone: MarkdownSummaryTone = .neutral
+            var badge: String? = nil
+            for tag in parts.dropFirst() where !tag.isEmpty {
+                switch tag.lowercased() {
+                case "ok", "green", "pass", "done": tone = .ok
+                case "warn", "warning", "amber", "orange": tone = .warn
+                case "danger", "error", "fail", "red": tone = .danger
+                case "accent", "info", "blue": tone = .accent
+                default:
+                    if badge == nil {
+                        badge = tag
+                        if tone == .neutral { tone = .accent }
+                    }
+                }
+            }
+            rows.append(MarkdownSummaryRow(key: key, value: val, badge: badge, tone: tone))
+        }
+        return (title, rows)
+    }
+
+    static func parseCompare(_ src: String) -> [MarkdownCompareOption] {
+        var out: [MarkdownCompareOption] = []
+        var cur: MarkdownCompareOption? = nil
+        func flush() {
+            if let o = cur, !o.title.isEmpty { out.append(o) }
+            cur = nil
+        }
+        for raw in splitLines(src) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            if line == "---" || line == "***" { flush(); continue }
+            if line.hasPrefix("#") {
+                flush()
+                let h = line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+                let (title, rec) = stripRecommendedTag(h)
+                cur = MarkdownCompareOption(title: title, recommended: rec, summary: nil, points: [])
+                continue
+            }
+            if cur == nil {
+                let (title, rec) = stripRecommendedTag(line)
+                cur = MarkdownCompareOption(title: title, recommended: rec, summary: nil, points: [])
+                continue
+            }
+            if line.hasPrefix("+ ") {
+                cur?.points.append(MarkdownComparePoint(kind: .pro, text: String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)))
+            } else if line.hasPrefix("- ") {
+                cur?.points.append(MarkdownComparePoint(kind: .con, text: String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)))
+            } else if line.hasPrefix("~ ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+                cur?.points.append(MarkdownComparePoint(kind: .note, text: String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)))
+            } else if cur?.summary == nil {
+                cur?.summary = line
+            } else {
+                cur?.points.append(MarkdownComparePoint(kind: .note, text: line))
+            }
+        }
+        flush()
+        return Array(out.prefix(4))
+    }
+
+    private static func stripRecommendedTag(_ raw: String) -> (String, Bool) {
+        for tag in ["[Recommended]", "[recommended]", "(Recommended)", "(recommended)", "[RECOMMENDED]"] {
+            if let r = raw.range(of: tag) {
+                var s = raw
+                s.removeSubrange(r)
+                return (s.trimmingCharacters(in: .whitespaces), true)
+            }
+        }
+        return (raw, false)
     }
 
     private static func parseList(_ lines: [String], _ start: Int, _ first: ListMarker, hard: Bool,
@@ -742,7 +1153,13 @@ enum MarkdownParser {
                 table.rows.append(row)
             }
             blocks.append(.table(table))
-        case .code, .rule:
+        case var .callout(kind, inner):
+            closeLast(&inner)
+            blocks.append(.callout(kind: kind, blocks: inner))
+        case var .details(summary, inner, defaultOpen):
+            closeLast(&inner)
+            blocks.append(.details(summary: summary, blocks: inner, defaultOpen: defaultOpen))
+        case .code, .rule, .steps, .chips, .summary, .compare, .mermaid:
             blocks.append(last)
         }
     }

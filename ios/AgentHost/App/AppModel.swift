@@ -176,6 +176,8 @@ final class AppModel: ObservableObject {
     @Published var pendingDecisions: [AgentDecisionModel] = []
     /// Host-synced spatial review pins per session (`review_pin.*`, protocol 37).
     @Published var reviewPins: [String: [ReviewPinModel]] = [:]
+    /// Host-synced session message and section pins (`message_pin.*`, protocol 39).
+    @Published var messagePins: [String: [MessagePinModel]] = [:]
     /// Each workspace's memory notebook (protocol 27: Brief + Topic Pages),
     /// loaded when its Memory screen is shown and kept current by
     /// `memory.changed`. Not cached. See AppModel+Memory.swift.
@@ -1664,6 +1666,8 @@ final class AppModel: ObservableObject {
             applyNoteChanged(data)
         case RPC.nReviewPinChanged:
             applyReviewPinChanged(data)
+        case RPC.nMessagePinChanged:
+            applyMessagePinChanged(data)
         case RPC.nDecisionChanged:
             applyDecisionChanged(data)
         case RPC.nMemoryChanged:

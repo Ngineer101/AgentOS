@@ -92,6 +92,17 @@ enum TranscriptRow: Identifiable {
     /// The session went on with another agent here (`agent.changed`,
     /// protocol 35): `to` and `from` are the logins' names.
     case agentChanged(seq: Int64, to: String, from: String?)
+    /// A resolved structured choice (`decision.requested` paired with `decision.resolved`).
+    case decisionResolved(
+        seq: Int64,
+        title: String,
+        labels: [String],
+        answers: [ResolvedDecisionAnswer],
+        note: String?,
+        deferred: Bool,
+        timedOut: Bool,
+        withdrawn: Bool
+    )
 
     var id: String {
         switch self {
@@ -110,6 +121,7 @@ enum TranscriptRow: Identifiable {
         case let .forkedFrom(seq, _): return "ff\(seq)"
         case let .forkPoint(_, cursorId, _): return "fp-\(cursorId)"
         case let .agentChanged(seq, _, _): return "e\(seq)"
+        case let .decisionResolved(seq, _, _, _, _, _, _, _): return "e\(seq)"
         }
     }
 
@@ -130,8 +142,16 @@ enum TranscriptRow: Identifiable {
         case let .forkedFrom(seq, _): return seq
         case let .forkPoint(seq, _, _): return seq
         case let .agentChanged(seq, _, _): return seq
+        case let .decisionResolved(seq, _, _, _, _, _, _, _): return seq
         }
     }
+}
+
+/// One answered sub-question recorded on a `decision.resolved` transcript row.
+struct ResolvedDecisionAnswer: Hashable {
+    var prompt: String
+    var labels: [String]
+    var other: String?
 }
 
 /// A tool call and (once known) its result.
@@ -418,6 +438,8 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
     var agentIndex: [String: Int] = [:]
     /// A child tool call's id → (its subagent's row, its step).
     var childIndex: [String: (Int, Int)] = [:]
+    /// Pending `decision.requested` metadata keyed by `decision_id`.
+    var decisionRequested: [String: (seq: Int64, title: String)] = [:]
     func withAgent(_ id: String, _ f: (inout SubagentRun) -> Void) -> Bool {
         guard let i = agentIndex[id], case var .subagent(a) = rows[i] else { return false }
         f(&a)
@@ -569,6 +591,47 @@ func buildRows(_ events: [HostEvent]) -> [TranscriptRow] {
                 host: p["host"].string ?? "?",
                 port: p["port"].int,
                 reason: p["reason"].string ?? ""
+            ))
+        case EventKind.decisionRequested:
+            if let did = p["decision_id"].string {
+                decisionRequested[did] = (seq: e.seq, title: p["title"].string ?? "Agent choice")
+            }
+        case EventKind.decisionResolved:
+            let did = p["decision_id"].string ?? ""
+            let req = decisionRequested[did]
+            let title = req?.title ?? p["title"].string ?? "Agent choice"
+            let deferred = p["deferred"].bool ?? false
+            let timedOut = p["timed_out"].bool ?? false
+            let withdrawn = p["withdrawn"].bool ?? false
+            var answers: [ResolvedDecisionAnswer] = []
+            if case let .array(arr) = p["answers"] {
+                for item in arr {
+                    let prompt = item["prompt"].string ?? ""
+                    var lbls: [String] = []
+                    if case let .array(la) = item["option_labels"] {
+                        lbls = la.compactMap(\.string)
+                    }
+                    let other = item["other"].string.flatMap { $0.isEmpty ? nil : $0 }
+                    answers.append(ResolvedDecisionAnswer(prompt: prompt, labels: lbls, other: other))
+                }
+            }
+            var labels: [String] = []
+            if case let .array(la) = p["option_labels"] {
+                labels = la.compactMap(\.string)
+            }
+            if labels.isEmpty, let one = p["option_label"].string ?? p["option_id"].string, !one.isEmpty {
+                labels = [one]
+            }
+            let note = p["note"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+            rows.append(.decisionResolved(
+                seq: req?.seq ?? e.seq,
+                title: title,
+                labels: labels,
+                answers: answers,
+                note: (note?.isEmpty == false) ? note : nil,
+                deferred: deferred,
+                timedOut: timedOut,
+                withdrawn: withdrawn
             ))
         case EventKind.agentChanged:
             rows.append(.agentChanged(

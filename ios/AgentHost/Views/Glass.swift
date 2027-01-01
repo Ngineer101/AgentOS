@@ -62,6 +62,17 @@ extension View {
         }
     }
 
+    /// A floating bar along the top that content scrolls under (e.g. sticky
+    /// pinned-message bar): `safeAreaBar` on iOS 26, `safeAreaInset` before.
+    @ViewBuilder
+    func topGlassBar<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .top, content: content)
+        } else {
+            safeAreaInset(edge: .top, content: content)
+        }
+    }
+
     /// Title and a secondary line in the navigation bar: the system subtitle
     /// on iOS 26, a two-line principal item before.
     @ViewBuilder

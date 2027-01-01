@@ -3,20 +3,93 @@ import SwiftUI
 // MARK: - Inline Agent Choice Card (shown right inside SessionView transcript)
 
 /// Native card for structured choices surfaced by `agenthost__ask_decision`.
+/// Supports single-select, multi-select, custom "Other…" text, multi-question
+/// batches (1–4 sub-questions), `impact` tags, and tappable `files` chips.
 /// Clearly separated from host security approvals: accent tint, zero host privileges.
 struct SessionDecisionCard: View {
     @EnvironmentObject private var model: AppModel
     let decision: AgentDecisionModel
     var onError: (String) -> Void
 
-    @State private var selectedOptionId: String?
+    @State private var singlePicks: [String: String] = [:]
+    @State private var multiPicks: [String: Set<String>] = [:]
+    @State private var otherActive: Set<String> = []
+    @State private var otherText: [String: String] = [:]
     @State private var note = ""
     @State private var sending = false
+    @State private var selectionTicks = 0
+    @State private var copiedFile: String?
 
-    private var picked: String? {
-        selectedOptionId
-            ?? decision.options.first(where: { $0.recommended == true })?.id
-            ?? decision.options.first?.id
+    private var questions: [DecisionQuestionModel] {
+        decision.questions ?? []
+    }
+
+    private var isMultiQuestion: Bool {
+        !questions.isEmpty
+    }
+
+    private func defaultSinglePick(for options: [DecisionOptionModel]) -> String? {
+        options.first(where: { $0.recommended == true })?.id ?? options.first?.id
+    }
+
+    private func selectedIds(stateKey: String, options: [DecisionOptionModel], multiSelect: Bool, allowOther: Bool) -> Set<String> {
+        if multiSelect {
+            if let existing = multiPicks[stateKey] {
+                return existing
+            }
+            if allowOther && otherActive.contains(stateKey) {
+                return []
+            }
+            let rec = Set(options.filter { $0.recommended == true }.map(\.id))
+            if !rec.isEmpty { return rec }
+            if let first = options.first?.id { return [first] }
+            return []
+        } else {
+            if allowOther && otherActive.contains(stateKey) {
+                return []
+            }
+            if let picked = singlePicks[stateKey] {
+                return [picked]
+            }
+            if let def = defaultSinglePick(for: options) {
+                return [def]
+            }
+            return []
+        }
+    }
+
+    private func toggleOption(stateKey: String, optionId: String, options: [DecisionOptionModel], multiSelect: Bool, allowOther: Bool) {
+        selectionTicks += 1
+        if multiSelect {
+            var current = selectedIds(stateKey: stateKey, options: options, multiSelect: true, allowOther: allowOther)
+            if current.contains(optionId) {
+                current.remove(optionId)
+            } else {
+                current.insert(optionId)
+            }
+            multiPicks[stateKey] = current
+        } else {
+            otherActive.remove(stateKey)
+            singlePicks[stateKey] = optionId
+        }
+    }
+
+    private func toggleOther(stateKey: String, multiSelect: Bool) {
+        selectionTicks += 1
+        if otherActive.contains(stateKey) {
+            otherActive.remove(stateKey)
+        } else {
+            otherActive.insert(stateKey)
+            if !multiSelect {
+                singlePicks.removeValue(forKey: stateKey)
+            }
+        }
+    }
+
+    private var confirmLabel: String {
+        if isMultiQuestion { return "Send Answers" }
+        if decision.multiSelect == true { return "Confirm Selection" }
+        return "Confirm Choice"
     }
 
     var body: some View {
@@ -38,57 +111,53 @@ struct SessionDecisionCard: View {
                 Text(decision.title)
                     .font(.headline)
                     .foregroundStyle(.primary)
-                Text(decision.summary)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                if !decision.summary.isEmpty {
+                    Text(decision.summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            VStack(spacing: 8) {
-                ForEach(decision.options) { opt in
-                    let isSelected = picked == opt.id
-                    Button {
-                        selectedOptionId = opt.id
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.body)
-                                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                                .padding(.top, 1)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(opt.label)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    if opt.recommended == true {
-                                        Text("Recommended")
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(Palette.green.opacity(0.16), in: Capsule())
-                                            .foregroundStyle(Palette.green)
-                                    }
-                                }
-                                if let summary = opt.summary, !summary.isEmpty {
-                                    Text(summary)
-                                        .font(.footnote)
+            if isMultiQuestion {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(questions.enumerated()), id: \.element.id) { idx, q in
+                        let sk = "\(decision.decisionId)::\(q.id)"
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                Text("\(idx + 1). \(q.prompt)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Spacer(minLength: 4)
+                                if q.multiSelect == true {
+                                    Text("Select any")
+                                        .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            Spacer(minLength: 0)
+                            optionsList(
+                                stateKey: sk,
+                                options: q.options,
+                                multiSelect: q.multiSelect == true,
+                                allowOther: q.allowOther == true
+                            )
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            isSelected ? Color.accentColor.opacity(0.12) : Color(uiColor: .tertiarySystemGroupedBackground),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
-                        )
+                        if idx + 1 < questions.count {
+                            Divider()
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
+            } else {
+                if decision.multiSelect == true {
+                    Text("Select one or more options")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                optionsList(
+                    stateKey: decision.decisionId,
+                    options: decision.options,
+                    multiSelect: decision.multiSelect == true,
+                    allowOther: decision.allowOther == true
+                )
             }
 
             TextField("Optional note…", text: $note, axis: .vertical)
@@ -103,14 +172,14 @@ struct SessionDecisionCard: View {
 
             HStack(spacing: 10) {
                 Button("Defer") {
-                    submit(optionId: nil, deferChoice: true)
+                    submit(deferChoice: true)
                 }
                 .buttonStyle(CapsuleButtonStyle(fill: Color(uiColor: .tertiarySystemFill), foreground: .primary, height: 44))
                 .frame(maxWidth: 108)
                 .disabled(sending)
 
-                Button("Confirm Choice") {
-                    submit(optionId: picked, deferChoice: false)
+                Button(confirmLabel) {
+                    submit(deferChoice: false)
                 }
                 .buttonStyle(CapsuleButtonStyle(fill: .accentColor, foreground: .white, height: 44))
                 .disabled(sending)
@@ -122,17 +191,228 @@ struct SessionDecisionCard: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1)
         )
+        .sensoryFeedback(.selection, trigger: selectionTicks)
     }
 
-    private func submit(optionId: String?, deferChoice: Bool) {
+    @ViewBuilder
+    private func optionsList(
+        stateKey: String,
+        options: [DecisionOptionModel],
+        multiSelect: Bool,
+        allowOther: Bool
+    ) -> some View {
+        let picked = selectedIds(stateKey: stateKey, options: options, multiSelect: multiSelect, allowOther: allowOther)
+        VStack(spacing: 8) {
+            ForEach(options) { opt in
+                let isSelected = picked.contains(opt.id)
+                let iconName: String = {
+                    if multiSelect {
+                        return isSelected ? "checkmark.square.fill" : "square"
+                    }
+                    return isSelected ? "checkmark.circle.fill" : "circle"
+                }()
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            toggleOption(stateKey: stateKey, optionId: opt.id, options: options, multiSelect: multiSelect, allowOther: allowOther)
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: iconName)
+                                .font(.body)
+                                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(opt.label)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .multilineTextAlignment(.leading)
+                                    if opt.recommended == true {
+                                        Text("Recommended")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Palette.green.opacity(0.16), in: Capsule())
+                                            .foregroundStyle(Palette.green)
+                                    }
+                                }
+                                if let summary = opt.summary, !summary.isEmpty {
+                                    Text(summary)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    let impacts = opt.impact ?? []
+                    let files = opt.files ?? []
+                    if !impacts.isEmpty || !files.isEmpty {
+                        ChipFlowLayout(spacing: 6) {
+                            ForEach(Array(impacts.prefix(4).enumerated()), id: \.offset) { _, tag in
+                                Text(tag)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            }
+                            ForEach(Array(files.prefix(4).enumerated()), id: \.offset) { _, path in
+                                let short = (path as NSString).lastPathComponent
+                                Button {
+                                    UIPasteboard.general.string = path
+                                    copiedFile = path
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                        if copiedFile == path { copiedFile = nil }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: copiedFile == path ? "checkmark" : "doc.text")
+                                            .font(.caption2)
+                                        Text(short)
+                                            .font(.caption2.monospaced())
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Copy path \(path)")
+                            }
+                        }
+                        .padding(.leading, 28)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    isSelected ? Color.accentColor.opacity(0.12) : Color(uiColor: .tertiarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                )
+            }
+
+            if allowOther {
+                let isOther = otherActive.contains(stateKey)
+                let otherBinding = Binding<String>(
+                    get: { otherText[stateKey] ?? "" },
+                    set: { otherText[stateKey] = $0 }
+                )
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            toggleOther(stateKey: stateKey, multiSelect: multiSelect)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: multiSelect
+                                ? (isOther ? "checkmark.square.fill" : "square")
+                                : (isOther ? "checkmark.circle.fill" : "circle"))
+                                .font(.body)
+                                .foregroundStyle(isOther ? Color.accentColor : .secondary)
+                            Text("Other…")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if isOther {
+                        TextField("Write your own answer…", text: otherBinding, axis: .vertical)
+                            .font(.subheadline)
+                            .lineLimit(1...3)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Palette.cell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    isOther ? Color.accentColor.opacity(0.12) : Color(uiColor: .tertiarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(isOther ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                )
+            }
+        }
+    }
+
+    private func submit(deferChoice: Bool) {
         sending = true
-        let trimmed = note
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        var optionId: String? = nil
+        var optionIds: [String]? = nil
+        var answers: [DecisionQuestionAnswerModel]? = nil
+        var finalNote: String? = trimmedNote.isEmpty ? nil : trimmedNote
+
+        if !deferChoice {
+            if isMultiQuestion {
+                answers = questions.map { q in
+                    let sk = "\(decision.decisionId)::\(q.id)"
+                    let ids = Array(selectedIds(
+                        stateKey: sk,
+                        options: q.options,
+                        multiSelect: q.multiSelect == true,
+                        allowOther: q.allowOther == true
+                    )).sorted()
+                    let otherVal: String? = otherActive.contains(sk)
+                        ? otherText[sk]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : nil
+                    return DecisionQuestionAnswerModel(
+                        questionId: q.id,
+                        optionIds: ids,
+                        other: (otherVal?.isEmpty == false) ? otherVal : nil
+                    )
+                }
+            } else {
+                let ids = Array(selectedIds(
+                    stateKey: decision.decisionId,
+                    options: decision.options,
+                    multiSelect: decision.multiSelect == true,
+                    allowOther: decision.allowOther == true
+                )).sorted()
+                if decision.multiSelect == true {
+                    optionIds = ids
+                } else {
+                    optionId = ids.first
+                }
+                if otherActive.contains(decision.decisionId),
+                   let custom = otherText[decision.decisionId]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !custom.isEmpty
+                {
+                    if let existing = finalNote {
+                        finalNote = "\(custom)\n\(existing)"
+                    } else {
+                        finalNote = custom
+                    }
+                }
+            }
+        }
+
         Task {
             do {
                 try await model.answerDecision(
                     decisionId: decision.decisionId,
                     optionId: optionId,
-                    note: trimmed,
+                    optionIds: optionIds,
+                    answers: answers,
+                    note: finalNote,
                     deferChoice: deferChoice
                 )
                 note = ""
@@ -142,6 +422,170 @@ struct SessionDecisionCard: View {
                 onError(userMessage(for: error))
             }
         }
+    }
+}
+
+/// Compact historical card rendered in the transcript once a structured choice is answered.
+struct ResolvedDecisionRow: View {
+    @EnvironmentObject private var model: AppModel
+    let sessionId: String
+    let seq: Int64
+    let title: String
+    let labels: [String]
+    let answers: [ResolvedDecisionAnswer]
+    let note: String?
+    let deferred: Bool
+    let timedOut: Bool
+    let withdrawn: Bool
+
+    @State private var pinTaps = 0
+
+    private var isMuted: Bool { deferred || timedOut || withdrawn }
+    private var isPinned: Bool {
+        model.findMessagePin(sessionId: sessionId, eventSeq: seq, blockAnchor: nil) != nil
+    }
+    private var canPin: Bool {
+        model.hostSupportsMessagePins || model.isDemo
+    }
+
+    private var pinExcerpt: String {
+        var lines: [String] = ["**\(title)**", ""]
+        if withdrawn {
+            lines.append("Withdrawn by the agent")
+        } else if timedOut {
+            lines.append("Timed out")
+        } else if deferred {
+            lines.append("Deferred")
+        } else if !answers.isEmpty {
+            for a in answers {
+                var picks = a.labels
+                if let other = a.other, !other.isEmpty { picks.append(other) }
+                let val = picks.isEmpty ? "No selection" : picks.joined(separator: ", ")
+                lines.append("- **\(a.prompt)**: \(val)")
+            }
+        } else if !labels.isEmpty {
+            lines.append("Chosen: \(labels.joined(separator: ", "))")
+        } else {
+            lines.append("Answered")
+        }
+        if let note, !note.isEmpty {
+            lines.append("Note: \(note)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: isMuted ? "clock" : "checkmark.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(isMuted ? Color.secondary : Palette.green)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if canPin {
+                    Button {
+                        pinTaps += 1
+                        Task {
+                            await model.toggleMessagePin(
+                                sessionId: sessionId,
+                                eventSeq: seq,
+                                blockAnchor: nil,
+                                kind: .decision,
+                                title: title,
+                                excerpt: pinExcerpt
+                            )
+                        }
+                    } label: {
+                        Image(systemName: isPinned ? "pin.fill" : "pin")
+                            .font(.caption)
+                            .foregroundStyle(isPinned ? Color.accentColor : .secondary)
+                            .frame(width: 28, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isPinned ? "Unpin choice" : "Pin choice")
+                }
+            }
+
+            if withdrawn {
+                Text("Withdrawn by the agent")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if timedOut {
+                Text("Timed out without a response")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if deferred {
+                Text("Deferred")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !answers.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(answers.enumerated()), id: \.offset) { _, a in
+                        let picks = a.labels + (a.other.flatMap { $0.isEmpty ? nil : [$0] } ?? [])
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(a.prompt)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(picks.isEmpty ? "No selection" : picks.joined(separator: ", "))
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                }
+            } else {
+                let shown = labels.isEmpty ? ["Answered"] : labels
+                ChipFlowLayout(spacing: 6) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, lbl in
+                        Text(lbl)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Palette.green)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Palette.green.opacity(0.15), in: Capsule())
+                    }
+                }
+            }
+
+            if let note, !note.isEmpty {
+                Text("“\(note)”")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.cell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+        )
+        .contextMenu {
+            if canPin {
+                Button {
+                    Task {
+                        await model.toggleMessagePin(
+                            sessionId: sessionId,
+                            eventSeq: seq,
+                            blockAnchor: nil,
+                            kind: .decision,
+                            title: title,
+                            excerpt: pinExcerpt
+                        )
+                    }
+                } label: {
+                    Label(isPinned ? "Unpin Choice" : "Pin Choice", systemImage: isPinned ? "pin.slash" : "pin")
+                }
+            }
+            Button {
+                UIPasteboard.general.string = pinExcerpt
+            } label: {
+                Label("Copy Choice", systemImage: "doc.on.doc")
+            }
+        }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: pinTaps)
     }
 }
 

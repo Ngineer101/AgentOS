@@ -366,10 +366,14 @@ extension AppModel {
         await loadReviewPins(sessionId: sessionId)
     }
 
-    /// `decision.answer`: responds to a structured agent choice (`agenthost__ask_decision`).
+    /// `decision.answer`: responds to a structured agent choice (`agenthost__ask_decision`),
+    /// supporting single-select, multi-select (`optionIds`), custom "Other", and multi-question
+    /// (`answers`) cards (protocol 37/39).
     func answerDecision(
         decisionId: String,
         optionId: String?,
+        optionIds: [String]? = nil,
+        answers: [DecisionQuestionAnswerModel]? = nil,
         note: String? = nil,
         deferChoice: Bool = false
     ) async throws {
@@ -382,6 +386,19 @@ extension AppModel {
             "defer": deferChoice,
         ]
         if let optionId { args["option_id"] = optionId }
+        if let optionIds, !optionIds.isEmpty { args["option_ids"] = optionIds }
+        if let answers, !answers.isEmpty {
+            args["answers"] = answers.map { a -> [String: Any] in
+                var dict: [String: Any] = [
+                    "question_id": a.questionId,
+                    "option_ids": a.optionIds,
+                ]
+                if let other = a.other?.trimmingCharacters(in: .whitespacesAndNewlines), !other.isEmpty {
+                    dict["other"] = other
+                }
+                return dict
+            }
+        }
         if let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             args["note"] = note
         }

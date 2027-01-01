@@ -226,6 +226,9 @@ pub async fn serve_connection(
                     Ok(BusMsg::ReviewPinChanged(p)) if conn.greeted => {
                         conn.notify(m::N_REVIEW_PIN_CHANGED, serde_json::to_value(p).unwrap()).await;
                     }
+                    Ok(BusMsg::MessagePinChanged(p)) if conn.greeted => {
+                        conn.notify(m::N_MESSAGE_PIN_CHANGED, serde_json::to_value(p).unwrap()).await;
+                    }
                     Ok(BusMsg::DecisionChanged(d)) if conn.greeted => {
                         conn.notify(m::N_DECISION_CHANGED, serde_json::to_value(d).unwrap()).await;
                     }
@@ -808,6 +811,127 @@ impl Conn {
                     }));
                 }
                 to_value(ReviewPinApplyResult { prompt, pin_ids })
+            }
+            m::MESSAGE_PIN_LIST => {
+                let r: SessionRef = params(p)?;
+                if h.ctx.store.session_get(&r.session_id).map_err(internal)?.is_none() {
+                    return Err(RpcError::not_found(format!("no session {}", r.session_id)));
+                }
+                to_value(h.ctx.store.message_pin_list(&r.session_id).map_err(internal)?)
+            }
+            m::MESSAGE_PIN_ADD => {
+                let ap: MessagePinAddParams = params(p)?;
+                if h.ctx.store.session_get(&ap.session_id).map_err(internal)?.is_none() {
+                    return Err(RpcError::not_found(format!("no session {}", ap.session_id)));
+                }
+                let block_anchor = match ap.block_anchor.as_deref() {
+                    Some(raw) if !raw.trim().is_empty() => {
+                        Some(validate_block_anchor(raw).map_err(RpcError::invalid_params)?)
+                    }
+                    _ => None,
+                };
+                let ev = h
+                    .ctx
+                    .store
+                    .event_get(&ap.session_id, ap.event_seq)
+                    .map_err(internal)?
+                    .ok_or_else(|| RpcError::not_found(format!("no event {}", ap.event_seq)))?;
+                let existing = h
+                    .ctx
+                    .store
+                    .message_pin_find(&ap.session_id, ap.event_seq, block_anchor.as_deref())
+                    .map_err(internal)?;
+                if existing.is_none()
+                    && h.ctx.store.message_pin_count(&ap.session_id).map_err(internal)?
+                        >= MAX_MESSAGE_PINS_PER_SESSION
+                {
+                    return Err(RpcError::invalid_params(format!(
+                        "a session can have at most {MAX_MESSAGE_PINS_PER_SESSION} pinned messages"
+                    )));
+                }
+                let raw_excerpt = ap
+                    .excerpt
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| default_pin_excerpt(&ev));
+                let excerpt = crate::util::truncate(&raw_excerpt, MAX_MESSAGE_PIN_EXCERPT).0;
+                let raw_title = ap
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| derive_pin_title(&excerpt, ev.kind));
+                let title = crate::util::truncate(&raw_title, MAX_MESSAGE_PIN_TITLE).0;
+                let kind = if block_anchor.is_some() {
+                    MessagePinKind::Section
+                } else {
+                    match ev.kind {
+                        EventType::Prompt => MessagePinKind::Prompt,
+                        EventType::DecisionRequested | EventType::DecisionResolved => {
+                            MessagePinKind::Decision
+                        }
+                        _ => ap.kind,
+                    }
+                };
+                let now = crate::util::now_ms();
+                let pin = MessagePin {
+                    pin_id: crate::util::new_id("mpin"),
+                    session_id: ap.session_id.clone(),
+                    event_seq: ap.event_seq,
+                    block_anchor,
+                    kind,
+                    title,
+                    excerpt,
+                    created_at: now,
+                    updated_at: now,
+                };
+                let saved = h.ctx.store.message_pin_upsert(&pin).map_err(internal)?;
+                h.ctx.bus.publish(BusMsg::MessagePinChanged(MessagePinChanged {
+                    session_id: saved.session_id.clone(),
+                    pin_id: saved.pin_id.clone(),
+                    pin: Some(saved.clone()),
+                    removed: false,
+                }));
+                to_value(saved)
+            }
+            m::MESSAGE_PIN_UPDATE => {
+                let up: MessagePinUpdateParams = params(p)?;
+                let title = up.title.trim();
+                if title.is_empty() {
+                    return Err(RpcError::invalid_params("pin title must not be empty"));
+                }
+                let title = crate::util::truncate(title, MAX_MESSAGE_PIN_TITLE).0;
+                let updated = h
+                    .ctx
+                    .store
+                    .message_pin_update(&up.pin_id, &title)
+                    .map_err(internal)?
+                    .ok_or_else(|| RpcError::not_found(format!("no message pin {}", up.pin_id)))?;
+                h.ctx.bus.publish(BusMsg::MessagePinChanged(MessagePinChanged {
+                    session_id: updated.session_id.clone(),
+                    pin_id: updated.pin_id.clone(),
+                    pin: Some(updated.clone()),
+                    removed: false,
+                }));
+                to_value(updated)
+            }
+            m::MESSAGE_PIN_REMOVE => {
+                let r: MessagePinRef = params(p)?;
+                let removed = h.ctx.store.message_pin_remove(&r.pin_id).map_err(internal)?;
+                if let Some(pin) = removed {
+                    h.ctx.bus.publish(BusMsg::MessagePinChanged(MessagePinChanged {
+                        session_id: pin.session_id,
+                        pin_id: pin.pin_id,
+                        pin: None,
+                        removed: true,
+                    }));
+                    Ok(json!({"removed": true}))
+                } else {
+                    Ok(json!({"removed": false}))
+                }
             }
 
             m::CONNECTOR_LIST
@@ -1599,6 +1723,54 @@ pub fn workspace_update(h: &Host, p: WorkspaceUpdateParams) -> Result<Workspace,
     }
     h.ctx.store.workspace_update(&w).map_err(internal)?;
     Ok(w)
+}
+
+fn default_pin_excerpt(ev: &Event) -> String {
+    let p = &ev.payload;
+    if let Some(t) = p["text"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        return t.to_string();
+    }
+    if let Some(title) = p["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        let mut out = title.to_string();
+        if let Some(sum) = p["summary"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            out.push_str("\n\n");
+            out.push_str(sum);
+        }
+        if let Some(label) = p["option_label"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            out.push_str("\n\nChosen: ");
+            out.push_str(label);
+        }
+        return out;
+    }
+    if let Some(label) = p["option_label"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        return label.to_string();
+    }
+    String::new()
+}
+
+fn derive_pin_title(excerpt: &str, kind: EventType) -> String {
+    for raw in excerpt.lines() {
+        let mut line = raw.trim();
+        if line.is_empty() || line.starts_with("```") || line.starts_with("~~~") {
+            continue;
+        }
+        line = line.trim_start_matches(['#', '>', ' ', '\t']);
+        if let Some(rest) = line.strip_prefix("- [ ] ").or_else(|| line.strip_prefix("- [x] ")).or_else(|| line.strip_prefix("- [X] ")) {
+            line = rest;
+        } else if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+            line = rest;
+        }
+        let cleaned = line.replace("**", "").replace("__", "").replace('`', "");
+        let cleaned = cleaned.trim();
+        if !cleaned.is_empty() {
+            return crate::util::truncate(cleaned, 72).0;
+        }
+    }
+    match kind {
+        EventType::Prompt => "Pinned prompt".to_string(),
+        EventType::DecisionRequested | EventType::DecisionResolved => "Pinned choice".to_string(),
+        _ => "Pinned message".to_string(),
+    }
 }
 
 #[cfg(test)]

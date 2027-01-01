@@ -32,6 +32,13 @@ private struct SessionScreen: View {
     @State private var showSides = false
     /// The PR-style Changes & line-comment review sheet.
     @State private var showChanges = false
+    /// The Pinned Messages & Sections sheet.
+    @State private var showPinned = false
+    /// Temporarily highlighted message seq after jumping from a pin.
+    @State private var highlightedSeq: Int64?
+    /// Pending jump target seq (from sticky pin bar or pinned sheet).
+    @State private var pendingJumpSeq: Int64?
+    @State private var highlightTask: Task<Void, Never>?
     /// The login being signed in from here, after the session failed for want of it.
     @State private var signInTarget: AgentLoginTarget?
     @State private var sideSelection: String?
@@ -100,6 +107,9 @@ private struct SessionScreen: View {
     }
     private var queuedReviewCount: Int {
         model.queuedPinCount(for: sessionId)
+    }
+    private var activePins: [MessagePinModel] {
+        model.activeMessagePins(for: sessionId)
     }
 
     /// "Working…" under the transcript while the agent is quiet (nil while
@@ -334,6 +344,26 @@ private struct SessionScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .sessionTitleBar(title, subtitle: subtitle, plainSubtitle: plainSubtitle) { titleMenu }
         .toolbar {
+            if !activePins.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showPinned = true
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            ToolbarIcon(systemName: "pin.fill")
+                            Text("\(activePins.count)")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.accentColor, in: Capsule())
+                                .offset(x: 4, y: -4)
+                        }
+                    }
+                    .accessibilityLabel("Pinned messages")
+                    .accessibilityValue("\(activePins.count)")
+                }
+            }
             if !sides.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -405,6 +435,12 @@ private struct SessionScreen: View {
             SessionChangesSheet(sessionId: sessionId)
                 .environmentObject(model)
         }
+        .sheet(isPresented: $showPinned) {
+            PinnedMessagesSheet(sessionId: sessionId) { seq in
+                pendingJumpSeq = seq
+            }
+            .environmentObject(model)
+        }
         .sheet(item: $approvalShown) { a in
             ApprovalView(approvalId: a.approvalId, initial: a)
                 .environmentObject(model)
@@ -424,6 +460,7 @@ private struct SessionScreen: View {
             model.sessionShown(sessionId)
             Task {
                 await model.loadReviewPins(sessionId: sessionId)
+                await model.loadMessagePins(sessionId: sessionId)
                 await model.refreshDecisions()
             }
             #if DEBUG
@@ -463,6 +500,7 @@ private struct SessionScreen: View {
             model.drafts[sessionId] = text.isEmpty ? nil : text
         }
         .onDisappear {
+            highlightTask?.cancel()
             dictation.cancel()
             model.sessionHidden(sessionId)
         }
@@ -927,7 +965,60 @@ private struct SessionScreen: View {
                 pendingCount: pending.count, working: working))
             .onDrop(of: [UTType.image, .fileURL, .data], isTargeted: $dropTargeted, perform: attachDropped)
             .overlay { dropOverlay }
+            .topGlassBar {
+                if !activePins.isEmpty {
+                    SessionPinnedBar(
+                        pins: activePins,
+                        onJump: { seq in pendingJumpSeq = seq },
+                        onOpenSheet: { showPinned = true }
+                    )
+                }
+            }
             .bottomGlassBar { bottomBar }
+            .onChange(of: pendingJumpSeq) { _, target in
+                guard let seq = target else { return }
+                pendingJumpSeq = nil
+                jumpToMessage(seq: seq, rows: rows, proxy: proxy)
+            }
+        }
+    }
+
+    private func jumpToMessage(seq: Int64, rows: [TranscriptRow], proxy: ScrollViewProxy) {
+        let allItems = groupActivity(rows)
+        let targetId = "e\(seq)"
+        var expanded = false
+        if let idx = allItems.firstIndex(where: { item in
+            switch item {
+            case let .row(r): return r.eventSeq == seq || r.id == targetId
+            case let .activity(_, group): return group.contains { $0.eventSeq == seq }
+            }
+        }) {
+            let needed = allItems.count - idx + 8
+            if needed > visibleItemLimit {
+                visibleItemLimit = needed
+                expanded = true
+            }
+        }
+        pinnedToBottom = false
+        let scrollAction = {
+            withAnimation(.easeInOut(duration: 0.3)) {
+                proxy.scrollTo(targetId, anchor: .center)
+            }
+        }
+        if expanded {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                scrollAction()
+            }
+        } else {
+            scrollAction()
+        }
+        highlightTask?.cancel()
+        highlightedSeq = seq
+        highlightTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.2))
+            if !Task.isCancelled && highlightedSeq == seq {
+                highlightedSeq = nil
+            }
         }
     }
 
@@ -1009,12 +1100,18 @@ private struct SessionScreen: View {
                         canFork: canFork && model.link.isOnline,
                         editablePrompts: editablePrompts,
                         editingPromptSeq: editingPrompt?.promptSeq,
+                        highlightedSeq: highlightedSeq,
                         onApproval: { a in approvalShown = a },
                         onSubagent: { id in subagentShown = SubagentRef(id: id) },
                         onSignIn: { t in signInTarget = t },
                         onForkCursor: { cid in forkRequest = ForkRequest(sessionId: sessionId, cursorId: cid) },
                         onOpenSession: { id in model.openSessionRequest = id },
-                        onEditPrompt: { seq, text, atts in beginEditingPrompt(seq: seq, text: text, attachments: atts) }
+                        onEditPrompt: { seq, text, atts in beginEditingPrompt(seq: seq, text: text, attachments: atts) },
+                        onQuickReply: canWrite ? { text in
+                            withAnimation(.spring(duration: 0.4, bounce: 0.2)) {
+                                model.sendPrompt(sessionId: sessionId, text: text, attachments: [])
+                            }
+                        } : nil
                     )
                 case let .activity(_, group):
                     ActivityGroupRow(rows: group)

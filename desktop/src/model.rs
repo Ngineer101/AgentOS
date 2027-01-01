@@ -853,14 +853,34 @@ pub struct App {
     pub builtins: Vec<BuiltinTool>,
     pub devices: Vec<Device>,
     pub approvals: Vec<PendingApproval>,
-    /// Pending structured choices asked by sandboxed agents (`agenthost__ask_decision`, protocol 37).
+    /// Pending structured choices asked by sandboxed agents (`agenthost__ask_decision`, protocol 37/39).
     pub decisions: Vec<AgentDecision>,
-    /// Selected option id per `decision_id` before clicking Confirm.
+    /// Selected option id per `decision_id` (or `"{decision_id}:{question_id}"`) before clicking Confirm.
     pub decision_option_pick: HashMap<String, String>,
+    /// Selected option ids for multi-select decisions/questions (keyed like `decision_option_pick`).
+    pub decision_multi_picks: HashMap<String, Vec<String>>,
+    /// Whether the custom "Other" option is toggled on for a decision or sub-question.
+    pub decision_other_active: HashSet<String>,
+    /// Custom "Other" free-form text per decision or sub-question.
+    pub decision_other_text: HashMap<String, TextEdit>,
     /// Optional steering note attached when answering an agent choice.
     pub decision_note: TextEdit,
     /// PR-style line/file review comments per session (`review_pin.*`, protocol 37).
     pub review_pins: HashMap<String, Vec<ReviewPin>>,
+    /// Session message and section pins (`message_pin.*`, protocol 39).
+    pub message_pins: HashMap<String, Vec<MessagePin>>,
+    /// Active index in the sticky pinned bar per session.
+    pub pin_bar_index: HashMap<String, usize>,
+    /// Pin currently being renamed inline in the Pinned panel: `(pin_id, editor)`.
+    pub pin_renaming: Option<(String, TextEdit)>,
+    /// Transient highlight ring after jumping to a pinned message: `(session_id, event_seq, at)`.
+    pub highlight_event: Option<(String, i64, std::time::Instant)>,
+    /// Full-window Mermaid diagram lightbox: `(session_id, event_seq, mermaid_source)`.
+    pub viewing_diagram: Option<(String, i64, String)>,
+    /// Local-only checked state for ```` ```steps ```` checklist items.
+    pub step_checks: HashMap<String, bool>,
+    /// Local-only checked state for GFM task list items (`(session_id, event_seq) -> {byte_offset -> checked}`).
+    pub task_checks: HashMap<(String, i64), HashMap<usize, bool>>,
     /// The file/line currently being commented on in the Changes or Files panel.
     pub review_comment_target: Option<ReviewCommentTarget>,
     /// Draft text for the active review comment.
@@ -1175,6 +1195,8 @@ pub enum PanelTab {
     Files,
     /// The open session's side questions (`/btw`).
     Side,
+    /// The open session's pinned messages and sections.
+    Pinned,
     /// The workspace's browser, which agents drive.
     Browser,
 }
@@ -1236,8 +1258,18 @@ pub fn init() -> App {
         approvals: vec![],
         decisions: vec![],
         decision_option_pick: HashMap::new(),
+        decision_multi_picks: HashMap::new(),
+        decision_other_active: HashSet::new(),
+        decision_other_text: HashMap::new(),
         decision_note: TextEdit::new(""),
         review_pins: HashMap::new(),
+        message_pins: HashMap::new(),
+        pin_bar_index: HashMap::new(),
+        pin_renaming: None,
+        highlight_event: None,
+        viewing_diagram: None,
+        step_checks: HashMap::new(),
+        task_checks: HashMap::new(),
         review_comment_target: None,
         review_comment_note: TextEdit::new(""),
         stats: None,
@@ -1964,6 +1996,7 @@ impl App {
         self.confirm_fork = None;
         self.confirm_edit = None;
         self.mem.confirm_delete = None;
+        self.viewing_diagram = None;
     }
 
     /// The open session.
@@ -2330,26 +2363,377 @@ impl App {
         }
     }
 
-    /// Answer or defer a structured agent choice (`agenthost__ask_decision`).
-    pub fn answer_decision(&mut self, decision_id: &str, option_id: Option<String>, defer: bool) {
-        let note = self.decision_note.text.trim().to_string();
-        let note_opt = (!note.is_empty()).then_some(note);
+    /// Answer or defer a structured agent choice supporting single-select,
+    /// multi-select, custom "Other", and multi-question cards (protocol 39).
+    pub fn answer_decision_full(&mut self, d: &AgentDecision, defer: bool) {
+        let note_raw = self.decision_note.text.trim().to_string();
+        let note_opt = (!note_raw.is_empty()).then_some(note_raw);
+        let mut payload = json!({
+            "decision_id": d.decision_id,
+            "note": note_opt,
+            "defer": defer,
+        });
+        if !defer {
+            if !d.questions.is_empty() {
+                let mut answers: Vec<DecisionQuestionAnswer> = Vec::with_capacity(d.questions.len());
+                for q in &d.questions {
+                    let key = format!("{}:{}", d.decision_id, q.id);
+                    let option_ids = self.decision_selected_ids(&key, &q.options, q.multi_select, q.allow_other);
+                    let other = if q.allow_other && self.decision_other_active.contains(&key) {
+                        self.decision_other_text
+                            .get(&key)
+                            .map(|e| e.text.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                    } else {
+                        None
+                    };
+                    answers.push(DecisionQuestionAnswer {
+                        question_id: q.id.clone(),
+                        option_ids,
+                        other,
+                    });
+                }
+                payload["answers"] = serde_json::to_value(answers).unwrap_or_default();
+            } else {
+                let key = d.decision_id.clone();
+                let ids = self.decision_selected_ids(&key, &d.options, d.multi_select, d.allow_other);
+                let other = if d.allow_other && self.decision_other_active.contains(&key) {
+                    self.decision_other_text
+                        .get(&key)
+                        .map(|e| e.text.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                };
+                if d.multi_select {
+                    payload["option_ids"] = json!(ids);
+                } else {
+                    payload["option_id"] = json!(ids.first().cloned());
+                }
+                if let Some(other_txt) = other {
+                    let merged = match payload["note"].as_str() {
+                        Some(n) if !n.is_empty() => format!("Other: {other_txt}\n{n}"),
+                        _ => format!("Other: {other_txt}"),
+                    };
+                    payload["note"] = json!(merged);
+                }
+            }
+        }
         if self.bridge.is_some() && self.host_has_review() {
-            self.act(
-                "Answer choice",
-                m::DECISION_ANSWER,
-                json!({
-                    "decision_id": decision_id,
-                    "option_id": option_id,
-                    "note": note_opt,
-                    "defer": defer,
-                }),
-                Refresh::Decisions,
+            self.act("Answer choice", m::DECISION_ANSWER, payload, Refresh::Decisions);
+        }
+        self.clear_decision_draft(&d.decision_id);
+        self.decisions.retain(|x| x.decision_id != d.decision_id);
+    }
+
+    pub fn decision_selected_ids(
+        &self,
+        key: &str,
+        options: &[DecisionOption],
+        multi_select: bool,
+        allow_other: bool,
+    ) -> Vec<String> {
+        if multi_select {
+            if let Some(list) = self.decision_multi_picks.get(key) {
+                return list.clone();
+            }
+            if allow_other && self.decision_other_active.contains(key) {
+                return vec![];
+            }
+            let rec: Vec<String> = options.iter().filter(|o| o.recommended).map(|o| o.id.clone()).collect();
+            return rec;
+        }
+        if allow_other && self.decision_other_active.contains(key) {
+            return vec![];
+        }
+        if let Some(id) = self.decision_option_pick.get(key) {
+            return vec![id.clone()];
+        }
+        options
+            .iter()
+            .find(|o| o.recommended)
+            .or_else(|| options.first())
+            .map(|o| vec![o.id.clone()])
+            .unwrap_or_default()
+    }
+
+    pub fn decision_toggle_option(&mut self, key: &str, opt_id: &str, multi_select: bool, options: &[DecisionOption]) {
+        if multi_select {
+            let list = self.decision_multi_picks.entry(key.to_string()).or_insert_with(|| {
+                options.iter().filter(|o| o.recommended).map(|o| o.id.clone()).collect()
+            });
+            if let Some(pos) = list.iter().position(|x| x == opt_id) {
+                list.remove(pos);
+            } else {
+                list.push(opt_id.to_string());
+            }
+        } else {
+            self.decision_other_active.remove(key);
+            self.decision_option_pick.insert(key.to_string(), opt_id.to_string());
+        }
+    }
+
+    pub fn decision_toggle_other(&mut self, key: &str, multi_select: bool) {
+        if self.decision_other_active.contains(key) {
+            self.decision_other_active.remove(key);
+        } else {
+            if !multi_select {
+                self.decision_option_pick.remove(key);
+            }
+            self.decision_other_active.insert(key.to_string());
+            self.decision_other_text
+                .entry(key.to_string())
+                .or_insert_with(|| TextEdit::new(""))
+                .focused = true;
+        }
+    }
+
+    fn clear_decision_draft(&mut self, decision_id: &str) {
+        let prefix = format!("{decision_id}:");
+        self.decision_option_pick
+            .retain(|k, _| k != decision_id && !k.starts_with(&prefix));
+        self.decision_multi_picks
+            .retain(|k, _| k != decision_id && !k.starts_with(&prefix));
+        self.decision_other_active
+            .retain(|k| k != decision_id && !k.starts_with(&prefix));
+        self.decision_other_text
+            .retain(|k, _| k != decision_id && !k.starts_with(&prefix));
+        self.decision_note.clear();
+    }
+
+    /// Whether the host speaks protocol 39 (`message_pin.*`).
+    pub fn host_has_message_pins(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| i.protocol_version >= 39)
+    }
+
+    /// Fetch persisted message/section pins for one session.
+    pub fn load_message_pins(&self, session_id: &str) {
+        if self.host_has_message_pins() {
+            self.call(
+                Tag::MessagePins(session_id.to_string()),
+                m::MESSAGE_PIN_LIST,
+                json!({"session_id": session_id}),
             );
         }
-        self.decisions.retain(|d| d.decision_id != decision_id);
-        self.decision_option_pick.remove(decision_id);
-        self.decision_note.clear();
+    }
+
+    pub fn session_message_pins(&self, session_id: &str) -> &[MessagePin] {
+        self.message_pins.get(session_id).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+
+    /// Message/section pins for `session_id` whose target event has not been
+    /// hidden by an in-place prompt edit rewind.
+    pub fn active_session_message_pins(&self, session_id: &str) -> Vec<&MessagePin> {
+        let pins = self.session_message_pins(session_id);
+        let Some(tr) = self.transcripts.get(session_id) else {
+            return pins.iter().collect();
+        };
+        if tr.events.is_empty() {
+            return pins.iter().collect();
+        }
+        let active_seqs: HashSet<i64> = active_events(&tr.events).into_iter().map(|e| e.seq).collect();
+        pins.iter().filter(|p| active_seqs.contains(&p.event_seq)).collect()
+    }
+
+    pub fn has_message_pins(&self, session_id: &str) -> bool {
+        !self.active_session_message_pins(session_id).is_empty()
+    }
+
+    pub fn find_message_pin(
+        &self,
+        session_id: &str,
+        event_seq: i64,
+        block_anchor: Option<&str>,
+    ) -> Option<&MessagePin> {
+        self.session_message_pins(session_id)
+            .iter()
+            .find(|p| p.event_seq == event_seq && p.block_anchor.as_deref() == block_anchor)
+    }
+
+    /// Toggle pin state for a message or a specific Markdown section/block.
+    pub fn toggle_message_pin(
+        &mut self,
+        session_id: &str,
+        event_seq: i64,
+        block_anchor: Option<String>,
+        kind: MessagePinKind,
+        title: Option<String>,
+        excerpt: Option<String>,
+    ) {
+        if let Some(existing) = self.find_message_pin(session_id, event_seq, block_anchor.as_deref()).cloned() {
+            self.remove_message_pin(session_id, &existing.pin_id);
+            return;
+        }
+        let sid = session_id.to_string();
+        if self.bridge.is_some() && self.host_has_message_pins() {
+            let mut params = json!({
+                "session_id": sid,
+                "event_seq": event_seq,
+                "kind": kind,
+            });
+            if let Some(a) = &block_anchor {
+                params["block_anchor"] = json!(a);
+            }
+            if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                params["title"] = json!(t);
+            }
+            if let Some(ex) = excerpt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                params["excerpt"] = json!(ex);
+            }
+            self.call(Tag::MessagePinSaved(sid), m::MESSAGE_PIN_ADD, params);
+        } else {
+            // Offline / demo mode updates local state directly.
+            let id = format!("mpin_local_{}", self.next_local_id);
+            self.next_local_id += 1;
+            let now = crate::view::now_ms();
+            let raw_excerpt = excerpt
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    self.transcripts
+                        .get(&sid)
+                        .and_then(|tr| tr.events.iter().find(|e| e.seq == event_seq))
+                        .and_then(|e| e.payload["text"].as_str().or(e.payload["title"].as_str()))
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            let derived_title = title
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    raw_excerpt
+                        .lines()
+                        .find_map(|l| {
+                            let s = l.trim().trim_start_matches(['#', '>', ' ', '\t', '-', '*']);
+                            (!s.is_empty()).then(|| crate::view::clip(s, 72))
+                        })
+                        .unwrap_or_else(|| "Pinned message".into())
+                });
+            let pin = MessagePin {
+                pin_id: id.clone(),
+                session_id: sid.clone(),
+                event_seq,
+                block_anchor,
+                kind,
+                title: derived_title,
+                excerpt: raw_excerpt,
+                created_at: now,
+                updated_at: now,
+            };
+            self.on_message_pin_changed(MessagePinChanged {
+                session_id: sid,
+                pin_id: id,
+                pin: Some(pin),
+                removed: false,
+            });
+        }
+    }
+
+    pub fn remove_message_pin(&mut self, session_id: &str, pin_id: &str) {
+        if self.bridge.is_some() && self.host_has_message_pins() {
+            self.act(
+                "Remove pin",
+                m::MESSAGE_PIN_REMOVE,
+                json!({"pin_id": pin_id}),
+                Refresh::None,
+            );
+        }
+        self.on_message_pin_changed(MessagePinChanged {
+            session_id: session_id.to_string(),
+            pin_id: pin_id.to_string(),
+            pin: None,
+            removed: true,
+        });
+    }
+
+    pub fn commit_rename_message_pin(&mut self, session_id: &str, pin_id: &str) {
+        let Some((id, edit)) = self.pin_renaming.take() else { return };
+        if id != pin_id {
+            self.pin_renaming = Some((id, edit));
+            return;
+        }
+        let title = edit.text.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        if self.bridge.is_some() && self.host_has_message_pins() {
+            self.call(
+                Tag::MessagePinSaved(session_id.to_string()),
+                m::MESSAGE_PIN_UPDATE,
+                json!({"pin_id": pin_id, "title": title}),
+            );
+        } else if let Some(list) = self.message_pins.get_mut(session_id) {
+            if let Some(pin) = list.iter_mut().find(|p| p.pin_id == pin_id) {
+                pin.title = title;
+                pin.updated_at = crate::view::now_ms();
+            }
+        }
+    }
+
+    pub fn on_message_pin_changed(&mut self, ch: MessagePinChanged) {
+        let list = self.message_pins.entry(ch.session_id.clone()).or_default();
+        if ch.removed {
+            list.retain(|p| p.pin_id != ch.pin_id);
+            if self.pin_renaming.as_ref().is_some_and(|(id, _)| id == &ch.pin_id) {
+                self.pin_renaming = None;
+            }
+        } else if let Some(pin) = ch.pin {
+            if let Some(slot) = list.iter_mut().find(|p| p.pin_id == pin.pin_id) {
+                *slot = pin;
+            } else {
+                list.insert(0, pin);
+            }
+            list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        }
+        if list.is_empty() {
+            self.pin_bar_index.remove(&ch.session_id);
+        } else if let Some(idx) = self.pin_bar_index.get_mut(&ch.session_id) {
+            *idx = (*idx).min(list.len().saturating_sub(1));
+        }
+    }
+
+    /// Scroll the transcript to `event_seq` and highlight it briefly.
+    pub fn jump_to_message(&mut self, session_id: &str, event_seq: i64, tx: &mut rune::Tx) {
+        self.highlight_event = Some((session_id.to_string(), event_seq, std::time::Instant::now()));
+        tx.scroll_into_view(format!("row-ev-{event_seq}"));
+    }
+
+    pub fn is_event_highlighted(&self, session_id: &str, event_seq: i64) -> bool {
+        self.highlight_event.as_ref().is_some_and(|(sid, seq, at)| {
+            sid == session_id && *seq == event_seq && at.elapsed() < std::time::Duration::from_secs(3)
+        })
+    }
+
+    pub fn toggle_task_check(&mut self, session_id: &str, event_seq: i64, offset: usize, checked: bool) {
+        self.task_checks
+            .entry((session_id.to_string(), event_seq))
+            .or_default()
+            .insert(offset, checked);
+    }
+
+    /// Send a quick-reply chip immediately without clobbering the composer draft.
+    pub fn send_quick_prompt(&mut self, session_id: &str, text: &str) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || !self.can_prompt() {
+            return;
+        }
+        let prompt_id = uuid::Uuid::new_v4().to_string();
+        let params = json!({"session_id": session_id, "prompt_id": prompt_id, "text": trimmed});
+        let payload = json!({"text": trimmed, "prompt_id": prompt_id});
+        self.transcripts
+            .entry(session_id.to_string())
+            .or_default()
+            .pending
+            .push(PendingPrompt {
+                prompt_id: prompt_id.clone(),
+                payload,
+            });
+        self.call(
+            Tag::Prompt {
+                session: session_id.to_string(),
+                prompt_id,
+            },
+            m::SESSION_PROMPT,
+            params,
+        );
     }
 
     pub fn on_review_pin_changed(&mut self, ch: ReviewPinChanged) {
@@ -2376,7 +2760,7 @@ impl App {
     pub fn on_decision_changed(&mut self, ch: DecisionChanged) {
         if ch.resolved {
             self.decisions.retain(|d| d.decision_id != ch.decision_id);
-            self.decision_option_pick.remove(&ch.decision_id);
+            self.clear_decision_draft(&ch.decision_id);
         } else if let Some(dec) = ch.decision {
             if let Some(slot) = self.decisions.iter_mut().find(|d| d.decision_id == dec.decision_id) {
                 *slot = dec;
@@ -3048,6 +3432,8 @@ impl App {
         }
         self.menu = None;
         self.viewing = None;
+        self.viewing_diagram = None;
+        self.pin_renaming = None;
         self.chat_selection = None;
         self.msg_sel = None;
         self.far_from_top = false;
@@ -3085,6 +3471,7 @@ impl App {
         self.cancel_review_comment();
         self.files_sync();
         self.load_review_pins(id);
+        self.load_message_pins(id);
         self.mark_seen(false);
     }
 
@@ -3292,6 +3679,7 @@ impl App {
             self.images.retain(|k, _| keep_imgs.contains(k));
             self.images_scan = None;
             self.review_pins.retain(|sid, _| Some(sid.as_str()) == active);
+            self.message_pins.retain(|sid, _| Some(sid.as_str()) == active);
         }
     }
 
@@ -4295,6 +4683,24 @@ impl App {
                 }
                 (Tag::ReviewPinApplied(_), Err(e)) => {
                     self.error = Some(format!("Could not send review comments: {}", e.message));
+                }
+                (Tag::MessagePins(sid), Ok(v)) => {
+                    if let Some(pins) = parse::<Vec<MessagePin>>(v) {
+                        self.message_pins.insert(sid, pins);
+                    }
+                }
+                (Tag::MessagePinSaved(sid), Ok(v)) => {
+                    if let Some(pin) = parse::<MessagePin>(v) {
+                        self.on_message_pin_changed(MessagePinChanged {
+                            session_id: sid,
+                            pin_id: pin.pin_id.clone(),
+                            pin: Some(pin),
+                            removed: false,
+                        });
+                    }
+                }
+                (Tag::MessagePinSaved(_), Err(e)) => {
+                    self.error = Some(format!("Could not save pin: {}", e.message));
                 }
                 (Tag::SideAsked(sess), Ok(v)) => {
                     self.side_pending.remove(&sess);
@@ -5662,6 +6068,11 @@ impl App {
             m::N_REVIEW_PIN_CHANGED => {
                 if let Some(ch) = parse::<ReviewPinChanged>(n.params) {
                     self.on_review_pin_changed(ch);
+                }
+            }
+            m::N_MESSAGE_PIN_CHANGED => {
+                if let Some(ch) = parse::<MessagePinChanged>(n.params) {
+                    self.on_message_pin_changed(ch);
                 }
             }
             m::N_DECISION_CHANGED => {

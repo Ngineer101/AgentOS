@@ -9,6 +9,7 @@ mod connectors;
 mod devices;
 mod events;
 mod memory;
+mod message_pins;
 mod notes;
 mod review_pins;
 mod schema;

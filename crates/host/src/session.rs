@@ -3847,6 +3847,25 @@ impl Actor {
         {
             tracing::warn!(session = %sid, "prune checkpoints on edit: {e:#}");
         }
+        match self
+            .ctx
+            .store
+            .message_pin_prune_rewound(&sid, plan.cutoff_seq, edit.prompt_seq)
+        {
+            Ok(pruned) => {
+                for pin in pruned {
+                    self.ctx.bus.publish(BusMsg::MessagePinChanged(MessagePinChanged {
+                        session_id: pin.session_id,
+                        pin_id: pin.pin_id,
+                        pin: None,
+                        removed: true,
+                    }));
+                }
+            }
+            Err(e) => {
+                tracing::warn!(session = %sid, "prune message pins on edit: {e:#}");
+            }
+        }
 
         self.append(
             EventType::SessionRewound,

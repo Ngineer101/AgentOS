@@ -1500,6 +1500,9 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
                 },
             ],
             created_at: 1_700_000_000_000,
+            multi_select: false,
+            allow_other: true,
+            questions: vec![],
         }];
         s.review_pins.insert(
             "ses_1".into(),

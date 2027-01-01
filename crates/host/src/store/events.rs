@@ -110,6 +110,19 @@ impl Store {
         Ok(ev)
     }
 
+    /// Fetch a single persisted event by `(session_id, seq)`.
+    pub fn event_get(&self, session_id: &str, seq: i64) -> Result<Option<Event>> {
+        self.db()
+            .query_row(
+                "SELECT session_id, seq, type, payload, ts FROM events
+                 WHERE session_id = ?1 AND seq = ?2",
+                params![session_id, seq],
+                row_event,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
     /// Change a session's state and record it as a `session.state` event,
     /// atomically. Refuses transitions the state machine does not allow.
     pub fn set_state(
