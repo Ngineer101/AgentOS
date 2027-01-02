@@ -431,4 +431,181 @@ final class CoreTests: XCTestCase {
             XCTFail("expected decisionResolved row, got \(rows)")
         }
     }
+
+    // MARK: - Diff parsing & CodeReviewSectionBuilder
+
+    func testDiffParserHandlesModifiedBinaryRenamedQuotedAndTabs() {
+        let patch = [
+            "diff --git a/src/app.swift b/src/app.swift",
+            "--- a/src/app.swift",
+            "+++ b/src/app.swift",
+            "@@ -98,3 +98,4 @@ func run() {",
+            " \tlet a = 1\r",
+            "-\toldCall()\r",
+            "+\tnewCall(with: \"longer argument\")\r",
+            "+    return a",
+            "diff --git a/assets/icon.png b/assets/icon.png",
+            "new file mode 100644",
+            "Binary files /dev/null and b/assets/icon.png differ",
+            "diff --git a/old.swift b/new.swift",
+            "similarity index 100%",
+            "rename from old.swift",
+            "rename to new.swift",
+            "diff --git \"a/dir/my file.txt\" \"b/dir/my file.txt\"",
+            "--- \"a/dir/my file.txt\"",
+            "+++ \"b/dir/my file.txt\"",
+            "@@ -1,1 +1,1 @@",
+            "-hi",
+            "+hello",
+        ].joined(separator: "\n")
+
+        let files = DiffParser.parseUnifiedDiff(patch)
+        XCTAssertEqual(files.count, 4)
+
+        let app = files[0]
+        XCTAssertEqual(app.path, "src/app.swift")
+        XCTAssertEqual(app.added, 2)
+        XCTAssertEqual(app.removed, 1)
+        XCTAssertFalse(app.isBinary)
+        XCTAssertEqual(app.maxLineNumberDigits, 3)
+        XCTAssertEqual(app.lines.count, 5)
+        XCTAssertEqual(app.lines[1].displayText, "    let a = 1")
+        XCTAssertEqual(app.lines[3].displayText, "    newCall(with: \"longer argument\")")
+        XCTAssertTrue(app.lines[3].isASCII)
+        XCTAssertEqual(app.maxLineColumns, app.lines[3].columnCount)
+        XCTAssertEqual(app.widestLineText, app.lines[3].displayText)
+
+        let bin = files[1]
+        XCTAssertEqual(bin.path, "assets/icon.png")
+        XCTAssertTrue(bin.isBinary)
+        XCTAssertTrue(bin.lines.isEmpty)
+
+        let renamed = files[2]
+        XCTAssertEqual(renamed.path, "new.swift")
+        XCTAssertTrue(renamed.isRenamed)
+        XCTAssertTrue(renamed.lines.isEmpty)
+
+        let quoted = files[3]
+        XCTAssertEqual(quoted.path, "dir/my file.txt")
+        XCTAssertEqual(quoted.added, 1)
+        XCTAssertEqual(quoted.removed, 1)
+    }
+
+    func testDiffParserDefaultCollapsedPaths() {
+        let small = ParsedDiffFile(path: "src/main.rs", added: 3, removed: 1, lines: [])
+        let lock = ParsedDiffFile(path: "Cargo.lock", added: 20, removed: 5, lines: [])
+        let hugeLines = (0..<(DiffParser.autoCollapseLineThreshold + 5)).map { i in
+            ParsedDiffLine(id: i, kind: .added, oldLine: nil, newLine: i + 1, text: "line \(i)")
+        }
+        let huge = ParsedDiffFile(path: "generated/schema.json", added: hugeLines.count, removed: 0, lines: hugeLines)
+
+        // Single huge file stays open.
+        XCTAssertTrue(DiffParser.defaultCollapsedPaths(for: [huge]).isEmpty)
+
+        // Multi-file diff collapses lockfiles and huge diffs, keeping normal files open.
+        let collapsed = DiffParser.defaultCollapsedPaths(for: [small, lock, huge])
+        XCTAssertEqual(collapsed, Set(["Cargo.lock", "generated/schema.json"]))
+
+        // Commented files stay open even if they match auto-collapse rules.
+        let withComment = DiffParser.defaultCollapsedPaths(
+            for: [small, lock, huge],
+            commentedPaths: Set(["Cargo.lock"])
+        )
+        XCTAssertEqual(withComment, Set(["generated/schema.json"]))
+
+        // Never collapse every single file; keep the first one open.
+        let allHuge = DiffParser.defaultCollapsedPaths(for: [lock, huge])
+        XCTAssertEqual(allHuge, Set(["generated/schema.json"]))
+    }
+
+    func testCodeReviewSectionBuilderAnchorsCommentsWithoutDuplicating() {
+        let patch = """
+        diff --git a/foo.swift b/foo.swift
+        --- a/foo.swift
+        +++ b/foo.swift
+        @@ -41,2 +41,2 @@
+         context
+        -let x = 1
+        +let x = 2
+        diff --git a/pic.png b/pic.png
+        Binary files /dev/null and b/pic.png differ
+        """
+        let changes = SessionChangesData(
+            branch: "feat/smooth",
+            against: "origin/main",
+            files: DiffParser.parseUnifiedDiff(patch),
+            truncated: false
+        )
+        let filePin = ReviewPinModel(
+            pinId: "p_file", sessionId: "s", path: "foo.swift",
+            startLine: 0, endLine: 0, snippet: nil, note: "File note",
+            status: .queued, appliedSeq: nil, createdAt: 1, updatedAt: 1
+        )
+        let linePin = ReviewPinModel(
+            pinId: "p_42", sessionId: "s", path: "foo.swift",
+            startLine: 42, endLine: 42, snippet: "let x = 2", note: "Check value",
+            status: .queued, appliedSeq: nil, createdAt: 2, updatedAt: 2
+        )
+        let appliedPin = ReviewPinModel(
+            pinId: "p_done", sessionId: "s", path: "foo.swift",
+            startLine: 42, endLine: 42, snippet: nil, note: "Already sent",
+            status: .applied, appliedSeq: 9, createdAt: 3, updatedAt: 3
+        )
+
+        let sections = CodeReviewSectionBuilder.build(
+            document: .diff(changes),
+            collapsedFiles: [],
+            activePins: [filePin, linePin, appliedPin]
+        )
+        XCTAssertEqual(sections.count, 2)
+
+        let foo = sections[0]
+        XCTAssertEqual(foo.commentCount, 2)
+        // Rows: [filePin, hunk, context(41), removed(42), added(42), linePin]
+        XCTAssertEqual(foo.rows.count, 6)
+        XCTAssertEqual(foo.rows[0], .comment(filePin))
+        if case let .line(removedItem) = foo.rows[3] {
+            XCTAssertEqual(removedItem.kind, .removed)
+            XCTAssertFalse(removedItem.hasComments)
+        } else {
+            XCTFail("expected removed line at row 3")
+        }
+        if case let .line(addedItem) = foo.rows[4] {
+            XCTAssertEqual(addedItem.kind, .added)
+            XCTAssertTrue(addedItem.hasComments)
+        } else {
+            XCTFail("expected added line at row 4")
+        }
+        XCTAssertEqual(foo.rows[5], .comment(linePin))
+
+        // Binary section produces a single notice row.
+        XCTAssertEqual(sections[1].rows, [.notice("Binary file changed")])
+
+        // Collapsed section has empty rows while preserving comment count.
+        let collapsed = CodeReviewSectionBuilder.build(
+            document: .diff(changes),
+            collapsedFiles: Set(["foo.swift"]),
+            activePins: [filePin, linePin]
+        )
+        XCTAssertTrue(collapsed[0].isCollapsed)
+        XCTAssertTrue(collapsed[0].rows.isEmpty)
+        XCTAssertEqual(collapsed[0].commentCount, 2)
+
+        // Single-file section hides header and emits truncation notice.
+        let fileContent = SessionFileContent(
+            path: "foo.swift",
+            size: 2_000_000,
+            lines: ["line 1", "\tline 2"],
+            binary: false,
+            truncated: true
+        )
+        let fileSections = CodeReviewSectionBuilder.build(
+            document: .file(fileContent),
+            collapsedFiles: [],
+            activePins: [linePin]
+        )
+        XCTAssertEqual(fileSections.count, 1)
+        XCTAssertFalse(fileSections[0].showsHeader)
+        XCTAssertEqual(fileSections[0].rows.first, .notice("Large file — showing first 1 MB."))
+    }
 }

@@ -617,23 +617,40 @@ struct SessionChangesSheet: View {
     @Environment(\.dismiss) private var dismiss
     let sessionId: String
 
+    @AppStorage("diffViewerWrapLines") private var wrapLines = true
     @State private var tab: ChangesTab = .diff
     @State private var changes: SessionChangesData?
+    @State private var changesRevision = 0
     @State private var changesError: String?
     @State private var loadingChanges = false
+    @State private var hasLoadedChanges = false
+    @State private var hasInitializedCollapse = false
     @State private var files: [String] = []
     @State private var filesError: String?
     @State private var loadingFiles = false
+    @State private var hasLoadedFiles = false
     @State private var fileFilter = ""
     @State private var collapsedFiles: Set<String> = []
+    @State private var jumpRequest: DiffJumpRequest?
+    @State private var nextJumpToken = 1
     @State private var commentTarget: LineCommentTarget?
     @State private var sending = false
     @State private var actionError: String?
 
     private var session: SessionInfo? { model.session(sessionId) }
     private var hasWorktree: Bool { session?.worktree != nil }
+    private var activePins: [ReviewPinModel] {
+        model.pins(for: sessionId).filter { $0.status != .applied }
+    }
     private var queuedPins: [ReviewPinModel] {
         model.pins(for: sessionId).filter { $0.status == .queued }
+    }
+    private var queuedPinCountsByPath: [String: Int] {
+        var counts: [String: Int] = [:]
+        for pin in model.pins(for: sessionId) where pin.status == .queued {
+            counts[pin.path, default: 0] += 1
+        }
+        return counts
     }
     private var canReview: Bool {
         model.hostSupportsHybrid && (model.link.isOnline || model.isDemo)
@@ -643,6 +660,11 @@ struct SessionChangesSheet: View {
         let q = fileFilter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return files }
         return files.filter { $0.localizedCaseInsensitiveContains(q) }
+    }
+
+    private func fileMenuSubtitle(_ file: ParsedDiffFile) -> String {
+        let stats = "+\(file.added) −\(file.removed)"
+        return file.directory.isEmpty ? stats : "\(file.directory) · \(stats)"
     }
 
     var body: some View {
@@ -683,13 +705,67 @@ struct SessionChangesSheet: View {
                     }
                     .accessibilityLabel("Close")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await refreshCurrent() }
-                    } label: {
-                        ToolbarIcon(systemName: "arrow.clockwise")
+                if tab == .diff && hasWorktree {
+                    if let diffFiles = changes?.files, diffFiles.count > 1 {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                Section("Jump to File") {
+                                    ForEach(diffFiles) { file in
+                                        Button {
+                                            collapsedFiles.remove(file.path)
+                                            jumpRequest = DiffJumpRequest(token: nextJumpToken, sectionPath: file.path)
+                                            nextJumpToken += 1
+                                        } label: {
+                                            Text(file.fileName)
+                                            Text(fileMenuSubtitle(file))
+                                        }
+                                    }
+                                }
+                            } label: {
+                                ToolbarIcon(systemName: "list.bullet")
+                            }
+                            .accessibilityLabel("Jump to file")
+                        }
                     }
-                    .accessibilityLabel("Refresh")
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Toggle("Wrap Lines", isOn: $wrapLines)
+                            if let diffFiles = changes?.files, diffFiles.count > 1 {
+                                Divider()
+                                let allCollapsed = collapsedFiles.count >= diffFiles.count
+                                Button {
+                                    if allCollapsed {
+                                        collapsedFiles = []
+                                    } else {
+                                        collapsedFiles = Set(diffFiles.map(\.path))
+                                    }
+                                } label: {
+                                    Label(
+                                        allCollapsed ? "Expand All Files" : "Collapse All Files",
+                                        systemImage: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical"
+                                    )
+                                }
+                            }
+                            Divider()
+                            Button {
+                                Task { await refreshCurrent() }
+                            } label: {
+                                Label("Refresh", systemImage: "arrow.clockwise")
+                            }
+                        } label: {
+                            ToolbarIcon(systemName: "ellipsis")
+                        }
+                        .accessibilityLabel("Diff options")
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Task { await refreshCurrent() }
+                        } label: {
+                            ToolbarIcon(systemName: "arrow.clockwise")
+                        }
+                        .accessibilityLabel("Refresh")
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -711,12 +787,27 @@ struct SessionChangesSheet: View {
                 Text(actionError ?? "")
             }
             .task {
-                tab = hasWorktree ? .diff : .files
+                let initialTab: ChangesTab = hasWorktree ? .diff : .files
+                tab = initialTab
                 await model.loadReviewPins(sessionId: sessionId)
-                await refreshCurrent()
+                if initialTab == .diff {
+                    if !hasLoadedChanges {
+                        await loadChanges()
+                    }
+                } else if !hasLoadedFiles {
+                    await loadFiles()
+                }
             }
-            .onChange(of: tab) { _, _ in
-                Task { await refreshCurrent() }
+            .onChange(of: tab) { _, newTab in
+                Task {
+                    if newTab == .diff && hasWorktree {
+                        if !hasLoadedChanges && !loadingChanges {
+                            await loadChanges()
+                        }
+                    } else if !hasLoadedFiles && !loadingFiles {
+                        await loadFiles()
+                    }
+                }
             }
         }
     }
@@ -730,10 +821,25 @@ struct SessionChangesSheet: View {
     }
 
     private func loadChanges() async {
+        guard !loadingChanges else { return }
         loadingChanges = true
         changesError = nil
         do {
-            changes = try await model.fetchSessionChanges(sessionId: sessionId)
+            let loaded = try await model.fetchSessionChanges(sessionId: sessionId)
+            changes = loaded
+            changesRevision += 1
+            hasLoadedChanges = true
+            if !hasInitializedCollapse {
+                let commentedPaths = Set(activePins.map(\.path))
+                collapsedFiles = DiffParser.defaultCollapsedPaths(
+                    for: loaded.files,
+                    commentedPaths: commentedPaths
+                )
+                hasInitializedCollapse = true
+            } else {
+                let validPaths = Set(loaded.files.map(\.path))
+                collapsedFiles = collapsedFiles.intersection(validPaths)
+            }
         } catch {
             changesError = userMessage(for: error)
         }
@@ -741,10 +847,12 @@ struct SessionChangesSheet: View {
     }
 
     private func loadFiles() async {
+        guard !loadingFiles else { return }
         loadingFiles = true
         filesError = nil
         do {
             files = try await model.fetchSessionFiles(sessionId: sessionId)
+            hasLoadedFiles = true
         } catch {
             filesError = userMessage(for: error)
         }
@@ -772,210 +880,31 @@ struct SessionChangesSheet: View {
                         .buttonBorderShape(.capsule)
                 }
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        diffSummaryRow(data)
-                        if canReview {
-                            Text("Tap any line to leave a review comment.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                CodeReviewTableView(
+                    document: .diff(data),
+                    documentRevision: changesRevision,
+                    collapsedFiles: collapsedFiles,
+                    activePins: activePins,
+                    wrapLines: wrapLines,
+                    canReview: canReview,
+                    jumpRequest: jumpRequest,
+                    onSelectLine: { path, line, snippet in
+                        commentTarget = LineCommentTarget(path: path, line: line, snippet: snippet)
+                    },
+                    onToggleCollapse: { path in
+                        if collapsedFiles.contains(path) {
+                            collapsedFiles.remove(path)
+                        } else {
+                            collapsedFiles.insert(path)
                         }
-                        ForEach(data.files) { file in
-                            diffFileCard(file)
-                        }
+                    },
+                    onCommentFile: { path in
+                        commentTarget = LineCommentTarget(path: path, line: 0, snippet: nil)
+                    },
+                    onRemovePin: { pinId in
+                        Task { await model.removeReviewPin(sessionId: sessionId, pinId: pinId) }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                }
-            }
-        }
-    }
-
-    private func diffSummaryRow(_ data: SessionChangesData) -> some View {
-        let totalAdded = data.files.reduce(0) { $0 + $1.added }
-        let totalRemoved = data.files.reduce(0) { $0 + $1.removed }
-        return HStack(spacing: 8) {
-            Text("\(data.files.count) file\(data.files.count == 1 ? "" : "s")")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-            Text("+\(totalAdded)")
-                .font(.footnote.monospaced().weight(.semibold))
-                .foregroundStyle(Palette.green)
-            Text("−\(totalRemoved)")
-                .font(.footnote.monospaced().weight(.semibold))
-                .foregroundStyle(Palette.red)
-            Spacer()
-            if data.truncated {
-                Text("Truncated")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Palette.orange)
-            }
-        }
-    }
-
-    private func diffFileCard(_ file: ParsedDiffFile) -> some View {
-        let collapsed = collapsedFiles.contains(file.path)
-        let filePins = model.pins(for: sessionId).filter { $0.path == file.path && $0.status != .applied }
-        let fileLevelPins = filePins.filter { $0.startLine == 0 }
-
-        return VStack(alignment: .leading, spacing: 0) {
-            // File header
-            HStack(spacing: 8) {
-                Button {
-                    if collapsed { collapsedFiles.remove(file.path) } else { collapsedFiles.insert(file.path) }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(file.fileName)
-                                .font(.subheadline.monospaced().weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if !file.directory.isEmpty {
-                                Text(file.directory)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                HStack(spacing: 5) {
-                    if file.added > 0 {
-                        Text("+\(file.added)")
-                            .font(.caption2.monospaced().weight(.semibold))
-                            .foregroundStyle(Palette.green)
-                    }
-                    if file.removed > 0 {
-                        Text("−\(file.removed)")
-                            .font(.caption2.monospaced().weight(.semibold))
-                            .foregroundStyle(Palette.red)
-                    }
-                }
-
-                if canReview {
-                    Button {
-                        commentTarget = LineCommentTarget(path: file.path, line: 0, snippet: nil)
-                    } label: {
-                        Image(systemName: "text.bubble")
-                            .font(.footnote)
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 30, height: 30)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Comment on \(file.fileName)")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-
-            if !collapsed {
-                Divider()
-
-                ForEach(fileLevelPins) { pin in
-                    InlineReviewCommentRow(pin: pin) {
-                        Task { await model.removeReviewPin(sessionId: sessionId, pinId: pin.pinId) }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(file.lines) { line in
-                            diffLineRow(line, filePath: file.path, filePins: filePins)
-                        }
-                    }
-                    .frame(minWidth: UIScreen.main.bounds.width - 32, alignment: .leading)
-                }
-            }
-        }
-        .background(Palette.cell, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    @ViewBuilder
-    private func diffLineRow(_ line: ParsedDiffLine, filePath: String, filePins: [ReviewPinModel]) -> some View {
-        if line.kind == .hunk {
-            Text(line.text)
-                .font(.caption2.monospaced())
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(uiColor: .tertiarySystemGroupedBackground))
-        } else {
-            let lineNo = line.commentLine
-            let anchored = lineNo > 0 ? filePins.filter { $0.startLine == lineNo } : []
-            let bg: Color = {
-                switch line.kind {
-                case .added: return Palette.green.opacity(0.13)
-                case .removed: return Palette.red.opacity(0.13)
-                default: return .clear
-                }
-            }()
-            let prefix: String = {
-                switch line.kind {
-                case .added: return "+"
-                case .removed: return "−"
-                default: return " "
-                }
-            }()
-            let prefixColor: Color = {
-                switch line.kind {
-                case .added: return Palette.green
-                case .removed: return Palette.red
-                default: return .secondary
-                }
-            }()
-
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    guard canReview else { return }
-                    let trimmed = line.text.trimmingCharacters(in: .whitespaces)
-                    commentTarget = LineCommentTarget(
-                        path: filePath,
-                        line: lineNo,
-                        snippet: trimmed.isEmpty ? nil : trimmed
-                    )
-                } label: {
-                    HStack(alignment: .top, spacing: 6) {
-                        Text(lineNo > 0 ? "\(lineNo)" : "")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(anchored.isEmpty ? Color(uiColor: .tertiaryLabel) : Color.accentColor)
-                            .frame(width: 34, alignment: .trailing)
-                        Text(prefix)
-                            .font(.caption.monospaced().weight(.semibold))
-                            .foregroundStyle(prefixColor)
-                            .frame(width: 10)
-                        Text(line.text.isEmpty ? " " : line.text)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(bg)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                ForEach(anchored) { pin in
-                    InlineReviewCommentRow(pin: pin) {
-                        Task { await model.removeReviewPin(sessionId: sessionId, pinId: pin.pinId) }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                }
+                )
             }
         }
     }
@@ -992,9 +921,10 @@ struct SessionChangesSheet: View {
         } else if files.isEmpty {
             ContentUnavailableView("No Files", systemImage: "folder", description: Text("This folder is empty."))
         } else {
+            let pinCounts = queuedPinCountsByPath
             List {
                 ForEach(filteredFiles, id: \.self) { path in
-                    let count = model.pins(for: sessionId).filter { $0.path == path && $0.status == .queued }.count
+                    let count = pinCounts[path] ?? 0
                     NavigationLink {
                         SessionFileDetailView(sessionId: sessionId, path: path)
                             .environmentObject(model)
@@ -1058,7 +988,9 @@ private struct SessionFileDetailView: View {
     let sessionId: String
     let path: String
 
+    @AppStorage("diffViewerWrapLines") private var wrapLines = true
     @State private var file: SessionFileContent?
+    @State private var fileRevision = 0
     @State private var error: String?
     @State private var loading = true
     @State private var commentTarget: LineCommentTarget?
@@ -1081,62 +1013,23 @@ private struct SessionFileDetailView: View {
                 if file.binary {
                     ContentUnavailableView("Binary File", systemImage: "doc.zipper", description: Text("\(file.size) bytes"))
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            if canReview {
-                                Text("Tap any line to leave a review comment.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 10)
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                LazyVStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(file.lines.enumerated()), id: \.offset) { idx, line in
-                                        let lineNo = UInt32(idx + 1)
-                                        let anchored = filePins.filter { $0.startLine == lineNo }
-                                        VStack(alignment: .leading, spacing: 0) {
-                                            Button {
-                                                guard canReview else { return }
-                                                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                                                commentTarget = LineCommentTarget(
-                                                    path: path,
-                                                    line: lineNo,
-                                                    snippet: trimmed.isEmpty ? nil : trimmed
-                                                )
-                                            } label: {
-                                                HStack(alignment: .top, spacing: 10) {
-                                                    Text("\(lineNo)")
-                                                        .font(.caption2.monospaced())
-                                                        .foregroundStyle(anchored.isEmpty ? Color(uiColor: .tertiaryLabel) : Color.accentColor)
-                                                        .frame(width: 36, alignment: .trailing)
-                                                    Text(line.isEmpty ? " " : line)
-                                                        .font(.caption.monospaced())
-                                                        .foregroundStyle(.primary)
-                                                        .fixedSize(horizontal: true, vertical: false)
-                                                }
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 3)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .contentShape(Rectangle())
-                                            }
-                                            .buttonStyle(.plain)
-
-                                            ForEach(anchored) { pin in
-                                                InlineReviewCommentRow(pin: pin) {
-                                                    Task { await model.removeReviewPin(sessionId: sessionId, pinId: pin.pinId) }
-                                                }
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 5)
-                                            }
-                                        }
-                                    }
-                                }
-                                .frame(minWidth: UIScreen.main.bounds.width, alignment: .leading)
-                            }
+                    CodeReviewTableView(
+                        document: .file(file),
+                        documentRevision: fileRevision,
+                        collapsedFiles: [],
+                        activePins: filePins,
+                        wrapLines: wrapLines,
+                        canReview: canReview,
+                        jumpRequest: nil,
+                        onSelectLine: { linePath, line, snippet in
+                            commentTarget = LineCommentTarget(path: linePath, line: line, snippet: snippet)
+                        },
+                        onToggleCollapse: { _ in },
+                        onCommentFile: { _ in },
+                        onRemovePin: { pinId in
+                            Task { await model.removeReviewPin(sessionId: sessionId, pinId: pinId) }
                         }
-                    }
-                    .background(Palette.cell)
+                    )
                 }
             }
         }
@@ -1144,6 +1037,14 @@ private struct SessionFileDetailView: View {
         .navigationTitle((path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Toggle("Wrap Lines", isOn: $wrapLines)
+                } label: {
+                    ToolbarIcon(systemName: "ellipsis")
+                }
+                .accessibilityLabel("View options")
+            }
             if canReview {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -1164,6 +1065,7 @@ private struct SessionFileDetailView: View {
             loading = true
             do {
                 file = try await model.fetchSessionFile(sessionId: sessionId, path: path)
+                fileRevision += 1
             } catch {
                 self.error = userMessage(for: error)
             }
@@ -1172,46 +1074,7 @@ private struct SessionFileDetailView: View {
     }
 }
 
-// MARK: - Inline Comment Card & Add-Comment Sheet
-
-private struct InlineReviewCommentRow: View {
-    let pin: ReviewPinModel
-    let onRemove: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "text.bubble.fill")
-                .font(.caption)
-                .foregroundStyle(Color.accentColor)
-                .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pin.note)
-                    .font(.footnote)
-                    .foregroundStyle(.primary)
-                if pin.status == .applying {
-                    Text("Sending…")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 6)
-            if pin.status == .queued {
-                Button(action: onRemove) {
-                    Image(systemName: "xmark")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove comment")
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
+// MARK: - Add-Comment Sheet
 
 private struct ReviewCommentEditorSheet: View {
     @EnvironmentObject private var model: AppModel
