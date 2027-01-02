@@ -301,8 +301,7 @@ enum DiffParser {
             lines.append(parsed)
         }
 
-        for rawSlice in patch.split(separator: "\n", omittingEmptySubsequences: false) {
-            let slice = rawSlice.last == "\r" ? rawSlice.dropLast() : rawSlice
+        forEachLine(in: patch) { slice in
             if slice.hasPrefix("diff --git ") {
                 flush()
                 currentPath = extractPathFromDiffHeader(slice)
@@ -324,7 +323,7 @@ enum DiffParser {
                 || slice.hasPrefix("old mode ")
                 || slice.hasPrefix("new mode ")
             {
-                continue
+                return
             } else if slice.hasPrefix("@@ ") {
                 inHunk = true
                 let (o, n) = parseHunkHeader(slice)
@@ -356,7 +355,7 @@ enum DiffParser {
                     oldLine += 1
                     newLine += 1
                 } else if slice.hasPrefix("\\") {
-                    continue
+                    return
                 }
             }
         }
@@ -366,14 +365,46 @@ enum DiffParser {
 
     /// Split a file's text into lines and precompute display metrics off the main thread.
     static func parseFileLines(_ text: String) -> PreparedFileLines {
-        let split = text.split(separator: "\n", omittingEmptySubsequences: false)
         var rawLines: [String] = []
-        rawLines.reserveCapacity(split.count)
-        for slice in split {
-            let trimmed = slice.last == "\r" ? slice.dropLast() : slice
-            rawLines.append(String(trimmed))
+        forEachLine(in: text) { slice in
+            rawLines.append(String(slice))
         }
         return prepareFileLines(rawLines)
+    }
+
+    /// Iterates lines delimited by UTF-8 `\n` (`0x0A`), trimming a trailing `\r` (`0x0D`).
+    /// Slicing on UTF-8 bytes avoids Swift's `Character("\r\n")` grapheme cluster trap
+    /// (where `String.split(separator: "\n")` does not split CRLF lines) and avoids
+    /// grapheme segmentation overhead on large diffs.
+    private static func forEachLine(in text: String, _ body: (Substring) -> Void) {
+        let utf8 = text.utf8
+        var lineStart = utf8.startIndex
+        var idx = lineStart
+        let end = utf8.endIndex
+        while idx < end {
+            if utf8[idx] == 0x0A {
+                var lineEnd = idx
+                if lineEnd > lineStart {
+                    let prev = utf8.index(before: lineEnd)
+                    if utf8[prev] == 0x0D {
+                        lineEnd = prev
+                    }
+                }
+                body(text[lineStart..<lineEnd])
+                idx = utf8.index(after: idx)
+                lineStart = idx
+            } else {
+                idx = utf8.index(after: idx)
+            }
+        }
+        var lineEnd = end
+        if lineEnd > lineStart {
+            let prev = utf8.index(before: lineEnd)
+            if utf8[prev] == 0x0D {
+                lineEnd = prev
+            }
+        }
+        body(text[lineStart..<lineEnd])
     }
 
     static func prepareFileLines(_ rawLines: [String]) -> PreparedFileLines {

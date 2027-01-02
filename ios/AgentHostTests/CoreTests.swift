@@ -489,6 +489,11 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(quoted.path, "dir/my file.txt")
         XCTAssertEqual(quoted.added, 1)
         XCTAssertEqual(quoted.removed, 1)
+
+        // File line splitting must also handle CRLF lines (including blank CRLF lines) and tabs.
+        let crlfFile = DiffParser.parseFileLines("first\r\n\r\n\tthird\r\nfourth")
+        XCTAssertEqual(crlfFile.rawLines, ["first", "", "\tthird", "fourth"])
+        XCTAssertEqual(crlfFile.displayLines, ["first", "", "    third", "fourth"])
     }
 
     func testDiffParserDefaultCollapsedPaths() {
