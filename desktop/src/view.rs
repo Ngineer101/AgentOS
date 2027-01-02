@@ -95,8 +95,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(v) = crate::session::image_viewer(s, &t) {
         root = root.child(v);
     }
+    if let Some(v) = crate::files::image_lightbox(s, &t, &k) {
+        root = root.child(v);
+    }
     if let Some(v) = crate::rich::diagram_viewer(s, &t, &k) {
         root = root.child(v);
+    }
+    if let Some(p) = crate::files::quick_open_layer(s, &t) {
+        root = root.child(p);
     }
     if let Some(p) = crate::palette::layer(s, &t) {
         root = root.child(p);

@@ -147,6 +147,8 @@ pub enum Tag {
     Files(String),
     /// `session.file_read` of this path in this session.
     FileRead { session: String, path: String },
+    /// `session.file_search` of this session (protocol 40); `gen` drops stale replies.
+    FileSearch { session: String, gen: u64 },
     /// `terminal.open`: answered with the new terminal.
     TerminalOpened,
     /// `terminal.attach` to this terminal: its output follows as notifications.
@@ -205,6 +207,9 @@ pub enum ToHost {
     UploadBytes { local_id: u64, name: String, mime: String, data: Vec<u8> },
     /// Fetch an image sent with a prompt; answered by [`FromHost::AttachmentRead`].
     ReadAttachment { session_id: String, attachment_id: String },
+    /// Fetch raw bytes of a session file via chunked `session.file_read_bytes` (protocol 40).
+    /// When `save_to` is `Some(dir)`, writes the file there and returns `SessionFileDownloaded`.
+    ReadSessionFileBytes { session_id: String, path: String, max_bytes: Option<usize>, save_to: Option<PathBuf> },
     /// Fetch a file an agent sent and save it in `dir` (`attachment.read`, a piece at a
     /// time); answered by [`FromHost::DownloadProgress`] as it comes, then
     /// [`FromHost::Downloaded`].
@@ -314,6 +319,10 @@ pub enum FromHost {
     Note(Notification),
     Uploaded { local_id: u64, result: Result<agenthost_proto::Attachment, String> },
     AttachmentRead { attachment_id: String, result: Result<Vec<u8>, String> },
+    /// Raw bytes of a session file read via `session.file_read_bytes`.
+    SessionFileBytes { session_id: String, path: String, result: Result<(String, u64, Vec<u8>), String> },
+    /// A session file fetched and saved to disk for external opening.
+    SessionFileDownloaded { session_id: String, path: String, result: Result<PathBuf, String> },
     /// `done` of a download's `size` bytes are in.
     DownloadProgress { attachment_id: String, done: u64, size: u64 },
     /// Where a download was saved, or why it wasn't.
@@ -1067,6 +1076,22 @@ fn start_inner(socket: PathBuf, check_remote: bool, waker: rune::Waker, shown: c
                                     let result = c.read_attachment(&session_id, &attachment_id).await.map(|(_, data)| data).map_err(|e| format!("{e:#}"));
                                     FromHost::AttachmentRead { attachment_id, result }
                                 }
+                                ToHost::ReadSessionFileBytes { session_id, path, max_bytes, save_to } => {
+                                    let res = read_session_file_bytes(&c, &session_id, &path, max_bytes).await;
+                                    match save_to {
+                                        Some(dir) => {
+                                            let fname = path.rsplit('/').next().unwrap_or(&path).to_string();
+                                            let result = match res {
+                                                Ok((_, _, data)) => tokio::task::spawn_blocking(move || crate::agentfile::save_unique(&dir, &fname, &data).map_err(|e| format!("it could not be saved: {e}")))
+                                                    .await
+                                                    .unwrap_or_else(|e| Err(e.to_string())),
+                                                Err(e) => Err(e),
+                                            };
+                                            FromHost::SessionFileDownloaded { session_id, path, result }
+                                        }
+                                        None => FromHost::SessionFileBytes { session_id, path, result: res },
+                                    }
+                                }
                                 ToHost::Download { session_id, attachment, dir } => {
                                     let id = attachment.attachment_id.clone();
                                     let read = |offset| {
@@ -1163,4 +1188,60 @@ fn start_inner(socket: PathBuf, check_remote: bool, waker: rune::Waker, shown: c
         })
         .expect("bridge thread");
     Bridge { tx, rx }
+}
+
+/// Read raw bytes of a session file via chunked `session.file_read_bytes` (protocol 40).
+async fn read_session_file_bytes(
+    client: &Client,
+    session_id: &str,
+    path: &str,
+    max_bytes: Option<usize>,
+) -> Result<(String, u64, Vec<u8>), String> {
+    use agenthost_proto::{SessionFileBytes, FILE_READ_BINARY_MAX_BYTES, FILE_READ_BYTES_CHUNK};
+    use base64::Engine as _;
+
+    let mut data: Vec<u8> = Vec::new();
+    let mut mime = String::new();
+    let mut total_size = 0u64;
+    let target_limit = max_bytes.map(|m| m as u64).unwrap_or(FILE_READ_BINARY_MAX_BYTES).min(FILE_READ_BINARY_MAX_BYTES);
+
+    loop {
+        let remaining = target_limit.saturating_sub(data.len() as u64);
+        if remaining == 0 && !data.is_empty() {
+            return Ok((mime, total_size, data));
+        }
+        let want = (remaining as usize).clamp(1, FILE_READ_BYTES_CHUNK);
+        let v = client
+            .request(
+                m::SESSION_FILE_READ_BYTES,
+                json!({
+                    "session_id": session_id,
+                    "path": path,
+                    "offset": data.len() as u64,
+                    "max_bytes": want,
+                }),
+            )
+            .await
+            .map_err(|e| e.message)?;
+        let r: SessionFileBytes = serde_json::from_value(v).map_err(|e| format!("the host's answer was not understood: {e}"))?;
+        if mime.is_empty() {
+            mime = r.mime;
+            total_size = r.size;
+        }
+        if r.size > FILE_READ_BINARY_MAX_BYTES && max_bytes.is_none() {
+            return Err(format!("file is larger than {} MB", FILE_READ_BINARY_MAX_BYTES / (1024 * 1024)));
+        }
+        let piece = base64::engine::general_purpose::STANDARD
+            .decode(r.data.as_bytes())
+            .map_err(|_| "the host sent invalid binary data".to_string())?;
+        if piece.is_empty() {
+            return Ok((mime, total_size, data));
+        }
+        data.extend_from_slice(&piece);
+        let goal = total_size.min(target_limit);
+        if data.len() as u64 >= goal {
+            data.truncate(goal as usize);
+            return Ok((mime, total_size, data));
+        }
+    }
 }

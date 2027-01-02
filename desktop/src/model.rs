@@ -1997,6 +1997,8 @@ impl App {
         self.confirm_edit = None;
         self.mem.confirm_delete = None;
         self.viewing_diagram = None;
+        self.browse.quick_open.open = false;
+        self.browse.image_lightbox = None;
     }
 
     /// The open session.
@@ -4911,6 +4913,10 @@ impl App {
                     let r = r.map_err(|e| e.message).and_then(|v| parse(v).ok_or_else(|| "the host's answer made no sense".to_string()));
                     self.file_read(&session, &path, r);
                 }
+                (Tag::FileSearch { session, gen }, r) => {
+                    let r = r.map_err(|e| e.message).and_then(|v| parse(v).ok_or_else(|| "the host's answer made no sense".to_string()));
+                    self.file_search_loaded(&session, gen, r);
+                }
                 (Tag::Terminals, Ok(v)) => self.terminals_listed(parse::<TerminalList>(v).map(|l| l.terminals).unwrap_or_default()),
                 // An older host without terminals: the tab says so when it is opened.
                 (Tag::Terminals, Err(_)) => {}
@@ -5267,6 +5273,8 @@ impl App {
             }
             FromHost::DownloadProgress { attachment_id, done, size } => self.download_progress(&attachment_id, done, size),
             FromHost::Downloaded { attachment_id, result } => self.downloaded(attachment_id, result),
+            FromHost::SessionFileBytes { session_id, path, result } => self.file_bytes_loaded(&session_id, &path, result),
+            FromHost::SessionFileDownloaded { session_id, path, result } => self.file_downloaded(&session_id, &path, result),
             FromHost::Transcribed(r) => {
                 self.mic = Mic::Idle;
                 let send = std::mem::take(&mut self.send_after_dictation);

@@ -133,7 +133,10 @@ pub use usage::*;
 /// `message_pin.changed`), plus upgraded structured agent choices supporting
 /// multi-select, custom "Other", and multi-question cards (`AgentDecision` /
 /// `DecisionAnswerParams`).
-pub const PROTOCOL_VERSION: u32 = 39;
+/// 40: richer file viewer and fast code search — chunked binary file reading
+/// (`session.file_read_bytes`), MIME metadata on `SessionFile`, and fast
+/// workspace content search (`session.file_search`).
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// Oldest client protocol version the host still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;

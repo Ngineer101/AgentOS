@@ -1,6 +1,6 @@
 //! A session's changes and files, against a real repository and worktree.
 
-use agenthost_host::files::{changes_of, list_of, read_of, Source};
+use agenthost_host::files::{changes_of, list_of, read_bytes_of, read_of, search_of, Source};
 use agenthost_proto::jsonrpc::codes;
 use agenthost_proto::*;
 use std::path::Path;
@@ -160,4 +160,141 @@ async fn changes_compare_with_the_remotes_main_branch() {
     let t2 = tempdir();
     let (repo2, wt2) = self::repo(t2.path());
     assert_eq!(changes_of(&repo2, Some(&wt2), "s").await.unwrap().against, None);
+}
+
+#[tokio::test]
+async fn read_bytes_supports_chunking_git_revs_and_path_safety() {
+    use base64::Engine as _;
+
+    let t = tempdir();
+    let (repo, wt) = repo(t.path());
+    let payload: Vec<u8> = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRhello-png".to_vec();
+    std::fs::write(wt.join("logo.png"), &payload).unwrap();
+    git(&wt, &["add", "logo.png"]);
+    git(&wt, &["commit", "-q", "-m", "add png"]);
+
+    // Chunked read from working directory.
+    let dir = || Source::Dir { root: wt.clone(), git: true };
+    let mut got = Vec::new();
+    let mut offset = 0u64;
+    loop {
+        let r = read_bytes_of(dir(), "logo.png", offset, Some(7)).await.unwrap();
+        assert_eq!(r.mime, "image/png");
+        assert_eq!(r.size, payload.len() as u64);
+        let chunk = base64::engine::general_purpose::STANDARD.decode(&r.data).unwrap();
+        if chunk.is_empty() {
+            break;
+        }
+        got.extend_from_slice(&chunk);
+        offset += chunk.len() as u64;
+    }
+    assert_eq!(got, payload);
+
+    // Same file via `session.file_read` carries MIME metadata.
+    let meta_only = read_of(dir(), "logo.png").await.unwrap();
+    assert_eq!(meta_only.text, None);
+    assert_eq!(meta_only.mime.as_deref(), Some("image/png"));
+
+    // Read directly from git revision without a worktree.
+    let rev = read_bytes_of(Source::Rev { repo, rev: "refs/heads/s".into() }, "logo.png", 4, Some(10))
+        .await
+        .unwrap();
+    let rev_chunk = base64::engine::general_purpose::STANDARD.decode(&rev.data).unwrap();
+    assert_eq!(rev_chunk, &payload[4..14]);
+
+    // Path traversal & escaping symlink refused.
+    std::fs::write(t.path().join("outside.png"), b"secret").unwrap();
+    std::os::unix::fs::symlink(t.path().join("outside.png"), wt.join("escape.png")).unwrap();
+    for bad in ["../outside.png", "/etc/passwd", "escape.png", ""] {
+        let err = read_bytes_of(dir(), bad, 0, Some(16)).await.unwrap_err();
+        assert_eq!(err.code, codes::INVALID_PARAMS, "{bad}: {err:?}");
+    }
+    assert_eq!(read_bytes_of(dir(), "missing.png", 0, Some(16)).await.unwrap_err().code, codes::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn search_finds_code_across_git_untracked_rev_and_plain_folders() {
+    let t = tempdir();
+    let (repo, wt) = repo(t.path());
+    std::fs::write(wt.join("src/flags.rs"), "let flag = \"--danger-flag\";\nlet CamelToken = 1;\n").unwrap();
+    std::fs::write(wt.join("untracked.rs"), "fn untracked_hit() { /* CamelToken */ }\n").unwrap();
+    std::fs::write(wt.join("binary.dat"), b"\x00\x01CamelToken\x00binary").unwrap();
+    std::fs::create_dir_all(wt.join("target")).unwrap();
+    std::fs::write(wt.join("target/ignored.rs"), "CamelToken should be ignored\n").unwrap();
+    git(&wt, &["add", "src/flags.rs"]);
+    git(&wt, &["commit", "-q", "-m", "flags"]);
+
+    let dir = || Source::Dir { root: wt.clone(), git: true };
+    let mk = |q: &str| SessionFileSearchParams {
+        session_id: "ses_1".into(),
+        query: q.into(),
+        case_sensitive: false,
+        regex: false,
+        path_filter: None,
+        limit: None,
+    };
+
+    // Case-insensitive search finds tracked + untracked, skips binary + gitignored.
+    let res = search_of(dir(), mk("cameltoken")).await.unwrap();
+    let paths: Vec<&str> = res.matches.iter().map(|m| m.path.as_str()).collect();
+    assert!(paths.contains(&"src/flags.rs"), "{paths:?}");
+    assert!(paths.contains(&"untracked.rs"), "{paths:?}");
+    assert!(!paths.contains(&"binary.dat") && !paths.contains(&"target/ignored.rs"), "{paths:?}");
+    for m in &res.matches {
+        let slice = &m.text[m.match_start as usize..m.match_end as usize];
+        assert!(slice.eq_ignore_ascii_case("cameltoken"), "match span `{slice}` in `{}`", m.text);
+    }
+
+    // Case-sensitive search distinguishes case.
+    let mut cs = mk("cameltoken");
+    cs.case_sensitive = true;
+    assert!(search_of(dir(), cs).await.unwrap().matches.is_empty());
+
+    // Query starting with `--` is treated literally, never as a git grep option.
+    let dash = search_of(dir(), mk("--danger-flag")).await.unwrap();
+    assert_eq!(dash.matches.len(), 1);
+    assert_eq!(dash.matches[0].path, "src/flags.rs");
+
+    // Regex mode + invalid regex error.
+    let mut re = mk(r"fn [a-z_]+\(\)");
+    re.regex = true;
+    let re_res = search_of(dir(), re).await.unwrap();
+    assert!(re_res.matches.iter().any(|m| m.path == "src/a.rs" && m.line == 1));
+    assert!(re_res.matches.iter().any(|m| m.path == "untracked.rs" && m.line == 1));
+
+    let mut bad_re = mk("[unclosed");
+    bad_re.regex = true;
+    assert_eq!(search_of(dir(), bad_re).await.unwrap_err().code, codes::INVALID_PARAMS);
+
+    // Path glob filter (`*.md`) narrows matches cleanly.
+    let mut md_only = mk("Hi");
+    md_only.path_filter = Some("*.md".into());
+    let md_res = search_of(dir(), md_only).await.unwrap();
+    assert_eq!(md_res.matches.len(), 1);
+    assert_eq!(md_res.matches[0].path, "README.md");
+
+    // Limit truncation works.
+    let mut lim = mk("fn ");
+    lim.limit = Some(1);
+    let lim_res = search_of(dir(), lim).await.unwrap();
+    assert_eq!(lim_res.matches.len(), 1);
+    assert!(lim_res.truncated);
+
+    // Archived git revision (`Source::Rev`) searches committed files directly.
+    let rev_res = search_of(Source::Rev { repo, rev: "refs/heads/s".into() }, mk("CamelToken"))
+        .await
+        .unwrap();
+    assert_eq!(rev_res.matches.len(), 1);
+    assert_eq!(rev_res.matches[0].path, "src/flags.rs");
+
+    // Plain non-git directory (`git: false`) searches files and ignores `.git/`.
+    let plain = t.path().join("plain");
+    std::fs::create_dir_all(plain.join(".git")).unwrap();
+    std::fs::write(plain.join(".git/config"), "needle_here\n").unwrap();
+    std::fs::write(plain.join("notes.txt"), "first\n  needle_here is on line 2\n").unwrap();
+    let plain_res = search_of(Source::Dir { root: plain, git: false }, mk("needle_here"))
+        .await
+        .unwrap();
+    assert_eq!(plain_res.matches.len(), 1);
+    assert_eq!((plain_res.matches[0].path.as_str(), plain_res.matches[0].line), ("notes.txt", 2));
 }

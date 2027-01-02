@@ -68,7 +68,7 @@ fn hostname() -> String {
     out.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_default()
 }
 
-fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
+fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let changed = s.drain();
     // A session just opened fills in at once: no sliding its history into place.
     if s.settling(std::time::Instant::now()) {
@@ -79,8 +79,8 @@ fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     // host to keep believing it and to notice within the minute that you have stopped.
     s.tell_presence(rune::last_input(), std::time::Instant::now());
     // A terminal you asked for wins over the composer of the session it opened in.
-    // Not from under the palette: the message box gets the keyboard back when it closes.
-    let prompt = !s.palette.open && s.take_prompt_focus();
+    // Not from under the palette or quick open: the message box gets the keyboard back when it closes.
+    let prompt = !s.palette.open && !s.browse.quick_open.open && s.take_prompt_focus();
     if s.take_terminal_focus() {
         tx.focus("term-view", false);
     } else if prompt {
@@ -123,7 +123,8 @@ fn poll(s: &mut App, _clock: f64, tx: &mut Tx) -> bool {
     if let Some(left) = s.memory_search_if_due(now) {
         tx.wake_after(left);
     }
-    let changed = changed || had != s.toasts.len() || was_searching != s.searching;
+    let files_changed = s.files_poll(clock, now, tx);
+    let changed = changed || files_changed || had != s.toasts.len() || was_searching != s.searching;
     // While recording: the meter and timer move, and a forgotten recording stops.
     // While dictating live, the words so far go to the host as they are spoken.
     if let model::Mic::Recording(r) = &s.mic {

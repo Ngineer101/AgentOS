@@ -131,6 +131,9 @@ pub fn guess_mime(name: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "ico" | "cur" => "image/x-icon",
+        "svg" => "image/svg+xml",
         "heic" => "image/heic",
         "pdf" => "application/pdf",
         "wav" => "audio/wav",
@@ -141,8 +144,10 @@ pub fn guess_mime(name: &str) -> &'static str {
         "json" => "application/json",
         "zip" => "application/zip",
         "csv" => "text/csv",
+        "tsv" => "text/tab-separated-values",
         "html" | "htm" => "text/html",
-        "md" | "markdown" => "text/markdown",
+        "md" | "markdown" | "mdx" => "text/markdown",
+        "mmd" | "mermaid" => "text/vnd.mermaid",
         "txt" | "log" | "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "go" | "java" | "kt"
         | "swift" | "c" | "h" | "cc" | "cpp" | "hpp" | "rb" | "php" | "sh" | "toml" | "yaml"
         | "yml" | "xml" | "sql" | "css" | "scss" | "ini" | "cfg" | "conf" | "env" | "diff"

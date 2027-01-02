@@ -82,6 +82,12 @@ pub const SESSION_CHANGES: &str = "session.changes";
 pub const SESSION_FILES: &str = "session.files";
 /// One file of a session's folder: `SessionFileReadParams`, returns a `SessionFile`.
 pub const SESSION_FILE_READ: &str = "session.file_read";
+/// Chunked binary read of a session file (protocol 40):
+/// `SessionFileReadBytesParams`, returns `SessionFileBytes`.
+pub const SESSION_FILE_READ_BYTES: &str = "session.file_read_bytes";
+/// Fast content search across a session's files (protocol 40):
+/// `SessionFileSearchParams`, returns `SessionFileSearchResult`.
+pub const SESSION_FILE_SEARCH: &str = "session.file_search";
 pub const WORKSPACE_SET_DEFAULT_AGENT: &str = "workspace.set_default_agent";
 
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -450,7 +456,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         | SESSION_UNARCHIVE | SESSION_RESUME | SESSION_HANDOFF | SESSION_RENAME | SESSION_PIN | SESSION_SET_CONFIG | SESSION_SIDE_ASK | SESSION_FORK | SESSION_FORK_PREVIEW | WORKSPACE_SET_DEFAULT_AGENT | EVENTS_SUBSCRIBE
         | EVENTS_UNSUBSCRIBE | UPLOAD_BEGIN | UPLOAD_APPEND | UPLOAD_FINISH | ATTACHMENT_READ | VOICE_DOWNLOAD
         // What the session's agent can already read out in the conversation.
-        | SESSION_CHANGES | SESSION_FILES | SESSION_FILE_READ
+        | SESSION_CHANGES | SESSION_FILES | SESSION_FILE_READ | SESSION_FILE_READ_BYTES | SESSION_FILE_SEARCH
         | VOICE_TRANSCRIBE | VOICE_STREAM_BEGIN | VOICE_STREAM_APPEND | VOICE_STREAM_FINISH
         // Bounded by the project folders, which only an admin sets.
         | PROJECT_BROWSE | PROJECT_CREATE
@@ -586,6 +592,11 @@ mod tests {
             SESSION_FORK_PREVIEW,
             SESSION_EDIT_PREVIEW,
             SESSION_EDIT_PROMPT,
+            SESSION_CHANGES,
+            SESSION_FILES,
+            SESSION_FILE_READ,
+            SESSION_FILE_READ_BYTES,
+            SESSION_FILE_SEARCH,
             SESSION_RENAME,
             SESSION_PIN,
             SESSION_SET_APPROVAL_MODE,

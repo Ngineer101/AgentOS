@@ -1974,7 +1974,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("file-open", |s| {
         changes(s);
         s.open_file("src/net/backoff.rs");
-        s.file_read("ses_1", "src/net/backoff.rs", Ok(agenthost_proto::SessionFile { path: "src/net/backoff.rs".into(), size: 140, text: Some(SAMPLE_FILE.into()), truncated: false }));
+        s.file_read("ses_1", "src/net/backoff.rs", Ok(agenthost_proto::SessionFile { path: "src/net/backoff.rs".into(), size: 140, text: Some(SAMPLE_FILE.into()), truncated: false, mime: Some("text/plain".into()) }));
     }),
     // The terminal stays beside whatever screen is open.
     ("terminal-home", |s| {

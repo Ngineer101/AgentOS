@@ -463,22 +463,22 @@ fn changes_and_files_follow_the_open_session() {
 
     // A file opens in the Files tab: tabs become four-column stops, lines are counted.
     app.open_file("src/net");
-    assert!(app.browse.open.is_none(), "a folder isn't a file to open");
+    assert!(app.browse.open().is_none(), "a folder isn't a file to open");
     app.open_file("src/net/backoff.rs");
     assert_eq!(app.panel_shown(), Some(PanelTab::Files));
-    assert_eq!(app.browse.open.as_ref().map(|f| &f.load), Some(&Load::Loading));
-    app.file_read("ses_1", "src/net/mod.rs", Ok(SessionFile { path: "src/net/mod.rs".into(), size: 1, text: Some("x".into()), truncated: false }));
-    assert_eq!(app.browse.open.as_ref().map(|f| &f.load), Some(&Load::Loading), "an answer for another file is dropped");
-    app.file_read("ses_1", "src/net/backoff.rs", Ok(SessionFile { path: "src/net/backoff.rs".into(), size: 140, text: Some(crate::demo::SAMPLE_FILE.into()), truncated: false }));
-    let open = app.browse.open.as_ref().unwrap();
+    assert_eq!(app.browse.open().map(|f| &f.load), Some(&Load::Loading));
+    app.file_read("ses_1", "src/net/mod.rs", Ok(SessionFile { path: "src/net/mod.rs".into(), size: 1, text: Some("x".into()), truncated: false, mime: None }));
+    assert_eq!(app.browse.open().map(|f| &f.load), Some(&Load::Loading), "an answer for another file is dropped");
+    app.file_read("ses_1", "src/net/backoff.rs", Ok(SessionFile { path: "src/net/backoff.rs".into(), size: 140, text: Some(crate::demo::SAMPLE_FILE.into()), truncated: false, mime: None }));
+    let open = app.browse.open().unwrap();
     assert_eq!((open.lines.len(), open.lang, open.binary), (8, Some("rust"), false));
     let (a, b) = open.lines[4];
     assert_eq!(&open.text[a as usize..b as usize], "    base: Duration,");
     assert!(!open.highlights.is_empty(), "Rust is coloured");
     // A file that isn't text says so instead.
     app.open_file("Cargo.lock");
-    app.file_read("ses_1", "Cargo.lock", Ok(SessionFile { path: "Cargo.lock".into(), size: 2048, text: None, truncated: false }));
-    assert!(app.browse.open.as_ref().unwrap().binary);
+    app.file_read("ses_1", "Cargo.lock", Ok(SessionFile { path: "Cargo.lock".into(), size: 2048, text: None, truncated: false, mime: None }));
+    assert!(app.browse.open().unwrap().binary);
     app.close_file();
 
     // Filtering keeps the folders that lead to a match.
@@ -571,9 +571,9 @@ fn changes_and_files_lay_out() {
         assert!(read(&mut ui, &|s| s.browse.diff.mode() == rune_kit::diff::DiffMode::Split), "{look:?}");
         // From a file's header in the diff to the file itself.
         click(&mut ui, "changes-open-0");
-        assert!(read(&mut ui, &|s| s.panel_shown() == Some(model::PanelTab::Files) && s.browse.open.as_ref().is_some_and(|f| f.path == "src/net/backoff.rs")), "{look:?}");
+        assert!(read(&mut ui, &|s| s.panel_shown() == Some(model::PanelTab::Files) && s.browse.open().is_some_and(|f| f.path == "src/net/backoff.rs")), "{look:?}");
         assert!(ui.find("file-note").is_some(), "{look:?}: it says it is loading");
-        ui.update(|s, _| s.file_read("ses_1", "src/net/backoff.rs", Ok(SessionFile { path: "src/net/backoff.rs".into(), size: 140, text: Some(crate::demo::SAMPLE_FILE.into()), truncated: false })));
+        ui.update(|s, _| s.file_read("ses_1", "src/net/backoff.rs", Ok(SessionFile { path: "src/net/backoff.rs".into(), size: 140, text: Some(crate::demo::SAMPLE_FILE.into()), truncated: false, mime: None })));
         ui.frame(0.016);
         ui.frame(0.016);
         // Line numbers sit left of the code, one line under the other.

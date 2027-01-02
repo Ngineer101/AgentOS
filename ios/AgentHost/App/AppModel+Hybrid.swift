@@ -17,6 +17,7 @@ private struct SessionFileReadWire: Decodable {
     var size: UInt64
     var text: String?
     var truncated: Bool?
+    var mime: String?
 }
 
 /// Cross-device review comments (`review_pin.*`), structured agent choices

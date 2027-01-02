@@ -1,6 +1,7 @@
 //! The desktop's model and bridge against a real host (in process, fake agent).
 
 mod automations;
+mod file_viewer;
 mod handoff;
 mod host_sessions;
 mod hybrid;

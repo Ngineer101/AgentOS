@@ -34,6 +34,8 @@ pub enum Target {
     Settings(Tab),
     /// A new session in this workspace.
     NewIn(String),
+    /// Open a file from the active session's folder.
+    File(String),
 }
 
 #[derive(Clone, Debug)]
@@ -140,6 +142,35 @@ pub fn found(s: &App) -> Vec<Item> {
         return all.into_iter().take(MOST).collect();
     }
     let mut hits: Vec<(i32, usize, Item)> = all.into_iter().enumerate().filter_map(|(i, it)| score(q, &it.title, &format!("{} {}", it.words, it.detail)).map(|sc| (sc, i, it))).collect();
+    // Surface top fuzzy-matched files from the active session when typing a query.
+    if s.files_available() && !s.browse.path_index.is_empty() {
+        let base_idx = hits.len() + 10_000;
+        for (fi, hit) in s.browse.fuzzy_hits(q, 10).into_iter().enumerate() {
+            if let Some(entry) = s.browse.path_index.get(hit.path_idx) {
+                let (dir, name) = match entry.path.rsplit_once('/') {
+                    Some((d, n)) => (d.to_string(), n.to_string()),
+                    None => (String::new(), entry.path.clone()),
+                };
+                let glyph = if crate::files::formats::is_raster_image_path(&entry.path) || entry.path.ends_with(".svg") {
+                    &ic::IMAGE
+                } else {
+                    &ic::DOC
+                };
+                hits.push((
+                    hit.score,
+                    base_idx + fi,
+                    Item {
+                        target: Target::File(entry.path.clone()),
+                        title: name,
+                        detail: dir,
+                        keys: String::new(),
+                        glyph,
+                        words: entry.path.clone(),
+                    },
+                ));
+            }
+        }
+    }
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     hits.into_iter().take(MOST).map(|(_, _, it)| it).collect()
 }
@@ -151,6 +182,8 @@ fn row_key(i: usize) -> String {
 impl App {
     pub fn open_palette(&mut self) {
         self.menu = None;
+        self.browse.quick_open.open = false;
+        self.ensure_files_listed();
         self.palette = Palette { open: true, ..Default::default() };
         self.palette.query.focused = true;
     }
@@ -192,6 +225,10 @@ impl App {
             Target::NewIn(ws) => {
                 self.close_overlays();
                 self.open_new_session_in(&ws);
+            }
+            Target::File(path) => {
+                self.close_overlays();
+                self.open_file(&path);
             }
         }
     }

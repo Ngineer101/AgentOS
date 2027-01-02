@@ -134,7 +134,7 @@
       "session_delta": "session.delta",
       "usage_quota_changed": "usage.quota_changed"
     },
-    "protocol_version": 39,
+    "protocol_version": 40,
     "session_states": {
       "created": "created",
       "ended": "ended",
@@ -545,7 +545,7 @@
       ],
       "host_id": "host_1",
       "os": "linux",
-      "protocol_version": 39,
+      "protocol_version": 40,
       "relay": {
         "configured": true,
         "connected": true,

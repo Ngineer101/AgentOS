@@ -44,6 +44,12 @@ pub enum Cmd {
     ToggleChanges,
     /// Show or hide the open session's files (the right panel's Files tab).
     ToggleFiles,
+    /// Quick Open file picker (`⌘P` / `Ctrl+P`).
+    QuickOpen,
+    /// Search code across the open session's files (`⌥⌘F` / `Ctrl+Alt+F`).
+    SearchFiles,
+    /// Jump to a line number in the open file (`Ctrl+G`).
+    GoToLine,
     ShowFolder,
     /// Rename Session…: the header's title becomes a field.
     RenameSession,
@@ -90,10 +96,13 @@ pub enum Cmd {
 }
 
 /// Every command the palette lists, in the order it shows them with nothing typed.
-pub const ALL: [Cmd; 45] = [
+pub const ALL: [Cmd; 48] = [
     Cmd::NewSession,
     Cmd::QuickTask,
     Cmd::Search,
+    Cmd::QuickOpen,
+    Cmd::SearchFiles,
+    Cmd::GoToLine,
     Cmd::NextApproval,
     Cmd::Approve,
     Cmd::Deny,
@@ -167,6 +176,9 @@ pub fn title(s: &App, cmd: Cmd) -> String {
         Cmd::ToggleBrowser => "Show or Hide the Browser",
         Cmd::ToggleChanges => "Show or Hide Changes",
         Cmd::ToggleFiles => "Show or Hide Files",
+        Cmd::QuickOpen => "Quick Open File…",
+        Cmd::SearchFiles => "Search in Files",
+        Cmd::GoToLine => "Go to Line…",
         Cmd::ShowFolder => if s.look.mac() { "Show Session Folder in Finder" } else { "Open Session Folder" },
         Cmd::RenameSession => "Rename Session",
         Cmd::CopyBranch => "Copy Branch Name",
@@ -226,6 +238,9 @@ pub fn words(cmd: Cmd) -> &'static str {
         Cmd::ToggleBrowser => "web chromium page",
         Cmd::ToggleChanges => "diff git review",
         Cmd::ToggleFiles => "explorer tree folder",
+        Cmd::QuickOpen => "file open jump fuzzy recent path",
+        Cmd::SearchFiles => "grep code find content text workspace",
+        Cmd::GoToLine => "line number jump scroll",
         Cmd::ToggleSide => "btw aside",
         Cmd::TogglePinned => "pinned messages bookmark steps",
         Cmd::HidePanel => "close inspector",
@@ -264,6 +279,9 @@ pub fn glyph(cmd: Cmd) -> &'static rune::Icon {
         Cmd::ForkSession | Cmd::CopyBranch => &ic::BRANCH,
         Cmd::HandoffSession => &ic::HANDOFF,
         Cmd::ShowFolder | Cmd::ToggleFiles => &ic::FOLDER,
+        Cmd::QuickOpen => &ic::DOC,
+        Cmd::SearchFiles => &ic::SEARCH,
+        Cmd::GoToLine => &ic::JUMP,
         Cmd::ScrollTop => &ic::CHEVRON_UP,
         Cmd::ScrollBottom => &ic::CHEVRON_DOWN,
         Cmd::ToggleTerminal | Cmd::NewTab | Cmd::CloseTab => &ic::TERMINAL,
@@ -307,12 +325,14 @@ pub fn available(s: &App, cmd: Cmd) -> bool {
         Cmd::ToggleTerminal => s.terminal_allowed(),
         Cmd::ToggleBrowser => s.browser_allowed(),
         Cmd::ToggleChanges => s.changes_available(),
-        Cmd::ToggleFiles => s.files_available(),
+        Cmd::ToggleFiles | Cmd::QuickOpen | Cmd::SearchFiles => s.files_available(),
+        Cmd::GoToLine => s.files_available() && s.browse.open().is_some_and(|f| f.has_text_lines()),
         Cmd::ToggleSide => session.is_some_and(|x| s.has_side(&x.session_id)),
         Cmd::TogglePinned => session.is_some_and(|x| s.has_message_pins(&x.session_id)),
         Cmd::HidePanel => tab.is_some(),
         Cmd::NewTab => s.terminal_allowed() || s.browser_allowed(),
-        Cmd::CloseTab => matches!(tab, Some(PanelTab::Terminal | PanelTab::Browser)),
+        Cmd::CloseTab => matches!(tab, Some(PanelTab::Terminal | PanelTab::Browser))
+            || (tab == Some(PanelTab::Files) && s.browse.active_tab.is_some()),
         Cmd::Automations | Cmd::NewAutomation => s.host_has_automations(),
         Cmd::Notes | Cmd::NewNote => s.host_has_notes(),
         Cmd::Memory => s.host_has_memory(),
@@ -322,7 +342,7 @@ pub fn available(s: &App, cmd: Cmd) -> bool {
     }
 }
 
-const KEYED: [Cmd; 44] = [
+const KEYED: [Cmd; 47] = [
     Cmd::Archive,
     Cmd::ForkSession,
     Cmd::NewSession,
@@ -336,6 +356,9 @@ const KEYED: [Cmd; 44] = [
     Cmd::PrevSession,
     Cmd::NextSession,
     Cmd::Search,
+    Cmd::QuickOpen,
+    Cmd::SearchFiles,
+    Cmd::GoToLine,
     Cmd::ToggleSidebar,
     Cmd::Settings,
     Cmd::ToggleSide,
@@ -396,6 +419,9 @@ pub fn chord(look: Look, cmd: Cmd) -> Option<String> {
         // Where editors keep source control and the explorer.
         Cmd::ToggleChanges => if mac { "super+shift+g" } else { "ctrl+shift+g" }.into(),
         Cmd::ToggleFiles => if mac { "super+shift+e" } else { "ctrl+shift+e" }.into(),
+        Cmd::QuickOpen => if mac { "super+p" } else { "ctrl+p" }.into(),
+        Cmd::SearchFiles => if mac { "super+alt+f" } else { "ctrl+alt+f" }.into(),
+        Cmd::GoToLine => "ctrl+g".into(),
         // ⌘⌫ would be "delete to the line's start" in the composer; ⌃⌘A is Mail's Archive.
         Cmd::Archive => if mac { "ctrl+super+a" } else { "ctrl+alt+a" }.into(),
         Cmd::ForkSession => if mac { "super+shift+f" } else { "ctrl+shift+f" }.into(),
@@ -451,6 +477,9 @@ pub fn label(look: Look, cmd: Cmd) -> String {
         Cmd::ToggleBrowser => if mac { "⇧⌘B" } else { "Ctrl+Shift+B" },
         Cmd::ToggleChanges => if mac { "⇧⌘G" } else { "Ctrl+Shift+G" },
         Cmd::ToggleFiles => if mac { "⇧⌘E" } else { "Ctrl+Shift+E" },
+        Cmd::QuickOpen => if mac { "⌘P" } else { "Ctrl+P" },
+        Cmd::SearchFiles => if mac { "⌥⌘F" } else { "Ctrl+Alt+F" },
+        Cmd::GoToLine => if mac { "⌃G" } else { "Ctrl+G" },
         Cmd::Archive => if mac { "⌃⌘A" } else { "Ctrl+Alt+A" },
         Cmd::ForkSession => if mac { "⇧⌘F" } else { "Ctrl+Shift+F" },
         Cmd::ShowFolder => if mac { "⌥⌘R" } else { "" },
@@ -507,6 +536,51 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return crate::palette::key(s, ev, tx);
+    }
+    // Quick Open has the keyboard while it is open; its own key closes it.
+    if s.browse.quick_open.open {
+        if matches(look, Cmd::QuickOpen, ev, tx) {
+            s.close_quick_open();
+            return true;
+        }
+        return crate::files::quick_open_key(s, ev, tx);
+    }
+    // Fullscreen file image lightbox takes Escape.
+    if s.browse.image_lightbox.is_some() && ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() {
+        if s.browse.lightbox_zoom.zoomed() {
+            s.browse.lightbox_zoom.fit(tx);
+        } else {
+            s.browse.image_lightbox = None;
+        }
+        return true;
+    }
+    // In-file history navigation (Alt+Left / Alt+Right) when viewing a file tab.
+    if s.panel_shown() == Some(PanelTab::Files)
+        && s.browse.active_tab.is_some()
+        && ev.mods.alt
+        && !ev.mods.ctrl
+        && !ev.mods.logo
+        && !ev.mods.shift
+    {
+        if ev.key == rune::Key::Left && s.browse.can_nav_back() {
+            s.nav_back();
+            return true;
+        }
+        if ev.key == rune::Key::Right && s.browse.can_nav_forward() {
+            s.nav_forward();
+            return true;
+        }
+    }
+    // Escape closes inline Go-to-Line or In-File Find bars before other handlers.
+    if ev.key == rune::Key::Escape && ev.mods == rune::Mods::default() && s.panel_shown() == Some(PanelTab::Files) {
+        if s.browse.open().is_some_and(|f| f.goto_open) {
+            s.close_goto_line();
+            return true;
+        }
+        if s.browse.open().is_some_and(|f| f.find.open) {
+            s.close_file_find();
+            return true;
+        }
     }
     // With the browser's address field holding the keyboard, a browser's tab keys (new,
     // close, reopen, next, a tab by number) are the browser's, as they are from its page.
@@ -577,7 +651,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         // ⌘W stays the window's unless there is a tab to close; F2 and the rest only do
         // something where they can.
-        if matches!(cmd, Cmd::CloseTab | Cmd::NewTab | Cmd::RenameSession | Cmd::PrevMessage | Cmd::NextMessage | Cmd::FocusComposer | Cmd::Model | Cmd::Pin | Cmd::AlwaysAllow) && !available(s, cmd) {
+        if matches!(cmd, Cmd::CloseTab | Cmd::NewTab | Cmd::RenameSession | Cmd::PrevMessage | Cmd::NextMessage | Cmd::FocusComposer | Cmd::Model | Cmd::Pin | Cmd::AlwaysAllow | Cmd::QuickOpen | Cmd::SearchFiles | Cmd::GoToLine) && !available(s, cmd) {
             continue;
         }
         if cmd != Cmd::Send && matches(look, cmd, ev, tx) {
@@ -671,8 +745,33 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
         }
         Cmd::Search => {
-            s.close_overlays();
-            s.open_search();
+            if s.panel_shown() == Some(PanelTab::Files)
+                && !s.search.focused
+                && s.browse.open().is_some_and(|f| f.has_text_lines())
+            {
+                s.open_file_find(tx);
+            } else {
+                s.close_overlays();
+                s.open_search();
+            }
+        }
+        Cmd::QuickOpen => {
+            if s.browse.quick_open.open {
+                s.close_quick_open();
+            } else {
+                s.open_quick_open(tx);
+            }
+        }
+        Cmd::SearchFiles => {
+            if s.files_available() {
+                s.close_overlays();
+                s.open_file_search(tx);
+            }
+        }
+        Cmd::GoToLine => {
+            if s.files_available() && s.browse.open().is_some_and(|f| f.has_text_lines()) {
+                s.open_goto_line(tx);
+            }
         }
         Cmd::ToggleSidebar => s.sidebar_open = !s.sidebar_open,
         // Their own key leaves Settings too, as it does the search field.
@@ -883,6 +982,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                     s.close_browser_tab(&id);
                 }
             }
+            Some(PanelTab::Files) => s.close_active_file_tab(),
             _ => {}
         },
         Cmd::FocusComposer => {
@@ -968,6 +1068,9 @@ pub fn menu_table() -> Vec<(Option<&'static str>, Option<&'static str>, Option<&
         (Some("Toggle Browser"), Some("View"), Some("shift+cmd+b"), |s, tx| run(s, Cmd::ToggleBrowser, tx)),
         (Some("Toggle Changes"), Some("View"), Some("shift+cmd+g"), |s, tx| run(s, Cmd::ToggleChanges, tx)),
         (Some("Toggle Files"), Some("View"), Some("shift+cmd+e"), |s, tx| run(s, Cmd::ToggleFiles, tx)),
+        (Some("Quick Open File…"), Some("View"), Some("cmd+p"), |s, tx| run(s, Cmd::QuickOpen, tx)),
+        (Some("Search in Files"), Some("View"), Some("alt+cmd+f"), |s, tx| run(s, Cmd::SearchFiles, tx)),
+        (Some("Go to Line…"), Some("View"), Some("ctrl+g"), |s, tx| run(s, Cmd::GoToLine, tx)),
         (Some("Find Session"), Some("View"), Some("cmd+f"), |s, tx| run(s, Cmd::Search, tx)),
         (None, Some("View"), None, noop),
         (Some("Scroll to Top"), Some("View"), Some("cmd+up"), |s, tx| run(s, Cmd::ScrollTop, tx)),

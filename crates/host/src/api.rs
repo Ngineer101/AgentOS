@@ -549,6 +549,8 @@ impl Conn {
                 to_value(crate::files::list(&h.ctx, &r.session_id).await?)
             }
             m::SESSION_FILE_READ => to_value(crate::files::read(&h.ctx, params(p)?).await?),
+            m::SESSION_FILE_READ_BYTES => to_value(crate::files::read_bytes(&h.ctx, params(p)?).await?),
+            m::SESSION_FILE_SEARCH => to_value(crate::files::search(&h.ctx, params(p)?).await?),
             m::SESSION_PIN => {
                 let r: agenthost_proto::SessionPinParams = params(p)?;
                 to_value(h.sessions.set_pinned(&r.session_id, r.pinned)?)
