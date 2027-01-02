@@ -8,7 +8,7 @@ use crate::commands::{label as keys, run, Cmd};
 use crate::icons as ic;
 use crate::look::{Btn, Theme, MEDIUM};
 use crate::model::{App, Screen};
-use crate::view::{now_ms, pr_color, unread_glyph, when_label};
+use crate::view::{now_ms, when_label};
 use agenthost_proto::methods as m;
 use agenthost_proto::*;
 use rune::color::hex;
@@ -357,7 +357,7 @@ fn need_row(s: &App, t: &Theme, n: Need, now: i64) -> El {
             (
                 format!("need-approval-{}", a.approval_id),
                 a.session_id.clone(),
-                row().size(14.0, 14.0).center().child(t.dot(t.warn, if mac { 8.0 } else { 9.0 })),
+                row().size(14.0, 14.0).center().child(t.dot(status_warn(t), if mac { 8.0 } else { 9.0 })),
                 sess.map(|x| s.session_title(x)).unwrap_or_else(|| "A session".into()),
                 sub,
                 when,
@@ -374,7 +374,7 @@ fn need_row(s: &App, t: &Theme, n: Need, now: i64) -> El {
             (
                 format!("need-decision-{}", d.decision_id),
                 d.session_id.clone(),
-                row().size(14.0, 14.0).center().child(t.dot(t.accent, if mac { 8.0 } else { 9.0 })),
+                row().size(14.0, 14.0).center().child(t.dot(status_info(t), if mac { 8.0 } else { 9.0 })),
                 sess.map(|x| s.session_title(x)).unwrap_or_else(|| "A session".into()),
                 sub,
                 when,
@@ -383,7 +383,7 @@ fn need_row(s: &App, t: &Theme, n: Need, now: i64) -> El {
         Need::Unread(x) => (
             format!("need-unread-{}", x.session_id),
             x.session_id.clone(),
-            unread_glyph(t),
+            row().size(14.0, 14.0).center().child(t.dot(status_pr_open(t), if mac { 8.0 } else { 9.0 })),
             s.session_title(x),
             format!("Your turn: the agent replied · {}", place_and_pr(s, x)),
             when_label(x.updated_at, now, s.look),
@@ -391,7 +391,7 @@ fn need_row(s: &App, t: &Theme, n: Need, now: i64) -> El {
         Need::OpenPr(x, pr) => (
             format!("need-pr-{}", x.session_id),
             x.session_id.clone(),
-            row().size(14.0, 14.0).center().child(icon(&ic::PULL_REQUEST, 13.0).color(pr_color(t, pr.state))),
+            row().size(14.0, 14.0).center().child(icon(&ic::PULL_REQUEST, 13.0).color(status_pr_open(t))),
             s.session_title(x),
             format!("Pull request #{} is open · {}", pr.number, place(s, x)),
             when_label(x.updated_at, now, s.look),
@@ -488,15 +488,74 @@ fn numbers(s: &App, t: &Theme) -> El {
     col().key("home-numbers").w_full().gap(10.0).child(head).child(tiles)
 }
 
-/// Calmer emerald-teal green for the Home stat tiles (less neon than `t.ok`, which stays
-/// crisp for small icons like the open-PR glyph in "Needs you").
-fn stat_green(t: &Theme) -> Color {
-    hex("#38a883").unwrap_or(t.ok)
+// ---- Monochrome Home palette + muted status hints -----------------------------------------
+// Data visualizations, bars, pills, and deltas stay achromatic; only live, failed, and
+// actionable "Needs you" indicators keep a quiet desaturated semantic cue.
+
+fn mono(a: f32) -> Color {
+    Color::WHITE.alpha(a)
 }
 
-/// Slightly lighter sage-emerald for pill and delta text on dark tile surfaces.
-fn stat_green_text(t: &Theme) -> Color {
-    hex("#63c2a2").unwrap_or(t.ok)
+fn pill_fg() -> Color {
+    mono(0.78)
+}
+
+fn pill_bg() -> Color {
+    mono(0.08)
+}
+
+fn delta_fg() -> Color {
+    mono(0.64)
+}
+
+fn delta_bg() -> Color {
+    mono(0.07)
+}
+
+fn bar_primary() -> Color {
+    mono(0.72)
+}
+
+fn bar_secondary() -> Color {
+    mono(0.34)
+}
+
+fn bar_tertiary() -> Color {
+    mono(0.18)
+}
+
+fn agent_palette() -> [Color; 4] {
+    [mono(0.82), mono(0.42), mono(0.60), mono(0.28)]
+}
+
+/// Muted emerald for the "live" dot and live segment in Sessions.
+fn status_live(t: &Theme) -> Color {
+    hex("#52b788").unwrap_or(t.ok)
+}
+
+/// Muted sage for open-PR and unread status indicators in "Needs you".
+fn status_pr_open(t: &Theme) -> Color {
+    hex("#5eb07d").unwrap_or(t.ok)
+}
+
+/// Muted brick-coral for the failed segment in the Sessions bar.
+fn status_danger_bar(t: &Theme) -> Color {
+    hex("#c95b54").unwrap_or(t.danger)
+}
+
+/// Readable muted coral for the "N failed" label.
+fn status_danger_text(t: &Theme) -> Color {
+    hex("#d9736c").unwrap_or(t.danger)
+}
+
+/// Muted amber for pending-approval dots in "Needs you".
+fn status_warn(t: &Theme) -> Color {
+    hex("#d49b4b").unwrap_or(t.warn)
+}
+
+/// Muted steel-blue for pending-decision dots in "Needs you".
+fn status_info(t: &Theme) -> Color {
+    hex("#6c9fd8").unwrap_or(t.accent)
 }
 
 /// Base shell for a top KPI tile.
@@ -573,11 +632,10 @@ fn sessions_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, befor
     let ended = st.map(|x| x.sessions_ended).unwrap_or(0);
     let failed = st.map(|x| x.sessions_failed).unwrap_or(0);
 
-    let green = stat_green(t);
-    let green_text = stat_green_text(t);
+    let live_dot = status_live(t);
     let mut head = row().w_full().gap(6.0).center_y().justify_between().child(t.small("Sessions"));
     if live > 0 {
-        head = head.child(badge_pill(format!("{live} live"), green_text, green.alpha(0.14), Some(green)));
+        head = head.child(badge_pill(format!("{live} live"), mono(0.82), mono(0.075), Some(live_dot)));
     }
 
     let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
@@ -587,10 +645,10 @@ fn sessions_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, befor
             std::cmp::Ordering::Less => (format!("↓ {}", b.sessions - n.sessions), format!("Down {} from {than} ({})", b.sessions - n.sessions, b.sessions)),
             std::cmp::Ordering::Equal => ("=".into(), format!("Same as {than} ({})", b.sessions)),
         };
-        hero = hero.child(delta_chip(chip, t.text2, Color::WHITE.alpha(0.07), tip));
+        hero = hero.child(delta_chip(chip, delta_fg(), delta_bg(), tip));
     }
 
-    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(ended, t.accent), (live, green), (failed, t.danger)]));
+    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(ended, bar_primary()), (live, live_dot), (failed, status_danger_bar(t))]));
     let sub = if st.is_none() {
         t.small("Counting…")
     } else if ended + live + failed == 0 {
@@ -601,7 +659,7 @@ fn sessions_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, befor
             .center_y()
             .child(t.small(format!("{ended} ended")))
             .child(t.faint("·"))
-            .child(text(format!("{failed} failed")).font(t.font_small()).color(t.danger))
+            .child(text(format!("{failed} failed")).font(TextStyle::new(t.fs_small, MEDIUM)).color(status_danger_text(t)))
     } else {
         t.small(format!("{ended} ended · 0 failed"))
     };
@@ -644,27 +702,28 @@ fn prs_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, before: Op
         } else {
             format!("{merged} of {known} pull {} merged", plural(known, "request", "requests"))
         };
-        head = head.child(badge_pill(format!("{p}% merged"), t.accent_text, t.accent.alpha(0.16), None).help(pill_tip));
+        head = head.child(badge_pill(format!("{p}% merged"), pill_fg(), pill_bg(), None).help(pill_tip));
     }
 
     let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
     if let (Some(n), Some(b)) = (now, before) {
         if n.pull_requests != b.pull_requests {
-            let (chip, fg, bg, tip) = if n.pull_requests > b.pull_requests {
+            let (chip, tip) = if n.pull_requests > b.pull_requests {
                 let d = n.pull_requests - b.pull_requests;
-                (format!("↑ {d}"), t.accent_text, t.accent.alpha(0.16), format!("Up {d} from {than} ({})", b.pull_requests))
+                (format!("↑ {d}"), format!("Up {d} from {than} ({})", b.pull_requests))
             } else {
                 let d = b.pull_requests - n.pull_requests;
-                (format!("↓ {d}"), t.text2, Color::WHITE.alpha(0.07), format!("Down {d} from {than} ({})", b.pull_requests))
+                (format!("↓ {d}"), format!("Down {d} from {than} ({})", b.pull_requests))
             };
-            hero = hero.child(delta_chip(chip, fg, bg, tip));
+            hero = hero.child(delta_chip(chip, delta_fg(), delta_bg(), tip));
         }
     }
 
-    let green = stat_green(t);
-    let closed_ink = Color::WHITE.alpha(0.32);
-    let unknown_ink = Color::WHITE.alpha(0.18);
-    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(merged, t.accent), (open, green), (closed, closed_ink), (unknown, unknown_ink)]));
+    let merged_ink = bar_primary();
+    let open_ink = bar_secondary();
+    let closed_ink = mono(0.20);
+    let unknown_ink = mono(0.12);
+    let mut foot = col().w_full().gap(6.0).child(segmented_bar(&[(merged, merged_ink), (open, open_ink), (closed, closed_ink), (unknown, unknown_ink)]));
     let legend = if st.is_none() {
         t.small("Counting…")
     } else if total == 0 {
@@ -672,10 +731,10 @@ fn prs_tile(t: &Theme, st: Option<&Stats>, now: Option<&StatsPeriod>, before: Op
     } else {
         let mut r = row().w_full().gap(10.0).center_y().flex_wrap();
         if merged > 0 {
-            r = r.child(dot_item(t, t.accent, merged.to_string(), None));
+            r = r.child(dot_item(t, merged_ink, merged.to_string(), None));
         }
         if open > 0 {
-            r = r.child(dot_item(t, green, format!("{open} open"), None));
+            r = r.child(dot_item(t, open_ink, format!("{open} open"), None));
         }
         if closed > 0 {
             r = r.child(dot_item(t, closed_ink, closed.to_string(), None));
@@ -707,14 +766,14 @@ fn agent_time_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPe
 
     let mut head = row().w_full().gap(6.0).center_y().justify_between().child(t.small("Agent time"));
     if let (Some(a), Some(b)) = (worked_ms, prev_worked_ms) {
-        let (chip, fg, bg, tip) = if (a - b).abs() < 1000 {
-            ("=".into(), t.text2, Color::WHITE.alpha(0.07), format!("Same as {than} ({})", span(b)))
+        let (chip, tip) = if (a - b).abs() < 1000 {
+            ("=".into(), format!("Same as {than} ({})", span(b)))
         } else if a > b {
-            (format!("↑ {}", span(a - b)), t.accent_text, t.accent.alpha(0.16), format!("Up {} from {than} ({})", span(a - b), span(b)))
+            (format!("↑ {}", span(a - b)), format!("Up {} from {than} ({})", span(a - b), span(b)))
         } else {
-            (format!("↓ {}", span(b - a)), t.text2, Color::WHITE.alpha(0.07), format!("Down {} from {than} ({})", span(b - a), span(b)))
+            (format!("↓ {}", span(b - a)), format!("Down {} from {than} ({})", span(b - a), span(b)))
         };
-        head = head.child(delta_chip(chip, fg, bg, tip));
+        head = head.child(delta_chip(chip, delta_fg(), delta_bg(), tip));
     }
 
     let hero = row().w_full().center_y().child(hero_value(t, val.clone()));
@@ -730,12 +789,12 @@ fn agent_time_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPe
         foot = foot.child(left);
         if let Some(prev) = prev_avg {
             if (avg_ms - prev).abs() >= 1000 {
-                let (d, color, tip) = if avg_ms < prev {
-                    (format!("↓ {}", span(prev - avg_ms)), stat_green_text(t), format!("Average turn {} faster than {than} ({})", span(prev - avg_ms), span(prev)))
+                let (d, tip) = if avg_ms < prev {
+                    (format!("↓ {}", span(prev - avg_ms)), format!("Average turn {} faster than {than} ({})", span(prev - avg_ms), span(prev)))
                 } else {
-                    (format!("↑ {}", span(avg_ms - prev)), t.warn, format!("Average turn {} slower than {than} ({})", span(avg_ms - prev), span(prev)))
+                    (format!("↑ {}", span(avg_ms - prev)), format!("Average turn {} slower than {than} ({})", span(avg_ms - prev), span(prev)))
                 };
-                foot = foot.child(text(d).font(TextStyle::new(t.fs_small, MEDIUM)).color(color).help(tip));
+                foot = foot.child(text(d).font(TextStyle::new(t.fs_small, MEDIUM)).color(delta_fg()).help(tip));
             }
         }
     } else {
@@ -761,32 +820,31 @@ fn waited_tile(t: &Theme, now: Option<&StatsPeriod>, before: Option<&StatsPeriod
         head = head.child(t.faint(format!("{answered} {word}")));
     }
 
-    let green = stat_green(t);
-    let green_text = stat_green_text(t);
     let mut hero = row().w_full().gap(8.0).center_y().child(hero_value(t, val.clone()));
     if let (Some(a), Some(b)) = (avg, prev) {
-        let (chip, fg, bg, tip) = if (a - b).abs() < 1000 {
-            ("=".into(), t.text2, Color::WHITE.alpha(0.07), format!("Same as {than} ({})", span(b)))
+        let (chip, tip) = if (a - b).abs() < 1000 {
+            ("=".into(), format!("Same as {than} ({})", span(b)))
         } else if a < b {
-            (format!("↓ {}", span(b - a)), green_text, green.alpha(0.14), format!("{} faster than {than} ({})", span(b - a), span(b)))
+            (format!("↓ {}", span(b - a)), format!("{} faster than {than} ({})", span(b - a), span(b)))
         } else {
-            (format!("↑ {}", span(a - b)), t.warn, t.warn.alpha(0.15), format!("{} slower than {than} ({})", span(a - b), span(b)))
+            (format!("↑ {}", span(a - b)), format!("{} slower than {than} ({})", span(a - b), span(b)))
         };
-        hero = hero.child(delta_chip(chip, fg, bg, tip));
+        hero = hero.child(delta_chip(chip, delta_fg(), delta_bg(), tip));
     }
 
-    // 5-step response speed gauge: faster waits light fewer calm green bars, slower waits rise into amber.
-    let (lit, gauge_color) = match avg {
-        None => (0usize, green),
-        Some(ms) if ms < 10_000 => (1, green),
-        Some(ms) if ms < 30_000 => (2, green),
-        Some(ms) if ms < 90_000 => (3, t.accent),
-        Some(ms) if ms < 300_000 => (4, t.warn),
-        Some(_) => (5, t.warn),
+    // 5-step response speed gauge: faster waits light fewer bars, slower waits light more.
+    let lit = match avg {
+        None => 0usize,
+        Some(ms) if ms < 10_000 => 1,
+        Some(ms) if ms < 30_000 => 2,
+        Some(ms) if ms < 90_000 => 3,
+        Some(ms) if ms < 300_000 => 4,
+        Some(_) => 5,
     };
+    let gauge_lit = mono(0.74);
     let mut gauge = row().w_full().h(5.0).gap(3.0);
     for i in 0..5 {
-        gauge = gauge.child(el().grow(1.0).h_full().radius(3.0).fill(if i < lit { gauge_color } else { Color::WHITE.alpha(0.09) }));
+        gauge = gauge.child(el().grow(1.0).h_full().radius(3.0).fill(if i < lit { gauge_lit } else { Color::WHITE.alpha(0.09) }));
     }
     let foot_label = if now.is_none() {
         "Counting…"
@@ -811,7 +869,7 @@ fn plural(n: u32, one: &'static str, many: &'static str) -> &'static str {
     if n == 1 { one } else { many }
 }
 
-fn flow_cell(t: &Theme, key: &str, title: &str, value: String, value_color: Color, sub: String, tip: String, divider: bool) -> El {
+fn flow_cell(t: &Theme, key: &str, title: &str, value: String, sub: String, tip: String, divider: bool) -> El {
     let mut cell = col()
         .key(format!("home-flow-{key}"))
         .grow(1.0)
@@ -829,7 +887,7 @@ fn flow_cell(t: &Theme, key: &str, title: &str, value: String, value_color: Colo
                 .center_y()
                 .justify_between()
                 .child(t.small(title))
-                .child(text(value).font(TextStyle::new(15.0, 600.0).lh(18.0)).color(value_color)),
+                .child(text(value).font(TextStyle::new(15.0, 600.0).lh(18.0)).color(t.text)),
         )
         .child(t.small(sub).truncate());
     if divider {
@@ -840,7 +898,6 @@ fn flow_cell(t: &Theme, key: &str, title: &str, value: String, value_color: Colo
 
 fn flow_strip(s: &App, t: &Theme) -> El {
     let st = s.stats.as_ref();
-    let green_text = stat_green_text(t);
 
     // 1. Parallelism
     let (par_val, par_sub) = match st {
@@ -861,11 +918,10 @@ fn flow_strip(s: &App, t: &Theme) -> El {
     let par_tip = "How much agent work overlapped: total agent time divided by active wall-clock time.".to_string();
 
     // 2. Autonomy
-    let (auto_val, auto_color, auto_sub) = match st {
-        None => ("–".into(), t.text, "Counting…".into()),
+    let (auto_val, auto_sub) = match st {
+        None => ("–".into(), "Counting…".into()),
         Some(x) => match x.autonomy_pct() {
             Some(pct) => {
-                let color = if pct >= 85 { green_text } else { t.warn };
                 let sub = if x.now.approvals_asked == 0 {
                     "No approvals needed".into()
                 } else if let Some(tpa) = x.turns_per_approval() {
@@ -873,11 +929,10 @@ fn flow_strip(s: &App, t: &Theme) -> El {
                 } else {
                     format!("{} tool {}", x.tool_calls, plural(x.tool_calls, "call", "calls"))
                 };
-                (format!("{pct}%"), color, sub)
+                (format!("{pct}%"), sub)
             }
             None => (
                 "–".into(),
-                t.text,
                 if x.now.turns > 0 && x.now.approvals_asked == 0 {
                     "No approvals needed".into()
                 } else if let Some(tpa) = x.turns_per_approval() {
@@ -929,10 +984,10 @@ fn flow_strip(s: &App, t: &Theme) -> El {
         .clip_rounded(radius)
         .flex_wrap()
         .items_stretch()
-        .child(flow_cell(t, "parallel", "Parallelism", par_val, t.text, par_sub, par_tip, true))
-        .child(flow_cell(t, "autonomy", "Autonomy", auto_val, auto_color, auto_sub, auto_tip, true))
-        .child(flow_cell(t, "remote", "Remote", remote_val, t.text, remote_sub, remote_tip, true))
-        .child(flow_cell(t, "off-hours", "Off-hours", off_val, t.text, off_sub, off_tip, false))
+        .child(flow_cell(t, "parallel", "Parallelism", par_val, par_sub, par_tip, true))
+        .child(flow_cell(t, "autonomy", "Autonomy", auto_val, auto_sub, auto_tip, true))
+        .child(flow_cell(t, "remote", "Remote", remote_val, remote_sub, remote_tip, true))
+        .child(flow_cell(t, "off-hours", "Off-hours", off_val, off_sub, off_tip, false))
 }
 
 // ---- Sessions per day, by agent, approvals ------------------------------------------------
@@ -959,8 +1014,8 @@ fn chart(s: &App, t: &Theme) -> El {
                 row()
                     .gap(10.0)
                     .center_y()
-                    .child(row().gap(4.0).center_y().child(el().size(7.0, 7.0).radius(2.0).fill(t.accent.alpha(0.32))).child(t.faint("Prior 7d")))
-                    .child(row().gap(4.0).center_y().child(el().size(7.0, 7.0).radius(2.0).fill(t.accent)).child(t.small("Last 7d"))),
+                    .child(row().gap(4.0).center_y().child(el().size(7.0, 7.0).radius(2.0).fill(mono(0.22))).child(t.faint("Prior 7d")))
+                    .child(row().gap(4.0).center_y().child(el().size(7.0, 7.0).radius(2.0).fill(mono(0.78))).child(t.small("Last 7d"))),
             )
     } else {
         card_head(t, "Sessions per day", format!("last {CHART_DAYS} days"))
@@ -1009,13 +1064,13 @@ fn chart(s: &App, t: &Theme) -> El {
         bar = if v == 0 {
             bar.fill(Color::WHITE.alpha(if in_window { 0.18 } else { 0.09 }))
         } else if is_today {
-            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent.alpha(0.68)).border_sides([1.0, 1.0, 0.0, 1.0], t.accent_text)
+            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(mono(0.38)).border_sides([1.0, 1.0, 0.0, 1.0], mono(0.82))
         } else if !in_window {
-            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent.alpha(if Some(i) == tallest { 0.36 } else { 0.28 }))
+            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(mono(if Some(i) == tallest { 0.24 } else { 0.16 }))
         } else if Some(i) == active_tallest {
-            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent_text)
+            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(mono(0.86))
         } else {
-            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(t.accent)
+            bar.corners([4.0, 4.0, 0.0, 0.0]).fill(mono(0.54))
         };
         let mut one = col()
             .key(format!("home-bar-{i}"))
@@ -1048,9 +1103,7 @@ fn by_agent(s: &App, t: &Theme) -> El {
         return c.child(t.small(if s.stats.is_some() { "No sessions in this period" } else { "Counting…" }));
     }
     let most = agents.iter().map(|a| a.sessions).max().unwrap_or(1).max(1);
-    let soft_blue = if t.mac() { t.accent.alpha(0.58) } else { t.accent_text };
-    let green = stat_green(t);
-    let palette = [t.accent, green, soft_blue, green.alpha(0.55)];
+    let palette = agent_palette();
     for (idx, a) in agents.iter().enumerate() {
         let color = palette[idx % palette.len()];
         let avg = if a.turns > 0 { span(a.turn_ms / a.turns as i64) } else { "–".into() };
@@ -1112,9 +1165,7 @@ fn approvals(s: &App, t: &Theme) -> El {
             if unanswered > 0 {
                 parts.push(format!("{unanswered} unanswered"));
             }
-            let green = stat_green(t);
-            let (fg, bg) = if pct >= 85 { (stat_green_text(t), green.alpha(0.14)) } else { (t.warn, t.warn.alpha(0.15)) };
-            head = head.child(badge_pill(format!("{pct}% ok"), fg, bg, None).help(parts.join(" · ")));
+            head = head.child(badge_pill(format!("{pct}% ok"), pill_fg(), pill_bg(), None).help(parts.join(" · ")));
         }
     }
     let c = card(t).key("home-approvals").grow(1.15).min_w(220.0).w(220.0).padding(15.0).gap(10.0).child(head);
@@ -1147,7 +1198,7 @@ fn approvals(s: &App, t: &Theme) -> El {
             .radius(6.0)
             .clip_rounded(6.0)
             .help(format!("{}: {} request{}", a.label, a.count, if a.count == 1 { "" } else { "s" }))
-            .child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(frac).radius(6.0).fill(t.accent.alpha(0.14)))
+            .child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(frac).radius(6.0).fill(mono(0.085)))
             .child(label_row)
             .child(text(a.count.to_string()).font(TextStyle::new(t.fs_small, 600.0)).color(t.text));
         list = list.child(bar_row);
@@ -1182,12 +1233,9 @@ fn by_project(s: &App, t: &Theme) -> El {
         return c.child(t.small(if s.stats.is_some() { "No projects in this period" } else { "Counting…" }));
     }
     let most = projects.iter().map(|p| p.sessions).max().unwrap_or(1).max(1);
-    let soft_blue = if t.mac() { t.accent.alpha(0.58) } else { t.accent_text };
-    let green = stat_green(t);
-    let palette = [t.accent, green, soft_blue, green.alpha(0.55)];
     let mut rows = col().w_full().gap(10.0);
-    for (idx, p) in projects.iter().take(5).enumerate() {
-        let color = if p.scratch { Color::WHITE.alpha(0.34) } else { palette[idx % palette.len()] };
+    for p in projects.iter().take(5) {
+        let color = if p.scratch { mono(0.28) } else { mono(0.60) };
         let frac = (p.sessions as f32 / most as f32).clamp(0.0, 1.0);
         let mut track = row().grow(1.0).min_w(48.0).h(6.0).radius(3.0).fill(Color::WHITE.alpha(0.07));
         if p.sessions > 0 {
@@ -1255,9 +1303,9 @@ fn tokens_card(s: &App, t: &Theme) -> El {
     let st = s.stats.as_ref();
     let tok = st.map(|x| &x.tokens);
     let total = tok.map(TokenStats::total).unwrap_or(0);
-    let green = stat_green(t);
-    let green_text = stat_green_text(t);
-    let soft_blue = if t.mac() { t.accent.alpha(0.58) } else { t.accent_text };
+    let cached_ink = bar_primary();
+    let in_ink = mono(0.36);
+    let out_ink = bar_tertiary();
 
     let mut left_head = row().gap(8.0).center_y().child(t.strong("Tokens"));
     if total > 0 {
@@ -1267,7 +1315,7 @@ fn tokens_card(s: &App, t: &Theme) -> El {
     let mut right_head = row().gap(6.0).center_y();
     if let Some(pct) = tok.and_then(TokenStats::cache_hit_pct) {
         right_head = right_head.child(
-            badge_pill(format!("{pct}% cached"), green_text, green.alpha(0.14), None)
+            badge_pill(format!("{pct}% cached"), pill_fg(), pill_bg(), None)
                 .help(format!("{} of {} input tokens served from prompt cache", compact_tokens(tok.map_or(0, |x| x.cached)), compact_tokens(tok.map_or(0, |x| x.cached + x.input)))),
         );
     }
@@ -1275,7 +1323,7 @@ fn tokens_card(s: &App, t: &Theme) -> El {
         right_head = right_head.child(
             text("Details →")
                 .font(TextStyle::new(11.0, MEDIUM))
-                .color(t.accent_text),
+                .color(mono(0.66)),
         );
     }
     head = head.child(right_head);
@@ -1309,21 +1357,21 @@ fn tokens_card(s: &App, t: &Theme) -> El {
     let (w_cached, w_in, w_out) = token_bar_weights(st.tokens.cached, st.tokens.input, st.tokens.output);
     let mut legend = row().w_full().gap(14.0).center_y().flex_wrap();
     if st.tokens.cached > 0 {
-        legend = legend.child(dot_item(t, green, format!("{} cached", compact_tokens(st.tokens.cached)), None));
+        legend = legend.child(dot_item(t, cached_ink, format!("{} cached", compact_tokens(st.tokens.cached)), None));
     }
     if st.tokens.input > 0 {
-        legend = legend.child(dot_item(t, t.accent, format!("{} in", compact_tokens(st.tokens.input)), None));
+        legend = legend.child(dot_item(t, in_ink, format!("{} in", compact_tokens(st.tokens.input)), None));
     }
     if st.tokens.output > 0 {
-        legend = legend.child(dot_item(t, soft_blue, format!("{} out", compact_tokens(st.tokens.output)), None));
+        legend = legend.child(dot_item(t, out_ink, format!("{} out", compact_tokens(st.tokens.output)), None));
     }
     let bar_block = col()
         .w_full()
         .gap(6.0)
-        .child(segmented_bar(&[(w_cached, green), (w_in, t.accent), (w_out, soft_blue)]))
+        .child(segmented_bar(&[(w_cached, cached_ink), (w_in, in_ink), (w_out, out_ink)]))
         .child(legend);
 
-    let palette = [t.accent, green, soft_blue, green.alpha(0.55)];
+    let palette = agent_palette();
     let mut per_agent = col().w_full().gap(6.0).pt(8.0).border_sides([1.0, 0.0, 0.0, 0.0], Color::WHITE.alpha(0.065));
     let mut any_agent = false;
     for (idx, a) in st.agents.iter().enumerate() {

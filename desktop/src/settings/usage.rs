@@ -12,29 +12,53 @@ use rune::{col, el, icon, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use super::{filter_field, footnote, form_row, local_only, popup_button, sub_text, title_block, toolbar};
 
 // ---------------------------------------------------------------------------
-// Palette tokens matching Home & approved v2 nano mockups
+// Monochrome palette + minimal muted status hints (matches Home)
 // ---------------------------------------------------------------------------
 
-fn col_cached(t: &Theme) -> Color {
-    hex("#38a883").unwrap_or(t.ok)
+fn mono(a: f32) -> Color {
+    Color::WHITE.alpha(a)
 }
-fn col_cached_text(t: &Theme) -> Color {
-    hex("#63c2a2").unwrap_or(t.ok)
+
+fn pill_fg() -> Color {
+    mono(0.78)
 }
-fn col_write(t: &Theme) -> Color {
-    hex("#d9922b").unwrap_or(t.warn)
+
+fn pill_bg() -> Color {
+    mono(0.08)
 }
-fn col_write_text(t: &Theme) -> Color {
-    hex("#f0b356").unwrap_or(t.warn)
+
+// 5-step monochrome luminance ramp for token & startup context breakdowns.
+fn step_1() -> Color {
+    mono(0.78)
 }
-fn col_output(t: &Theme) -> Color {
-    hex("#78aeed").unwrap_or(t.accent_text)
+fn step_2() -> Color {
+    mono(0.54)
 }
-fn col_thought(t: &Theme) -> Color {
-    hex("#a77bf3").unwrap_or(t.accent)
+fn step_3() -> Color {
+    mono(0.38)
 }
-fn col_thought_text(t: &Theme) -> Color {
-    hex("#c19ff8").unwrap_or(t.accent_text)
+fn step_4() -> Color {
+    mono(0.26)
+}
+fn step_5() -> Color {
+    mono(0.16)
+}
+
+/// Muted brick-coral for cache-bust bars and danger status dots.
+fn status_danger_bar(t: &Theme) -> Color {
+    hex("#c95b54").unwrap_or(t.danger)
+}
+/// Readable muted coral for cache-bust and error labels.
+fn status_danger_text(t: &Theme) -> Color {
+    hex("#d9736c").unwrap_or(t.danger)
+}
+/// Muted amber for compaction bars and subtle MCP alert chrome.
+fn status_warn_bar(t: &Theme) -> Color {
+    hex("#c98e3e").unwrap_or(t.warn)
+}
+/// Readable muted amber for MCP bloat, alert counts, and compaction labels.
+fn status_warn_text(t: &Theme) -> Color {
+    hex("#d49b4b").unwrap_or(t.warn)
 }
 
 fn usage_card(t: &Theme) -> El {
@@ -57,6 +81,18 @@ fn pill(label: impl Into<String>, fg: Color, bg: Color) -> El {
         .center_y()
         .radius(999.0)
         .fill(bg)
+        .child(text(label.into()).font(TextStyle::new(11.0, MEDIUM).lh(14.0)).color(fg))
+}
+
+fn pill_dot(label: impl Into<String>, fg: Color, bg: Color, dot: Color) -> El {
+    row()
+        .px(7.0)
+        .py(2.0)
+        .gap(5.0)
+        .center_y()
+        .radius(999.0)
+        .fill(bg)
+        .child(el().size(5.5, 5.5).radius(2.75).fill(dot))
         .child(text(label.into()).font(TextStyle::new(11.0, MEDIUM).lh(14.0)).color(fg))
 }
 
@@ -136,9 +172,9 @@ fn source_label(src: TelemetrySource) -> &'static str {
 
 fn billing_pill(t: &Theme, b: BillingKind) -> El {
     match b {
-        BillingKind::ApiExact => pill("API exact", col_cached_text(t), col_cached(t).alpha(0.16)),
-        BillingKind::ApiCalc => pill("API calc", t.accent_text, t.accent.alpha(0.16)),
-        BillingKind::SubEquiv => pill("Sub equiv", t.text2, Color::WHITE.alpha(0.08)),
+        BillingKind::ApiExact => pill("API exact", pill_fg(), pill_bg()),
+        BillingKind::ApiCalc => pill("API calc", pill_fg(), pill_bg()),
+        BillingKind::SubEquiv => pill("Sub equiv", t.text2, mono(0.06)),
     }
 }
 
@@ -270,7 +306,7 @@ pub(super) fn pane(s: &App, t: &Theme, pane_w: Option<f32>) -> El {
                     .color(if on { t.text } else { t.text2 }),
             );
         if st == UsageSubTab::McpTools && alerts_n > 0 {
-            btn = btn.child(pill(alerts_n.to_string(), t.warn, t.warn.alpha(0.18)));
+            btn = btn.child(pill(alerts_n.to_string(), status_warn_text(t), pill_bg()));
         }
         btn = if on {
             btn.fill(Color::WHITE.alpha(0.10))
@@ -322,7 +358,7 @@ pub(super) fn pane(s: &App, t: &Theme, pane_w: Option<f32>) -> El {
             .py(32.0)
             .gap(10.0)
             .child(t.strong("Could not load usage analytics"))
-            .child(t.small(err.clone()).color(t.danger).wrap_anywhere())
+            .child(t.small(err.clone()).color(status_danger_text(t)).wrap_anywhere())
             .child(row().child(t.button("Try Again", Btn::Default, None, |s| s.refresh_usage())))
     } else {
         row()
@@ -486,11 +522,11 @@ fn kpi_total_tokens(u: &UsageReport, t: &Theme) -> El {
     }
     let bar = segmented_bar(
         &[
-            (u.tokens.cache_read, col_cached(t)),
-            (u.tokens.cache_write, col_write(t)),
-            (u.tokens.fresh_input, t.accent),
-            (u.tokens.output, col_output(t)),
-            (u.tokens.thought, col_thought(t)),
+            (u.tokens.cache_read, step_1()),
+            (u.tokens.cache_write, step_2()),
+            (u.tokens.fresh_input, step_3()),
+            (u.tokens.output, step_4()),
+            (u.tokens.thought, step_5()),
         ],
         5.0,
     );
@@ -498,11 +534,11 @@ fn kpi_total_tokens(u: &UsageReport, t: &Theme) -> El {
         .w_full()
         .gap(8.0)
         .flex_wrap()
-        .child(dot_legend(t, col_cached(t), format!("{} read", compact_tokens(u.tokens.cache_read))))
-        .child(dot_legend(t, col_write(t), format!("{} wr", compact_tokens(u.tokens.cache_write))))
-        .child(dot_legend(t, t.accent, format!("{} in", compact_tokens(u.tokens.fresh_input))))
-        .child(dot_legend(t, col_output(t), format!("{} out", compact_tokens(u.tokens.output))))
-        .child(dot_legend(t, col_thought(t), format!("{} thk", compact_tokens(u.tokens.thought))));
+        .child(dot_legend(t, step_1(), format!("{} read", compact_tokens(u.tokens.cache_read))))
+        .child(dot_legend(t, step_2(), format!("{} wr", compact_tokens(u.tokens.cache_write))))
+        .child(dot_legend(t, step_3(), format!("{} in", compact_tokens(u.tokens.fresh_input))))
+        .child(dot_legend(t, step_4(), format!("{} out", compact_tokens(u.tokens.output))))
+        .child(dot_legend(t, step_5(), format!("{} thk", compact_tokens(u.tokens.thought))));
 
     kpi_shell(t, "usage-kpi-tokens", "Total Tokens")
         .child(hero)
@@ -523,13 +559,14 @@ fn kpi_cache_hit(u: &UsageReport, t: &Theme) -> El {
         .child(
             text(pct_str)
                 .font(TextStyle::new(24.0, 600.0).lh(26.0))
-                .color(col_cached_text(t)),
+                .color(t.text),
         );
     if u.cache_busts > 0 {
-        hero = hero.child(pill(
+        hero = hero.child(pill_dot(
             format!("{} busts", u.cache_busts),
-            t.danger,
-            t.danger.alpha(0.15),
+            status_danger_text(t),
+            pill_bg(),
+            status_danger_bar(t),
         ));
     }
     let warm = u
@@ -574,8 +611,8 @@ fn kpi_spend(u: &UsageReport, t: &Theme) -> El {
         )
         .child(pill(
             if u.billed_usd > 0.0 { "Billed API" } else { "No API spend" },
-            col_cached_text(t),
-            col_cached(t).alpha(0.14),
+            pill_fg(),
+            pill_bg(),
         ));
 
     let billed_sub = if u.billed_sources.is_empty() {
@@ -624,7 +661,7 @@ fn kpi_waste(u: &UsageReport, t: &Theme) -> El {
         .child(
             text(compact_tokens(u.wasted_tokens))
                 .font(TextStyle::new(24.0, 600.0).lh(26.0))
-                .color(if u.wasted_tokens > 0 { col_write_text(t) } else { t.text }),
+                .color(t.text),
         );
     let details = col()
         .w_full()
@@ -706,11 +743,11 @@ fn daily_chart_card(u: &UsageReport, t: &Theme) -> El {
             stack = stack.fill(Color::WHITE.alpha(0.06));
         } else {
             for (n, color) in [
-                (d.tokens.thought, col_thought(t)),
-                (d.tokens.output, col_output(t)),
-                (d.tokens.fresh_input, t.accent),
-                (d.tokens.cache_write, col_write(t)),
-                (d.tokens.cache_read, col_cached(t)),
+                (d.tokens.thought, step_5()),
+                (d.tokens.output, step_4()),
+                (d.tokens.fresh_input, step_3()),
+                (d.tokens.cache_write, step_2()),
+                (d.tokens.cache_read, step_1()),
             ] {
                 let sh = seg_h(n);
                 if sh > 0.0 {
@@ -766,11 +803,11 @@ fn startup_tax_card(u: &UsageReport, t: &Theme) -> El {
 
     let bar = segmented_bar(
         &[
-            (st.mcp_raw_tokens, col_write(t)),
-            (st.builtins_tokens, t.accent),
-            (st.skills_catalog_tokens, col_thought(t)),
-            (st.memory_tokens, col_cached(t)),
-            (st.repo_instructions_tokens, col_output(t)),
+            (st.mcp_raw_tokens, step_1()),
+            (st.builtins_tokens, step_2()),
+            (st.skills_catalog_tokens, step_3()),
+            (st.memory_tokens, step_4()),
+            (st.repo_instructions_tokens, step_5()),
         ],
         7.0,
     );
@@ -813,7 +850,7 @@ fn startup_tax_card(u: &UsageReport, t: &Theme) -> El {
                         .child(
                             text(format!("~{} / turn", compact_tokens(st.claude_effective_tokens)))
                                 .font(TextStyle::new(14.0, 600.0))
-                                .color(col_cached_text(t)),
+                                .color(t.text),
                         ),
                 )
                 .child(
@@ -825,7 +862,7 @@ fn startup_tax_card(u: &UsageReport, t: &Theme) -> El {
                             text(format!("~{} / turn", compact_tokens(st.eager_effective_tokens)))
                                 .font(TextStyle::new(14.0, 600.0))
                                 .color(if st.eager_effective_tokens > 8_000 {
-                                    col_write_text(t)
+                                    status_warn_text(t)
                                 } else {
                                     t.text
                                 }),
@@ -837,15 +874,15 @@ fn startup_tax_card(u: &UsageReport, t: &Theme) -> El {
             col()
                 .w_full()
                 .gap(4.0)
-                .child(line(col_write(t), "MCP schemas (raw)", st.mcp_raw_tokens))
+                .child(line(step_1(), "MCP schemas (raw)", st.mcp_raw_tokens))
                 .child(line(
-                    t.accent,
+                    step_2(),
                     &format!("AgentOS built-ins ({})", st.builtins_count),
                     st.builtins_tokens,
                 ))
-                .child(line(col_thought(t), "Skills catalog", st.skills_catalog_tokens))
-                .child(line(col_cached(t), "Workspace memory", st.memory_tokens))
-                .child(line(col_output(t), "Repo instructions", st.repo_instructions_tokens)),
+                .child(line(step_3(), "Skills catalog", st.skills_catalog_tokens))
+                .child(line(step_4(), "Workspace memory", st.memory_tokens))
+                .child(line(step_5(), "Repo instructions", st.repo_instructions_tokens)),
         )
         .child(t.faint(format!("Raw startup total: ~{} tokens", compact_tokens(total_raw))))
 }
@@ -971,7 +1008,7 @@ fn models_table_card(s: &App, u: &UsageReport, t: &Theme) -> El {
             .child(
                 text(cache_pct)
                     .font(TextStyle::new(12.0, MEDIUM))
-                    .color(col_cached_text(t))
+                    .color(t.text)
                     .w(60.0),
             )
             .child(
@@ -1017,8 +1054,8 @@ fn models_table_card(s: &App, u: &UsageReport, t: &Theme) -> El {
             if ex.compactions > 0 {
                 chips = chips.child(pill(
                     format!("{} compactions", ex.compactions),
-                    col_write_text(t),
-                    col_write(t).alpha(0.15),
+                    status_warn_text(t),
+                    pill_bg(),
                 ));
             }
             if ex.subagent_runs > 0 {
@@ -1035,8 +1072,8 @@ fn models_table_card(s: &App, u: &UsageReport, t: &Theme) -> El {
                     } else {
                         "Native Tool Search: Idle"
                     },
-                    col_cached_text(t),
-                    col_cached(t).alpha(0.14),
+                    pill_fg(),
+                    pill_bg(),
                 ));
             }
             if let Some(ttft) = m.avg_ttft_ms {
@@ -1081,9 +1118,9 @@ fn mcp_tab(s: &App, u: &UsageReport, t: &Theme, _pane_w: f32) -> El {
             .gap(12.0)
             .center_y()
             .radius(t.box_radius)
-            .fill(col_write(t).alpha(0.12))
-            .border(0.5, col_write(t).alpha(0.35))
-            .child(icon(&ic::WARN, 16.0).color(t.warn))
+            .fill(status_warn_bar(t).alpha(0.06))
+            .border(0.5, status_warn_bar(t).alpha(0.28))
+            .child(icon(&ic::WARN, 16.0).color(status_warn_text(t)))
             .child(
                 col()
                     .grow(1.0)
@@ -1095,7 +1132,7 @@ fn mcp_tab(s: &App, u: &UsageReport, t: &Theme, _pane_w: f32) -> El {
                             u.mcp_alerts.len(),
                             if u.mcp_alerts.len() == 1 { "" } else { "s" }
                         ))
-                        .color(col_write_text(t)),
+                        .color(status_warn_text(t)),
                     )
                     .child(t.small(first.summary.clone()).wrap_anywhere()),
             );
@@ -1103,7 +1140,7 @@ fn mcp_tab(s: &App, u: &UsageReport, t: &Theme, _pane_w: f32) -> El {
             let mut next_pol = u.deferral_policy.clone();
             next_pol.defer_eager_harnesses = true;
             banner = banner.child(
-                t.button("Auto-Defer Eager Harnesses", Btn::Primary, None, move |s| {
+                t.button("Auto-Defer Eager Harnesses", Btn::Default, None, move |s| {
                     s.set_deferral_policy(next_pol.clone());
                 })
                 .key("usage-auto-defer"),
@@ -1410,7 +1447,7 @@ fn mcp_tab(s: &App, u: &UsageReport, t: &Theme, _pane_w: f32) -> El {
                         .gap(1.0)
                         .child(
                             t.mono_small(format!("~{}", compact_tokens(srv.raw_schema_tokens)))
-                                .color(if heavy { col_write_text(t) } else { t.text }),
+                                .color(if heavy { status_warn_text(t) } else { t.text }),
                         )
                         .child(t.faint(fmt_bytes(srv.raw_schema_bytes))),
                 )
@@ -1451,9 +1488,9 @@ fn mcp_tab(s: &App, u: &UsageReport, t: &Theme, _pane_w: f32) -> El {
                 let mut harness_bar = row().w_full().gap(6.0).flex_wrap().center_y();
                 for hs in &srv.per_harness {
                     let (fg, bg) = if hs.eager {
-                        (col_write_text(t), col_write(t).alpha(0.15))
+                        (status_warn_text(t), pill_bg())
                     } else {
-                        (col_cached_text(t), col_cached(t).alpha(0.15))
+                        (pill_fg(), pill_bg())
                     };
                     harness_bar = harness_bar.child(pill(
                         format!("{}: {}", hs.agent.display_name(), hs.status),
@@ -1679,11 +1716,11 @@ fn skills_tab(_s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
             .child(
                 row()
                     .gap(10.0)
-                    .child(dot_legend(t, col_write(t), "MCP"))
-                    .child(dot_legend(t, t.accent, "Built-ins"))
-                    .child(dot_legend(t, col_thought(t), "Skills"))
-                    .child(dot_legend(t, col_cached(t), "Memory"))
-                    .child(dot_legend(t, col_output(t), "Repo")),
+                    .child(dot_legend(t, step_1(), "MCP"))
+                    .child(dot_legend(t, step_2(), "Built-ins"))
+                    .child(dot_legend(t, step_3(), "Skills"))
+                    .child(dot_legend(t, step_4(), "Memory"))
+                    .child(dot_legend(t, step_5(), "Repo")),
             ),
     );
     if u.workspaces.is_empty() {
@@ -1717,11 +1754,11 @@ fn skills_tab(_s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
                     )
                     .child(segmented_bar(
                         &[
-                            (w.mcp_raw_tokens, col_write(t)),
-                            (w.builtins_tokens, t.accent),
-                            (w.skills_catalog_tokens, col_thought(t)),
-                            (w.memory_tokens, col_cached(t)),
-                            (w.repo_instruction_tokens, col_output(t)),
+                            (w.mcp_raw_tokens, step_1()),
+                            (w.builtins_tokens, step_2()),
+                            (w.skills_catalog_tokens, step_3()),
+                            (w.memory_tokens, step_4()),
+                            (w.repo_instruction_tokens, step_5()),
                         ],
                         7.0,
                     ))
@@ -1767,13 +1804,9 @@ fn skills_tab(_s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
         );
         for (i, sk) in u.skills.iter().enumerate() {
             let uses_el = if sk.invocations == 0 {
-                pill("Unused", t.text3, Color::WHITE.alpha(0.06))
+                pill("Unused", t.text3, mono(0.055))
             } else {
-                pill(
-                    format!("{}×", sk.invocations),
-                    col_cached_text(t),
-                    col_cached(t).alpha(0.14),
-                )
+                pill(format!("{}×", sk.invocations), pill_fg(), pill_bg())
             };
             let mut r = row()
                 .w_full()
@@ -1940,15 +1973,15 @@ fn sessions_tab(s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
                 .label(lbl)
                 .focusable(true)
                 .fill(if on {
-                    t.accent.alpha(0.22)
+                    mono(0.15)
                 } else {
-                    Color::WHITE.alpha(0.06)
+                    mono(0.06)
                 })
                 .on_press(move |s: &mut App| s.usage_session_filter = f)
                 .child(
                     text(lbl)
                         .font(TextStyle::new(11.0, MEDIUM))
-                        .color(if on { t.accent_text } else { t.text2 }),
+                        .color(if on { t.text } else { t.text2 }),
                 ),
         );
     }
@@ -2059,24 +2092,25 @@ fn sessions_tab(s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
             if item.cache_busts > 0 || item.compactions > 0 || item.subagent_count > 0 {
                 let mut badges = row().gap(4.0).flex_wrap();
                 if item.cache_busts > 0 {
-                    badges = badges.child(pill(
+                    badges = badges.child(pill_dot(
                         format!("{} bust", item.cache_busts),
-                        t.danger,
-                        t.danger.alpha(0.15),
+                        status_danger_text(t),
+                        pill_bg(),
+                        status_danger_bar(t),
                     ));
                 }
                 if item.compactions > 0 {
                     badges = badges.child(pill(
                         format!("{} compact", item.compactions),
-                        col_write_text(t),
-                        col_write(t).alpha(0.15),
+                        status_warn_text(t),
+                        pill_bg(),
                     ));
                 }
                 if item.subagent_count > 0 {
                     badges = badges.child(pill(
                         format!("{} sub", item.subagent_count),
-                        col_thought_text(t),
-                        col_thought(t).alpha(0.15),
+                        pill_fg(),
+                        pill_bg(),
                     ));
                 }
                 r = r.child(badges);
@@ -2143,7 +2177,7 @@ fn sessions_tab(s: &App, u: &UsageReport, t: &Theme, pane_w: f32) -> El {
             .padding(24.0)
             .gap(10.0)
             .child(t.strong("Could not load session forensics"))
-            .child(t.small(err.clone()).color(t.danger).wrap_anywhere());
+            .child(t.small(err.clone()).color(status_danger_text(t)).wrap_anywhere());
         if let Some(sid) = retry_sid {
             box_col = box_col.child(row().child(t.button("Try Again", Btn::Default, None, move |s| s.select_usage_session(sid.clone()))));
         }
@@ -2237,11 +2271,11 @@ fn session_forensics_inspector(d: &SessionUsageDetail, t: &Theme) -> El {
         for tp in &d.turns {
             let h = ((tp.context_tokens as f64 / max_ctx as f64) * 76.0).max(4.0) as f32;
             let bar_col = if tp.cache_bust {
-                t.danger
+                status_danger_bar(t)
             } else if tp.compaction_drop_tokens > 0 {
-                col_write(t)
+                status_warn_bar(t)
             } else {
-                t.accent
+                mono(0.60)
             };
             let tip = format!(
                 "Turn {}: ctx {}, {} tok ({} cached){}{}",
@@ -2314,11 +2348,11 @@ fn session_forensics_inspector(d: &SessionUsageDetail, t: &Theme) -> El {
         )
         .child(segmented_bar(
             &[
-                (s.tokens.cache_read, col_cached(t)),
-                (s.tokens.cache_write, col_write(t)),
-                (s.tokens.fresh_input, t.accent),
-                (s.tokens.output, col_output(t)),
-                (s.tokens.thought, col_thought(t)),
+                (s.tokens.cache_read, step_1()),
+                (s.tokens.cache_write, step_2()),
+                (s.tokens.fresh_input, step_3()),
+                (s.tokens.output, step_4()),
+                (s.tokens.thought, step_5()),
             ],
             7.0,
         ))
@@ -2327,11 +2361,11 @@ fn session_forensics_inspector(d: &SessionUsageDetail, t: &Theme) -> El {
                 .w_full()
                 .gap(14.0)
                 .flex_wrap()
-                .child(dot_legend(t, col_cached(t), format!("Cache read {}", compact_tokens(s.tokens.cache_read))))
-                .child(dot_legend(t, col_write(t), format!("Cache write {}", compact_tokens(s.tokens.cache_write))))
-                .child(dot_legend(t, t.accent, format!("Fresh in {}", compact_tokens(s.tokens.fresh_input))))
-                .child(dot_legend(t, col_output(t), format!("Output {}", compact_tokens(s.tokens.output))))
-                .child(dot_legend(t, col_thought(t), format!("Thinking {}", compact_tokens(s.tokens.thought)))),
+                .child(dot_legend(t, step_1(), format!("Cache read {}", compact_tokens(s.tokens.cache_read))))
+                .child(dot_legend(t, step_2(), format!("Cache write {}", compact_tokens(s.tokens.cache_write))))
+                .child(dot_legend(t, step_3(), format!("Fresh in {}", compact_tokens(s.tokens.fresh_input))))
+                .child(dot_legend(t, step_4(), format!("Output {}", compact_tokens(s.tokens.output))))
+                .child(dot_legend(t, step_5(), format!("Thinking {}", compact_tokens(s.tokens.thought)))),
         )
         .child(t.faint(format!(
             "Active {} · Approval wait {} · Rewound {} ({} edits){}{}",
